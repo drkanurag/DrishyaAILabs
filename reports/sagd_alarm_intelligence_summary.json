@@ -1,0 +1,3167 @@
+{
+  "audit": {
+    "workbook": "IM009B-XLS-ENG (6).xlsx",
+    "train_rows": 20000,
+    "test_rows": 2000,
+    "viz_rows": 85397,
+    "viz_unique_tags": 701,
+    "viz_time_start": "2018-01-12T01:02:00",
+    "viz_time_end": "2020-12-11T23:59:00",
+    "viz_is_chronological": false,
+    "viz_3xxx_series_rows": 85397,
+    "viz_evap_rows": 27329,
+    "viz_misc_rows": 58068,
+    "train_missing_values": 0,
+    "test_missing_values": 0,
+    "viz_missing_values": 0,
+    "train_exact_duplicates": 4049,
+    "train_feature_duplicates": 5930,
+    "test_exact_duplicates_excl_sno": 718,
+    "train_chb_rate": 0.2283,
+    "test_chb_rate": 0.2425,
+    "train_unique_tags": 460,
+    "test_unique_tags": 111,
+    "test_tags_in_train_count": 101,
+    "test_rows_with_seen_tag_rate": 0.99,
+    "train_test_exact_core_overlap_unique": 909,
+    "train_test_feature_overlap_rows": 1485,
+    "train_plant_area_counts": {
+      "Miscellaneous": 12255,
+      "Evaporator": 6688,
+      "Unmapped": 1057
+    },
+    "test_plant_area_counts": {
+      "Miscellaneous": 1686,
+      "Unmapped": 270,
+      "Evaporator": 44
+    }
+  },
+  "task1_descriptive": {
+    "kpis": {
+      "total_alarms": 85397,
+      "unique_tags": 701,
+      "span_days": 1064.96,
+      "alarms_per_day_avg": 80.19,
+      "alarms_per_hour_avg": 3.34,
+      "alarms_per_operator_hour_3ops": 1.11,
+      "alarms_per_operator_hour_4ops": 0.84,
+      "active_days": 751,
+      "median_daily_alarms": 73.0,
+      "p95_daily_alarms": 355.5,
+      "max_daily_alarms": 1777
+    },
+    "plant_area_comparison": {
+      "Overall": {
+        "total_alarms": 85397,
+        "share_pct": 100.0,
+        "unique_tags": 701,
+        "alarms_per_day": 80.18827064492086,
+        "alarms_per_hour": 3.3411779435383697,
+        "type_distribution_pct": {
+          "Level": 36.74,
+          "Others": 20.09,
+          "Flow": 15.62,
+          "Pressure": 14.9,
+          "Temperature": 12.65
+        },
+        "severity_distribution_pct": {
+          "3": 85.01,
+          "2": 12.36,
+          "1": 2.55,
+          "4": 0.07
+        },
+        "shift_distribution_pct": {
+          "Shift 2 (14:00-22:00)": 36.28,
+          "Shift 1 (06:00-14:00)": 36.05,
+          "Shift 3 (22:00-06:00)": 27.67
+        }
+      },
+      "Evaporator": {
+        "total_alarms": 27329,
+        "share_pct": 32.00229516259353,
+        "unique_tags": 112,
+        "alarms_per_day": 25.66208705756692,
+        "alarms_per_hour": 1.0692536273986217,
+        "type_distribution_pct": {
+          "Level": 33.93,
+          "Flow": 29.39,
+          "Temperature": 19.88,
+          "Pressure": 9.51,
+          "Others": 7.29
+        },
+        "severity_distribution_pct": {
+          "3": 88.3,
+          "2": 11.7
+        },
+        "shift_distribution_pct": {
+          "Shift 2 (14:00-22:00)": 37.36,
+          "Shift 1 (06:00-14:00)": 35.24,
+          "Shift 3 (22:00-06:00)": 27.4
+        }
+      },
+      "Miscellaneous": {
+        "total_alarms": 58068,
+        "share_pct": 67.99770483740647,
+        "unique_tags": 589,
+        "alarms_per_day": 54.52618358735394,
+        "alarms_per_hour": 2.271924316139748,
+        "type_distribution_pct": {
+          "Level": 38.07,
+          "Others": 26.11,
+          "Pressure": 17.44,
+          "Temperature": 9.25,
+          "Flow": 9.14
+        },
+        "severity_distribution_pct": {
+          "3": 83.46,
+          "2": 12.68,
+          "1": 3.75,
+          "4": 0.11
+        },
+        "shift_distribution_pct": {
+          "Shift 1 (06:00-14:00)": 36.44,
+          "Shift 2 (14:00-22:00)": 35.77,
+          "Shift 3 (22:00-06:00)": 27.79
+        }
+      }
+    },
+    "grouping_counts": {
+      "Miscellaneous": 58068,
+      "Evap 3 & 4": 11353,
+      "Evap 3": 7973,
+      "Evap 4": 4645,
+      "Evap 1&2": 2217,
+      "Evap 2": 773,
+      "Evap 1": 368
+    },
+    "yearly_counts": {
+      "2018": 3935,
+      "2019": 39791,
+      "2020": 41671
+    },
+    "day_of_week_counts": {
+      "Monday": 10522,
+      "Tuesday": 15141,
+      "Wednesday": 12302,
+      "Thursday": 11753,
+      "Friday": 11323,
+      "Saturday": 13236,
+      "Sunday": 11120
+    },
+    "shift_counts": {
+      "Shift 2 (14:00-22:00)": 30983,
+      "Shift 1 (06:00-14:00)": 30788,
+      "Shift 3 (22:00-06:00)": 23626
+    },
+    "pareto_overall": {
+      "stats": {
+        "total_tags": 701,
+        "tags_for_50pct": 23,
+        "tags_for_80pct": 75,
+        "top_10_share_pct": 28.91436467323208,
+        "top_20_share_pct": 46.714755787674044
+      },
+      "top_20": [
+        {
+          "TagName": "LAL-3801C",
+          "Count": 4020,
+          "SharePct": 4.707425319390611,
+          "CumPct": 4.707425319390611
+        },
+        {
+          "TagName": "AAHH-3032",
+          "Count": 2999,
+          "SharePct": 3.5118329683712544,
+          "CumPct": 8.219258287761864
+        },
+        {
+          "TagName": "TAL-3730A",
+          "Count": 2659,
+          "SharePct": 3.113692518472546,
+          "CumPct": 11.332950806234411
+        },
+        {
+          "TagName": "AAH-3032",
+          "Count": 2570,
+          "SharePct": 3.009473400704943,
+          "CumPct": 14.342424206939354
+        },
+        {
+          "TagName": "LAL-3385",
+          "Count": 2363,
+          "SharePct": 2.7670761267960233,
+          "CumPct": 17.109500333735376
+        },
+        {
+          "TagName": "PAH-3200",
+          "Count": 2333,
+          "SharePct": 2.7319460870990784,
+          "CumPct": 19.841446420834455
+        },
+        {
+          "TagName": "LAL-3052",
+          "Count": 2153,
+          "SharePct": 2.521165848917409,
+          "CumPct": 22.362612269751864
+        },
+        {
+          "TagName": "XASS-3140",
+          "Count": 1916,
+          "SharePct": 2.243638535311545,
+          "CumPct": 24.60625080506341
+        },
+        {
+          "TagName": "TAH-3038",
+          "Count": 1883,
+          "SharePct": 2.2049954916449055,
+          "CumPct": 26.811246296708315
+        },
+        {
+          "TagName": "FAL-3452A",
+          "Count": 1796,
+          "SharePct": 2.1031183765237658,
+          "CumPct": 28.914364673232082
+        },
+        {
+          "TagName": "FALL-3452A",
+          "Count": 1792,
+          "SharePct": 2.0984343712308395,
+          "CumPct": 31.012799044462923
+        },
+        {
+          "TagName": "LDAH-3503",
+          "Count": 1685,
+          "SharePct": 1.9731372296450695,
+          "CumPct": 32.98593627410799
+        },
+        {
+          "TagName": "PDAH-3190",
+          "Count": 1608,
+          "SharePct": 1.8829701277562443,
+          "CumPct": 34.86890640186424
+        },
+        {
+          "TagName": "LAH-3052",
+          "Count": 1602,
+          "SharePct": 1.8759441198168552,
+          "CumPct": 36.744850521681094
+        },
+        {
+          "TagName": "FAL-3480",
+          "Count": 1580,
+          "SharePct": 1.8501820907057627,
+          "CumPct": 38.59503261238686
+        },
+        {
+          "TagName": "LAL-3171",
+          "Count": 1461,
+          "SharePct": 1.7108329332412144,
+          "CumPct": 40.30586554562807
+        },
+        {
+          "TagName": "LAL-3271",
+          "Count": 1448,
+          "SharePct": 1.6956099160392053,
+          "CumPct": 42.001475461667276
+        },
+        {
+          "TagName": "FAL-3030",
+          "Count": 1394,
+          "SharePct": 1.6323758445847043,
+          "CumPct": 43.633851306251984
+        },
+        {
+          "TagName": "HTCP-3196",
+          "Count": 1359,
+          "SharePct": 1.591390798271602,
+          "CumPct": 45.22524210452359
+        },
+        {
+          "TagName": "TAH-3371",
+          "Count": 1272,
+          "SharePct": 1.489513683150462,
+          "CumPct": 46.71475578767405
+        }
+      ]
+    },
+    "pareto_evaporator": {
+      "stats": {
+        "total_tags": 112,
+        "tags_for_50pct": 7,
+        "tags_for_80pct": 18,
+        "top_10_share_pct": 65.19814116872188,
+        "top_20_share_pct": 83.17538146291484
+      },
+      "top_15": [
+        {
+          "TagName": "LAL-3801C",
+          "Count": 4020,
+          "SharePct": 14.709649090709503,
+          "CumPct": 14.709649090709503
+        },
+        {
+          "TagName": "TAH-3038",
+          "Count": 1883,
+          "SharePct": 6.890116725822386,
+          "CumPct": 21.59976581653189
+        },
+        {
+          "TagName": "FAL-3452A",
+          "Count": 1796,
+          "SharePct": 6.57177357385927,
+          "CumPct": 28.17153939039116
+        },
+        {
+          "TagName": "FALL-3452A",
+          "Count": 1792,
+          "SharePct": 6.557137107102346,
+          "CumPct": 34.72867649749351
+        },
+        {
+          "TagName": "LAH-3052",
+          "Count": 1602,
+          "SharePct": 5.861904936148414,
+          "CumPct": 40.59058143364192
+        },
+        {
+          "TagName": "FAL-3480",
+          "Count": 1580,
+          "SharePct": 5.781404368985327,
+          "CumPct": 46.37198580262725
+        },
+        {
+          "TagName": "FAL-3030",
+          "Count": 1394,
+          "SharePct": 5.10080866478832,
+          "CumPct": 51.47279446741557
+        },
+        {
+          "TagName": "TAH-3371",
+          "Count": 1272,
+          "SharePct": 4.654396428702111,
+          "CumPct": 56.12719089611768
+        },
+        {
+          "TagName": "TAH-3471",
+          "Count": 1251,
+          "SharePct": 4.577554978228256,
+          "CumPct": 60.70474587434594
+        },
+        {
+          "TagName": "LAL-3801B",
+          "Count": 1228,
+          "SharePct": 4.493395294375937,
+          "CumPct": 65.19814116872188
+        },
+        {
+          "TagName": "AAH-3042",
+          "Count": 1134,
+          "SharePct": 4.149438325588203,
+          "CumPct": 69.34757949431008
+        },
+        {
+          "TagName": "FAL-3020",
+          "Count": 823,
+          "SharePct": 3.0114530352372935,
+          "CumPct": 72.35903252954738
+        },
+        {
+          "TagName": "PDAH-3094",
+          "Count": 456,
+          "SharePct": 1.6685572102894362,
+          "CumPct": 74.02758973983681
+        },
+        {
+          "TagName": "PAL-3356",
+          "Count": 450,
+          "SharePct": 1.6466025101540487,
+          "CumPct": 75.67419224999087
+        },
+        {
+          "TagName": "LAH-3016",
+          "Count": 363,
+          "SharePct": 1.3282593581909328,
+          "CumPct": 77.0024516081818
+        }
+      ]
+    },
+    "top_10_worst_days": [
+      {
+        "Date": "2019-12-17",
+        "Total_Alarms": 1777,
+        "Unique_Tags": 127,
+        "Evap_Alarms": 1379,
+        "Repeat_Ratio": 13.992125984251969
+      },
+      {
+        "Date": "2020-10-17",
+        "Total_Alarms": 896,
+        "Unique_Tags": 91,
+        "Evap_Alarms": 141,
+        "Repeat_Ratio": 9.846153846153847
+      },
+      {
+        "Date": "2020-07-14",
+        "Total_Alarms": 799,
+        "Unique_Tags": 121,
+        "Evap_Alarms": 320,
+        "Repeat_Ratio": 6.603305785123967
+      },
+      {
+        "Date": "2020-12-11",
+        "Total_Alarms": 772,
+        "Unique_Tags": 38,
+        "Evap_Alarms": 11,
+        "Repeat_Ratio": 20.31578947368421
+      },
+      {
+        "Date": "2020-11-04",
+        "Total_Alarms": 770,
+        "Unique_Tags": 36,
+        "Evap_Alarms": 634,
+        "Repeat_Ratio": 21.38888888888889
+      },
+      {
+        "Date": "2020-08-01",
+        "Total_Alarms": 731,
+        "Unique_Tags": 111,
+        "Evap_Alarms": 134,
+        "Repeat_Ratio": 6.585585585585585
+      },
+      {
+        "Date": "2020-04-27",
+        "Total_Alarms": 730,
+        "Unique_Tags": 13,
+        "Evap_Alarms": 606,
+        "Repeat_Ratio": 56.15384615384615
+      },
+      {
+        "Date": "2019-10-25",
+        "Total_Alarms": 685,
+        "Unique_Tags": 86,
+        "Evap_Alarms": 355,
+        "Repeat_Ratio": 7.965116279069767
+      },
+      {
+        "Date": "2019-04-16",
+        "Total_Alarms": 684,
+        "Unique_Tags": 10,
+        "Evap_Alarms": 160,
+        "Repeat_Ratio": 68.4
+      },
+      {
+        "Date": "2020-06-25",
+        "Total_Alarms": 609,
+        "Unique_Tags": 99,
+        "Evap_Alarms": 200,
+        "Repeat_Ratio": 6.151515151515151
+      }
+    ],
+    "dec11_2020": {
+      "total_alarms": 772,
+      "unique_tags": 38,
+      "case_reported_unique_tags": 39,
+      "shift1_alarms": 368,
+      "shift1_unique_tags": 15,
+      "evaporator_alarms_dec11": 11,
+      "exhibit1_hourly_06_to_14": {
+        "06:00-07:00": 1,
+        "07:00-08:00": 3,
+        "08:00-09:00": 6,
+        "09:00-10:00": 1,
+        "10:00-11:00": 1,
+        "11:00-12:00": 56,
+        "12:00-13:00": 190,
+        "13:00-14:00": 110
+      },
+      "hourly_series": {
+        "0": 3,
+        "1": 4,
+        "2": 61,
+        "3": 6,
+        "4": 1,
+        "5": 2,
+        "6": 1,
+        "7": 3,
+        "8": 6,
+        "9": 1,
+        "10": 1,
+        "11": 56,
+        "12": 190,
+        "13": 110,
+        "14": 121,
+        "15": 135,
+        "16": 61,
+        "17": 3,
+        "18": 2,
+        "19": 1,
+        "20": 0,
+        "21": 0,
+        "22": 1,
+        "23": 3
+      },
+      "top_tags_dec11": [
+        {
+          "TagName": "LDAH-3708",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 638
+        },
+        {
+          "TagName": "FALL-3009",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Flow",
+          "Count": 28
+        },
+        {
+          "TagName": "LAL-3701",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 12
+        },
+        {
+          "TagName": "LAHH-3708",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 11
+        },
+        {
+          "TagName": "TAH-3371",
+          "Grouping of Alarms": "Evap 3",
+          "Naming": "Temperature",
+          "Count": 10
+        },
+        {
+          "TagName": "PAL-3717",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Pressure",
+          "Count": 9
+        },
+        {
+          "TagName": "LALL-3701",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 9
+        },
+        {
+          "TagName": "LAH-3708",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 6
+        },
+        {
+          "TagName": "XV-3732-FTC",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Others",
+          "Count": 3
+        },
+        {
+          "TagName": "LAL-3385",
+          "Grouping of Alarms": "Miscellaneous",
+          "Naming": "Level",
+          "Count": 3
+        }
+      ]
+    },
+    "alarm_floods": {
+      "overall_fixed_10m": {
+        "total_10m_bins": 153354,
+        "active_10m_bins": 30922,
+        "flood_10m_bins": 1218,
+        "pct_total_time_in_flood": 0.7942407762432021,
+        "pct_active_bins_in_flood": 3.9389431472737857,
+        "max_alarms_in_10m": 176,
+        "peak_10m_window": "2019-12-17T14:40:00"
+      },
+      "evaporator_fixed_10m": {
+        "total_10m_bins": 153354,
+        "active_10m_bins": 9572,
+        "flood_10m_bins": 428,
+        "pct_total_time_in_flood": 0.2790928179245406,
+        "pct_active_bins_in_flood": 4.471374843292938,
+        "max_alarms_in_10m": 124,
+        "peak_10m_window": "2019-12-17T14:20:00"
+      },
+      "rolling_10m_minute_grid": {
+        "total_minutes": 1533538,
+        "flood_minutes": 12060,
+        "pct_time_in_flood": 0.7864167695877117,
+        "max_rolling_10m": 177
+      },
+      "yearly_flood": [
+        {
+          "Year": 2018,
+          "Total_10m_Bins": 50970,
+          "Flood_Bins": 58,
+          "Flood_Pct": 0.11379242691779477,
+          "Max_10m_Count": 66
+        },
+        {
+          "Year": 2019,
+          "Total_10m_Bins": 52560,
+          "Flood_Bins": 483,
+          "Flood_Pct": 0.9189497716894977,
+          "Max_10m_Count": 176
+        },
+        {
+          "Year": 2020,
+          "Total_10m_Bins": 49824,
+          "Flood_Bins": 677,
+          "Flood_Pct": 1.3587829158638407,
+          "Max_10m_Count": 109
+        }
+      ],
+      "monthly_flood": [
+        {
+          "YearMonth": "2018-01",
+          "Total_10m_Bins": 2874,
+          "Flood_Bins": 3,
+          "Flood_Pct": 0.10438413361169101,
+          "Max_10m_Count": 14
+        },
+        {
+          "YearMonth": "2018-02",
+          "Total_10m_Bins": 4032,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 1
+        },
+        {
+          "YearMonth": "2018-03",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 7
+        },
+        {
+          "YearMonth": "2018-04",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 5,
+          "Flood_Pct": 0.11574074074074073,
+          "Max_10m_Count": 17
+        },
+        {
+          "YearMonth": "2018-05",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 2,
+          "Flood_Pct": 0.044802867383512544,
+          "Max_10m_Count": 14
+        },
+        {
+          "YearMonth": "2018-06",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 8
+        },
+        {
+          "YearMonth": "2018-07",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 7
+        },
+        {
+          "YearMonth": "2018-08",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 4
+        },
+        {
+          "YearMonth": "2018-09",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 0,
+          "Flood_Pct": 0.0,
+          "Max_10m_Count": 4
+        },
+        {
+          "YearMonth": "2018-10",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 3,
+          "Flood_Pct": 0.06720430107526883,
+          "Max_10m_Count": 16
+        },
+        {
+          "YearMonth": "2018-11",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 30,
+          "Flood_Pct": 0.6944444444444444,
+          "Max_10m_Count": 66
+        },
+        {
+          "YearMonth": "2018-12",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 15,
+          "Flood_Pct": 0.33602150537634407,
+          "Max_10m_Count": 21
+        },
+        {
+          "YearMonth": "2019-01",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 58,
+          "Flood_Pct": 1.2992831541218637,
+          "Max_10m_Count": 67
+        },
+        {
+          "YearMonth": "2019-02",
+          "Total_10m_Bins": 4032,
+          "Flood_Bins": 25,
+          "Flood_Pct": 0.6200396825396826,
+          "Max_10m_Count": 40
+        },
+        {
+          "YearMonth": "2019-03",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 25,
+          "Flood_Pct": 0.5600358422939068,
+          "Max_10m_Count": 90
+        },
+        {
+          "YearMonth": "2019-04",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 46,
+          "Flood_Pct": 1.0648148148148149,
+          "Max_10m_Count": 79
+        },
+        {
+          "YearMonth": "2019-05",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 48,
+          "Flood_Pct": 1.0752688172043012,
+          "Max_10m_Count": 44
+        },
+        {
+          "YearMonth": "2019-06",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 23,
+          "Flood_Pct": 0.5324074074074074,
+          "Max_10m_Count": 102
+        },
+        {
+          "YearMonth": "2019-07",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 54,
+          "Flood_Pct": 1.2096774193548387,
+          "Max_10m_Count": 74
+        },
+        {
+          "YearMonth": "2019-08",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 33,
+          "Flood_Pct": 0.739247311827957,
+          "Max_10m_Count": 119
+        },
+        {
+          "YearMonth": "2019-09",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 21,
+          "Flood_Pct": 0.4861111111111111,
+          "Max_10m_Count": 37
+        },
+        {
+          "YearMonth": "2019-10",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 43,
+          "Flood_Pct": 0.9632616487455198,
+          "Max_10m_Count": 134
+        },
+        {
+          "YearMonth": "2019-11",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 29,
+          "Flood_Pct": 0.6712962962962963,
+          "Max_10m_Count": 119
+        },
+        {
+          "YearMonth": "2019-12",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 78,
+          "Flood_Pct": 1.747311827956989,
+          "Max_10m_Count": 176
+        },
+        {
+          "YearMonth": "2020-01",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 33,
+          "Flood_Pct": 0.739247311827957,
+          "Max_10m_Count": 45
+        },
+        {
+          "YearMonth": "2020-02",
+          "Total_10m_Bins": 4176,
+          "Flood_Bins": 23,
+          "Flood_Pct": 0.5507662835249042,
+          "Max_10m_Count": 48
+        },
+        {
+          "YearMonth": "2020-03",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 13,
+          "Flood_Pct": 0.29121863799283154,
+          "Max_10m_Count": 28
+        },
+        {
+          "YearMonth": "2020-04",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 63,
+          "Flood_Pct": 1.4583333333333333,
+          "Max_10m_Count": 64
+        },
+        {
+          "YearMonth": "2020-05",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 30,
+          "Flood_Pct": 0.6720430107526881,
+          "Max_10m_Count": 90
+        },
+        {
+          "YearMonth": "2020-06",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 65,
+          "Flood_Pct": 1.5046296296296295,
+          "Max_10m_Count": 68
+        },
+        {
+          "YearMonth": "2020-07",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 56,
+          "Flood_Pct": 1.2544802867383513,
+          "Max_10m_Count": 109
+        },
+        {
+          "YearMonth": "2020-08",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 87,
+          "Flood_Pct": 1.9489247311827957,
+          "Max_10m_Count": 85
+        },
+        {
+          "YearMonth": "2020-09",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 41,
+          "Flood_Pct": 0.9490740740740741,
+          "Max_10m_Count": 30
+        },
+        {
+          "YearMonth": "2020-10",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 134,
+          "Flood_Pct": 3.0017921146953404,
+          "Max_10m_Count": 83
+        },
+        {
+          "YearMonth": "2020-11",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 86,
+          "Flood_Pct": 1.990740740740741,
+          "Max_10m_Count": 74
+        },
+        {
+          "YearMonth": "2020-12",
+          "Total_10m_Bins": 1584,
+          "Flood_Bins": 46,
+          "Flood_Pct": 2.904040404040404,
+          "Max_10m_Count": 43
+        }
+      ],
+      "months_exceeding_1pct_target": [
+        {
+          "YearMonth": "2019-01",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 58,
+          "Flood_Pct": 1.2992831541218637,
+          "Max_10m_Count": 67
+        },
+        {
+          "YearMonth": "2019-04",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 46,
+          "Flood_Pct": 1.0648148148148149,
+          "Max_10m_Count": 79
+        },
+        {
+          "YearMonth": "2019-05",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 48,
+          "Flood_Pct": 1.0752688172043012,
+          "Max_10m_Count": 44
+        },
+        {
+          "YearMonth": "2019-07",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 54,
+          "Flood_Pct": 1.2096774193548387,
+          "Max_10m_Count": 74
+        },
+        {
+          "YearMonth": "2019-12",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 78,
+          "Flood_Pct": 1.747311827956989,
+          "Max_10m_Count": 176
+        },
+        {
+          "YearMonth": "2020-04",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 63,
+          "Flood_Pct": 1.4583333333333333,
+          "Max_10m_Count": 64
+        },
+        {
+          "YearMonth": "2020-06",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 65,
+          "Flood_Pct": 1.5046296296296295,
+          "Max_10m_Count": 68
+        },
+        {
+          "YearMonth": "2020-07",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 56,
+          "Flood_Pct": 1.2544802867383513,
+          "Max_10m_Count": 109
+        },
+        {
+          "YearMonth": "2020-08",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 87,
+          "Flood_Pct": 1.9489247311827957,
+          "Max_10m_Count": 85
+        },
+        {
+          "YearMonth": "2020-10",
+          "Total_10m_Bins": 4464,
+          "Flood_Bins": 134,
+          "Flood_Pct": 3.0017921146953404,
+          "Max_10m_Count": 83
+        },
+        {
+          "YearMonth": "2020-11",
+          "Total_10m_Bins": 4320,
+          "Flood_Bins": 86,
+          "Flood_Pct": 1.990740740740741,
+          "Max_10m_Count": 74
+        },
+        {
+          "YearMonth": "2020-12",
+          "Total_10m_Bins": 1584,
+          "Flood_Bins": 46,
+          "Flood_Pct": 2.904040404040404,
+          "Max_10m_Count": 43
+        }
+      ]
+    },
+    "chattering_profile": {
+      "overall_chb_rate": 0.2283,
+      "atd_le_5_vs_gt_5": {
+        "ATD <= 5": {
+          "count": 4327,
+          "chb_rate": 0.5541945920961405
+        },
+        "ATD > 5": {
+          "count": 15673,
+          "chb_rate": 0.13832705927391054
+        }
+      },
+      "by_atd_bucket": [
+        {
+          "ATD_Bucket": "0s",
+          "Count": 6,
+          "Chattering": 0,
+          "Chattering_Rate": 0.0,
+          "Chattering_Pct": 0.0
+        },
+        {
+          "ATD_Bucket": "1-5s",
+          "Count": 4321,
+          "Chattering": 2398,
+          "Chattering_Rate": 0.5549641286739181,
+          "Chattering_Pct": 55.49641286739181
+        },
+        {
+          "ATD_Bucket": "6-15s",
+          "Count": 3928,
+          "Chattering": 1512,
+          "Chattering_Rate": 0.384928716904277,
+          "Chattering_Pct": 38.4928716904277
+        },
+        {
+          "ATD_Bucket": "16-60s",
+          "Count": 3941,
+          "Chattering": 475,
+          "Chattering_Rate": 0.12052778482618624,
+          "Chattering_Pct": 12.052778482618624
+        },
+        {
+          "ATD_Bucket": "61-300s",
+          "Count": 4429,
+          "Chattering": 111,
+          "Chattering_Rate": 0.0250620907654098,
+          "Chattering_Pct": 2.50620907654098
+        },
+        {
+          "ATD_Bucket": ">300s",
+          "Count": 3375,
+          "Chattering": 70,
+          "Chattering_Rate": 0.02074074074074074,
+          "Chattering_Pct": 2.074074074074074
+        }
+      ],
+      "by_type": [
+        {
+          "Alarm Tag Type": "Others",
+          "Count": 4242,
+          "Chattering": 908,
+          "Chattering_Rate": 0.21404997642621404,
+          "Chattering_Pct": 21.404997642621403
+        },
+        {
+          "Alarm Tag Type": "Level",
+          "Count": 7187,
+          "Chattering": 815,
+          "Chattering_Rate": 0.11339919298733825,
+          "Chattering_Pct": 11.339919298733825
+        },
+        {
+          "Alarm Tag Type": "Flow",
+          "Count": 2966,
+          "Chattering": 1013,
+          "Chattering_Rate": 0.34153742414025623,
+          "Chattering_Pct": 34.15374241402562
+        },
+        {
+          "Alarm Tag Type": "Pressure",
+          "Count": 3220,
+          "Chattering": 1658,
+          "Chattering_Rate": 0.5149068322981366,
+          "Chattering_Pct": 51.49068322981366
+        },
+        {
+          "Alarm Tag Type": "Temperature",
+          "Count": 2385,
+          "Chattering": 172,
+          "Chattering_Rate": 0.07211740041928721,
+          "Chattering_Pct": 7.211740041928722
+        }
+      ],
+      "by_month": [
+        {
+          "M": 1,
+          "Count": 1996,
+          "Chattering": 339,
+          "Chattering_Rate": 0.16983967935871744,
+          "Chattering_Pct": 16.983967935871743
+        },
+        {
+          "M": 2,
+          "Count": 1169,
+          "Chattering": 230,
+          "Chattering_Rate": 0.19674935842600513,
+          "Chattering_Pct": 19.67493584260051
+        },
+        {
+          "M": 3,
+          "Count": 1066,
+          "Chattering": 270,
+          "Chattering_Rate": 0.25328330206378985,
+          "Chattering_Pct": 25.328330206378986
+        },
+        {
+          "M": 4,
+          "Count": 2312,
+          "Chattering": 583,
+          "Chattering_Rate": 0.2521626297577855,
+          "Chattering_Pct": 25.216262975778548
+        },
+        {
+          "M": 5,
+          "Count": 1492,
+          "Chattering": 306,
+          "Chattering_Rate": 0.20509383378016086,
+          "Chattering_Pct": 20.509383378016086
+        },
+        {
+          "M": 6,
+          "Count": 1728,
+          "Chattering": 410,
+          "Chattering_Rate": 0.23726851851851852,
+          "Chattering_Pct": 23.72685185185185
+        },
+        {
+          "M": 7,
+          "Count": 1525,
+          "Chattering": 211,
+          "Chattering_Rate": 0.13836065573770492,
+          "Chattering_Pct": 13.836065573770492
+        },
+        {
+          "M": 8,
+          "Count": 1427,
+          "Chattering": 431,
+          "Chattering_Rate": 0.3020322354590049,
+          "Chattering_Pct": 30.203223545900492
+        },
+        {
+          "M": 9,
+          "Count": 849,
+          "Chattering": 107,
+          "Chattering_Rate": 0.12603062426383982,
+          "Chattering_Pct": 12.603062426383982
+        },
+        {
+          "M": 10,
+          "Count": 2074,
+          "Chattering": 351,
+          "Chattering_Rate": 0.16923818707810992,
+          "Chattering_Pct": 16.92381870781099
+        },
+        {
+          "M": 11,
+          "Count": 2215,
+          "Chattering": 682,
+          "Chattering_Rate": 0.3079006772009029,
+          "Chattering_Pct": 30.790067720090292
+        },
+        {
+          "M": 12,
+          "Count": 2147,
+          "Chattering": 646,
+          "Chattering_Rate": 0.3008849557522124,
+          "Chattering_Pct": 30.08849557522124
+        }
+      ],
+      "by_hour_band": [
+        {
+          "H": "0-6",
+          "Count": 4616,
+          "Chattering": 836,
+          "Chattering_Rate": 0.18110918544194107,
+          "Chattering_Pct": 18.110918544194107
+        },
+        {
+          "H": "7-12",
+          "Count": 5372,
+          "Chattering": 1244,
+          "Chattering_Rate": 0.2315711094564408,
+          "Chattering_Pct": 23.15711094564408
+        },
+        {
+          "H": "13-18",
+          "Count": 5944,
+          "Chattering": 1468,
+          "Chattering_Rate": 0.24697173620457605,
+          "Chattering_Pct": 24.697173620457605
+        },
+        {
+          "H": "19-24",
+          "Count": 4068,
+          "Chattering": 1018,
+          "Chattering_Rate": 0.2502458210422812,
+          "Chattering_Pct": 25.02458210422812
+        }
+      ],
+      "by_week": [
+        {
+          "Week": "1st Week",
+          "Count": 3116,
+          "Chattering": 433,
+          "Chattering_Rate": 0.1389602053915276,
+          "Chattering_Pct": 13.89602053915276
+        },
+        {
+          "Week": "2nd Week",
+          "Count": 5900,
+          "Chattering": 1454,
+          "Chattering_Rate": 0.2464406779661017,
+          "Chattering_Pct": 24.64406779661017
+        },
+        {
+          "Week": "3rd Week",
+          "Count": 5183,
+          "Chattering": 1450,
+          "Chattering_Rate": 0.2797607563187343,
+          "Chattering_Pct": 27.97607563187343
+        },
+        {
+          "Week": "4th Week",
+          "Count": 5801,
+          "Chattering": 1229,
+          "Chattering_Rate": 0.21186002413377003,
+          "Chattering_Pct": 21.186002413377004
+        }
+      ],
+      "by_plant_area": [
+        {
+          "Plant_Area": "Evaporator",
+          "Count": 6688,
+          "Chattering": 1797,
+          "Chattering_Rate": 0.2686901913875598,
+          "Chattering_Pct": 26.869019138755977
+        },
+        {
+          "Plant_Area": "Miscellaneous",
+          "Count": 12255,
+          "Chattering": 2300,
+          "Chattering_Rate": 0.18767849857201144,
+          "Chattering_Pct": 18.767849857201142
+        },
+        {
+          "Plant_Area": "Unmapped",
+          "Count": 1057,
+          "Chattering": 469,
+          "Chattering_Rate": 0.44370860927152317,
+          "Chattering_Pct": 44.370860927152314
+        }
+      ],
+      "by_alarm_group": [
+        {
+          "Alarm_Group": "Evap 1",
+          "Count": 65,
+          "Chattering": 12,
+          "Chattering_Rate": 0.18461538461538463,
+          "Chattering_Pct": 18.461538461538463
+        },
+        {
+          "Alarm_Group": "Evap 1&2",
+          "Count": 634,
+          "Chattering": 228,
+          "Chattering_Rate": 0.35962145110410093,
+          "Chattering_Pct": 35.96214511041009
+        },
+        {
+          "Alarm_Group": "Evap 2",
+          "Count": 170,
+          "Chattering": 50,
+          "Chattering_Rate": 0.29411764705882354,
+          "Chattering_Pct": 29.411764705882355
+        },
+        {
+          "Alarm_Group": "Evap 3",
+          "Count": 1862,
+          "Chattering": 145,
+          "Chattering_Rate": 0.07787325456498388,
+          "Chattering_Pct": 7.7873254564983885
+        },
+        {
+          "Alarm_Group": "Evap 3 & 4",
+          "Count": 2858,
+          "Chattering": 1087,
+          "Chattering_Rate": 0.3803358992302309,
+          "Chattering_Pct": 38.033589923023094
+        },
+        {
+          "Alarm_Group": "Evap 4",
+          "Count": 1099,
+          "Chattering": 275,
+          "Chattering_Rate": 0.2502274795268426,
+          "Chattering_Pct": 25.02274795268426
+        },
+        {
+          "Alarm_Group": "Miscellaneous",
+          "Count": 12255,
+          "Chattering": 2300,
+          "Chattering_Rate": 0.18767849857201144,
+          "Chattering_Pct": 18.767849857201142
+        },
+        {
+          "Alarm_Group": "Unmapped",
+          "Count": 1057,
+          "Chattering": 469,
+          "Chattering_Rate": 0.44370860927152317,
+          "Chattering_Pct": 44.370860927152314
+        }
+      ]
+    },
+    "charts": [
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\01_monthly_volume_evap_vs_misc.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\02_hourly_shift_and_dow_heatmap.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\03_type_severity_group_breakdown.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\04_top_tags_pareto.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\05_dec11_2020_and_peak_days.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\06_isa182_alarm_floods.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\07_chattering_profile.png"
+    ]
+  },
+  "task2_chattering": {
+    "features_used": [
+      "ATD",
+      "Alarm Tag Type",
+      "M",
+      "H",
+      "Week"
+    ],
+    "excluded_leakage_columns": [
+      "SO",
+      "S NO",
+      "Z",
+      "Exp(Z)",
+      "P(Y=1)",
+      "Redundant Dummy Columns"
+    ],
+    "baselines": {
+      "train_do_nothing_accuracy": 0.7717,
+      "test_do_nothing_accuracy": 0.7575000000000001
+    },
+    "cv_tuning": {
+      "Logistic_Regression": {
+        "best_params": {
+          "classifier__C": 5.0,
+          "classifier__class_weight": null
+        },
+        "cv_mean_roc_auc": 0.845706554480083,
+        "oof_roc_auc": 0.8456846132325223,
+        "cv_optimal_f1_threshold": 0.29,
+        "oof_at_optimal_threshold": {
+          "threshold": 0.29,
+          "accuracy": 0.77835,
+          "balanced_accuracy": 0.7775059568640119,
+          "precision": 0.5095642168847979,
+          "recall": 0.7759526938239159,
+          "f1": 0.6151575657609167,
+          "roc_auc": 0.8456846132325223,
+          "pr_auc": 0.579818614585419,
+          "confusion_matrix": {
+            "tn": 12024,
+            "fp": 3410,
+            "fn": 1023,
+            "tp": 3543
+          }
+        }
+      },
+      "Decision_Tree": {
+        "best_params": {
+          "classifier__class_weight": null,
+          "classifier__max_depth": 10,
+          "classifier__min_samples_leaf": 15
+        },
+        "cv_mean_roc_auc": 0.9206898967482822,
+        "oof_roc_auc": 0.9207042055099495,
+        "cv_optimal_f1_threshold": 0.34,
+        "oof_at_optimal_threshold": {
+          "threshold": 0.34,
+          "accuracy": 0.86805,
+          "balanced_accuracy": 0.8532052551519871,
+          "precision": 0.6715939447907391,
+          "recall": 0.8258869908015769,
+          "f1": 0.7407916707592574,
+          "roc_auc": 0.9207042055099495,
+          "pr_auc": 0.7919781732358805,
+          "confusion_matrix": {
+            "tn": 13590,
+            "fp": 1844,
+            "fn": 795,
+            "tp": 3771
+          }
+        }
+      },
+      "Random_Forest": {
+        "best_params": {
+          "classifier__max_depth": 16,
+          "classifier__min_samples_leaf": 5
+        },
+        "cv_mean_roc_auc": 0.9457965771473653,
+        "oof_roc_auc": 0.9457275042426994,
+        "cv_optimal_f1_threshold": 0.4,
+        "oof_at_optimal_threshold": {
+          "threshold": 0.4,
+          "accuracy": 0.8984,
+          "balanced_accuracy": 0.8636936581187179,
+          "precision": 0.7656184486373165,
+          "recall": 0.7998247919404292,
+          "f1": 0.7823479005998286,
+          "roc_auc": 0.9457275042426994,
+          "pr_auc": 0.8543438814788473,
+          "confusion_matrix": {
+            "tn": 14316,
+            "fp": 1118,
+            "fn": 914,
+            "tp": 3652
+          }
+        }
+      },
+      "XGBoost": {
+        "best_params": {
+          "classifier__learning_rate": 0.1,
+          "classifier__max_depth": 5,
+          "classifier__n_estimators": 150,
+          "classifier__scale_pos_weight": 1.0
+        },
+        "cv_mean_roc_auc": 0.941137992321185,
+        "oof_roc_auc": 0.9410800250381557,
+        "cv_optimal_f1_threshold": 0.38,
+        "oof_at_optimal_threshold": {
+          "threshold": 0.38,
+          "accuracy": 0.89065,
+          "balanced_accuracy": 0.8620650740033822,
+          "precision": 0.7372830640335128,
+          "recall": 0.80946123521682,
+          "f1": 0.7716880676479799,
+          "roc_auc": 0.9410800250381557,
+          "pr_auc": 0.840518641731669,
+          "confusion_matrix": {
+            "tn": 14117,
+            "fp": 1317,
+            "fn": 870,
+            "tp": 3696
+          }
+        }
+      }
+    },
+    "best_model_by_test_roc_auc": "Random_Forest",
+    "test_comparison": [
+      {
+        "model": "Workbook_LR_Reference",
+        "setting": "fixed_0.50",
+        "threshold": 0.5,
+        "accuracy": 0.789,
+        "balanced_accuracy": 0.6427477799326324,
+        "precision": 0.6105263157894737,
+        "recall": 0.35876288659793815,
+        "f1": 0.45194805194805193,
+        "roc_auc": 0.7562628015378857,
+        "pr_auc": 0.4728844241990499,
+        "confusion_matrix": {
+          "tn": 1404,
+          "fp": 111,
+          "fn": 311,
+          "tp": 174
+        }
+      },
+      {
+        "model": "Workbook_LR_Reference",
+        "setting": "fixed_0.40",
+        "threshold": 0.4,
+        "accuracy": 0.7125,
+        "balanced_accuracy": 0.5999625735769454,
+        "precision": 0.40217391304347827,
+        "recall": 0.38144329896907214,
+        "f1": 0.3915343915343915,
+        "roc_auc": 0.7562628015378857,
+        "pr_auc": 0.4728844241990499,
+        "confusion_matrix": {
+          "tn": 1240,
+          "fp": 275,
+          "fn": 300,
+          "tp": 185
+        }
+      },
+      {
+        "model": "Workbook_LR_Reference",
+        "setting": "fixed_0.30",
+        "threshold": 0.3,
+        "accuracy": 0.633,
+        "balanced_accuracy": 0.677853764757919,
+        "precision": 0.37436932391523714,
+        "recall": 0.7649484536082474,
+        "f1": 0.502710027100271,
+        "roc_auc": 0.7562628015378857,
+        "pr_auc": 0.4728844241990499,
+        "confusion_matrix": {
+          "tn": 895,
+          "fp": 620,
+          "fn": 114,
+          "tp": 371
+        }
+      },
+      {
+        "model": "Logistic_Regression",
+        "setting": "default_0.50",
+        "threshold": 0.5,
+        "accuracy": 0.793,
+        "balanced_accuracy": 0.6460889387907863,
+        "precision": 0.6272401433691757,
+        "recall": 0.36082474226804123,
+        "f1": 0.4581151832460733,
+        "roc_auc": 0.7626593174781395,
+        "pr_auc": 0.4799550177511659,
+        "confusion_matrix": {
+          "tn": 1411,
+          "fp": 104,
+          "fn": 310,
+          "tp": 175
+        }
+      },
+      {
+        "model": "Logistic_Regression",
+        "setting": "cv_tuned",
+        "threshold": 0.29,
+        "accuracy": 0.6595,
+        "balanced_accuracy": 0.6918410397740805,
+        "precision": 0.39439655172413796,
+        "recall": 0.7546391752577319,
+        "f1": 0.5180467091295117,
+        "roc_auc": 0.7626593174781395,
+        "pr_auc": 0.4799550177511659,
+        "confusion_matrix": {
+          "tn": 953,
+          "fp": 562,
+          "fn": 119,
+          "tp": 366
+        }
+      },
+      {
+        "model": "Logistic_Regression",
+        "setting": "fixed_0.40",
+        "threshold": 0.4,
+        "accuracy": 0.75,
+        "balanced_accuracy": 0.6541526317580212,
+        "precision": 0.4840085287846482,
+        "recall": 0.46804123711340206,
+        "f1": 0.4758909853249476,
+        "roc_auc": 0.7626593174781395,
+        "pr_auc": 0.4799550177511659,
+        "confusion_matrix": {
+          "tn": 1273,
+          "fp": 242,
+          "fn": 258,
+          "tp": 227
+        }
+      },
+      {
+        "model": "Logistic_Regression",
+        "setting": "fixed_0.30",
+        "threshold": 0.3,
+        "accuracy": 0.676,
+        "balanced_accuracy": 0.701330339219489,
+        "precision": 0.40852974186307517,
+        "recall": 0.7505154639175258,
+        "f1": 0.5290697674418605,
+        "roc_auc": 0.7626593174781395,
+        "pr_auc": 0.4799550177511659,
+        "confusion_matrix": {
+          "tn": 988,
+          "fp": 527,
+          "fn": 121,
+          "tp": 364
+        }
+      },
+      {
+        "model": "Decision_Tree",
+        "setting": "default_0.50",
+        "threshold": 0.5,
+        "accuracy": 0.7655,
+        "balanced_accuracy": 0.7912456194073015,
+        "precision": 0.51,
+        "recall": 0.8412371134020619,
+        "f1": 0.6350194552529183,
+        "roc_auc": 0.8455404715729304,
+        "pr_auc": 0.5228781185776302,
+        "confusion_matrix": {
+          "tn": 1123,
+          "fp": 392,
+          "fn": 77,
+          "tp": 408
+        }
+      },
+      {
+        "model": "Decision_Tree",
+        "setting": "cv_tuned",
+        "threshold": 0.34,
+        "accuracy": 0.753,
+        "balanced_accuracy": 0.8075261134360858,
+        "precision": 0.4949720670391061,
+        "recall": 0.9134020618556701,
+        "f1": 0.6420289855072464,
+        "roc_auc": 0.8455404715729304,
+        "pr_auc": 0.5228781185776302,
+        "confusion_matrix": {
+          "tn": 1063,
+          "fp": 452,
+          "fn": 42,
+          "tp": 443
+        }
+      },
+      {
+        "model": "Decision_Tree",
+        "setting": "fixed_0.40",
+        "threshold": 0.4,
+        "accuracy": 0.7615,
+        "balanced_accuracy": 0.8124357796604402,
+        "precision": 0.5045662100456622,
+        "recall": 0.911340206185567,
+        "f1": 0.6495224099926524,
+        "roc_auc": 0.8455404715729304,
+        "pr_auc": 0.5228781185776302,
+        "confusion_matrix": {
+          "tn": 1081,
+          "fp": 434,
+          "fn": 43,
+          "tp": 442
+        }
+      },
+      {
+        "model": "Decision_Tree",
+        "setting": "fixed_0.30",
+        "threshold": 0.3,
+        "accuracy": 0.747,
+        "balanced_accuracy": 0.8063692967234868,
+        "precision": 0.4885245901639344,
+        "recall": 0.9216494845360824,
+        "f1": 0.6385714285714286,
+        "roc_auc": 0.8455404715729304,
+        "pr_auc": 0.5228781185776302,
+        "confusion_matrix": {
+          "tn": 1047,
+          "fp": 468,
+          "fn": 38,
+          "tp": 447
+        }
+      },
+      {
+        "model": "Random_Forest",
+        "setting": "default_0.50",
+        "threshold": 0.5,
+        "accuracy": 0.839,
+        "balanced_accuracy": 0.8278452587526794,
+        "precision": 0.6316639741518578,
+        "recall": 0.8061855670103093,
+        "f1": 0.7083333333333334,
+        "roc_auc": 0.8908033071348372,
+        "pr_auc": 0.5846213773687196,
+        "confusion_matrix": {
+          "tn": 1287,
+          "fp": 228,
+          "fn": 94,
+          "tp": 391
+        }
+      },
+      {
+        "model": "Random_Forest",
+        "setting": "cv_tuned",
+        "threshold": 0.4,
+        "accuracy": 0.823,
+        "balanced_accuracy": 0.8474226804123712,
+        "precision": 0.5888738127544098,
+        "recall": 0.8948453608247423,
+        "f1": 0.7103109656301145,
+        "roc_auc": 0.8908033071348372,
+        "pr_auc": 0.5846213773687196,
+        "confusion_matrix": {
+          "tn": 1212,
+          "fp": 303,
+          "fn": 51,
+          "tp": 434
+        }
+      },
+      {
+        "model": "Random_Forest",
+        "setting": "fixed_0.40",
+        "threshold": 0.4,
+        "accuracy": 0.823,
+        "balanced_accuracy": 0.8474226804123712,
+        "precision": 0.5888738127544098,
+        "recall": 0.8948453608247423,
+        "f1": 0.7103109656301145,
+        "roc_auc": 0.8908033071348372,
+        "pr_auc": 0.5846213773687196,
+        "confusion_matrix": {
+          "tn": 1212,
+          "fp": 303,
+          "fn": 51,
+          "tp": 434
+        }
+      },
+      {
+        "model": "Random_Forest",
+        "setting": "fixed_0.30",
+        "threshold": 0.3,
+        "accuracy": 0.7735,
+        "balanced_accuracy": 0.8392807321969311,
+        "precision": 0.5176600441501104,
+        "recall": 0.9670103092783505,
+        "f1": 0.6743350107836089,
+        "roc_auc": 0.8908033071348372,
+        "pr_auc": 0.5846213773687196,
+        "confusion_matrix": {
+          "tn": 1078,
+          "fp": 437,
+          "fn": 16,
+          "tp": 469
+        }
+      },
+      {
+        "model": "XGBoost",
+        "setting": "default_0.50",
+        "threshold": 0.5,
+        "accuracy": 0.8215,
+        "balanced_accuracy": 0.7938654690211289,
+        "precision": 0.6084745762711864,
+        "recall": 0.7402061855670103,
+        "f1": 0.6679069767441861,
+        "roc_auc": 0.8725174373107414,
+        "pr_auc": 0.5683735400850605,
+        "confusion_matrix": {
+          "tn": 1284,
+          "fp": 231,
+          "fn": 126,
+          "tp": 359
+        }
+      },
+      {
+        "model": "XGBoost",
+        "setting": "cv_tuned",
+        "threshold": 0.38,
+        "accuracy": 0.801,
+        "balanced_accuracy": 0.8258922799496444,
+        "precision": 0.557161629434954,
+        "recall": 0.8742268041237113,
+        "f1": 0.680577849117175,
+        "roc_auc": 0.8725174373107414,
+        "pr_auc": 0.5683735400850605,
+        "confusion_matrix": {
+          "tn": 1178,
+          "fp": 337,
+          "fn": 61,
+          "tp": 424
+        }
+      },
+      {
+        "model": "XGBoost",
+        "setting": "fixed_0.40",
+        "threshold": 0.4,
+        "accuracy": 0.807,
+        "balanced_accuracy": 0.8235446225034875,
+        "precision": 0.5677154582763337,
+        "recall": 0.8556701030927835,
+        "f1": 0.6825657894736842,
+        "roc_auc": 0.8725174373107414,
+        "pr_auc": 0.5683735400850605,
+        "confusion_matrix": {
+          "tn": 1199,
+          "fp": 316,
+          "fn": 70,
+          "tp": 415
+        }
+      },
+      {
+        "model": "XGBoost",
+        "setting": "fixed_0.30",
+        "threshold": 0.3,
+        "accuracy": 0.76,
+        "balanced_accuracy": 0.8093429961552856,
+        "precision": 0.5028636884306987,
+        "recall": 0.9051546391752577,
+        "f1": 0.646539027982327,
+        "roc_auc": 0.8725174373107414,
+        "pr_auc": 0.5683735400850605,
+        "confusion_matrix": {
+          "tn": 1081,
+          "fp": 434,
+          "fn": 46,
+          "tp": 439
+        }
+      }
+    ],
+    "odds_ratios": [
+      {
+        "feature": "const",
+        "coef": -1.4915810670593126,
+        "std_err": 0.10008214108301511,
+        "p_value": 3.124360979469169e-50,
+        "odds_ratio": 0.22501660779954194,
+        "or_ci_low": 0.1849372946721505,
+        "or_ci_high": 0.27378184522149585
+      },
+      {
+        "feature": "ATD",
+        "coef": -0.009251914783252099,
+        "std_err": 0.00037790313938436675,
+        "p_value": 2.2837775251154797e-132,
+        "odds_ratio": 0.9907907524942661,
+        "or_ci_low": 0.9900571687327121,
+        "or_ci_high": 0.9915248798053768
+      },
+      {
+        "feature": "Alarm Tag Type_Level",
+        "coef": -0.9050140611614692,
+        "std_err": 0.05750301069220084,
+        "p_value": 8.230700947457234e-56,
+        "odds_ratio": 0.40453619681424335,
+        "or_ci_low": 0.36141879679554173,
+        "or_ci_high": 0.452797519066255
+      },
+      {
+        "feature": "Alarm Tag Type_Flow",
+        "coef": 0.3225261141437824,
+        "std_err": 0.05937961533027237,
+        "p_value": 5.5852081351169e-08,
+        "odds_ratio": 1.3806109438615202,
+        "or_ci_low": 1.2289304111930681,
+        "or_ci_high": 1.5510126211782276
+      },
+      {
+        "feature": "Alarm Tag Type_Pressure",
+        "coef": 1.1308535464370897,
+        "std_err": 0.05796700268286981,
+        "p_value": 9.283626752715803e-85,
+        "odds_ratio": 3.0982999146788974,
+        "or_ci_low": 2.7655521534919116,
+        "or_ci_high": 3.471083468514071
+      },
+      {
+        "feature": "Alarm Tag Type_Temperature",
+        "coef": -1.1130802291385837,
+        "std_err": 0.09396803005063516,
+        "p_value": 2.275815338480448e-32,
+        "odds_ratio": 0.3285454057530906,
+        "or_ci_low": 0.2732811435824314,
+        "or_ci_high": 0.39498547988512694
+      },
+      {
+        "feature": "M_2",
+        "coef": 0.14092026076292904,
+        "std_err": 0.10610332374309046,
+        "p_value": 0.1841312624962339,
+        "odds_ratio": 1.15133283792225,
+        "or_ci_low": 0.9351592602187315,
+        "or_ci_high": 1.4174775998775384
+      },
+      {
+        "feature": "M_3",
+        "coef": 0.13461252312125102,
+        "std_err": 0.10809708105443756,
+        "p_value": 0.21302411960557144,
+        "odds_ratio": 1.144093388718826,
+        "or_ci_low": 0.9256548346525826,
+        "or_ci_high": 1.4140796689096349
+      },
+      {
+        "feature": "M_4",
+        "coef": -0.02534220606581308,
+        "std_err": 0.0856558650457986,
+        "p_value": 0.7673364482544442,
+        "odds_ratio": 0.9749762121607048,
+        "or_ci_low": 0.8242968025817431,
+        "or_ci_high": 1.1531994438192301
+      },
+      {
+        "feature": "M_5",
+        "coef": 0.31653158973550705,
+        "std_err": 0.0995506982200932,
+        "p_value": 0.0014747750409122,
+        "odds_ratio": 1.3723595940280735,
+        "or_ci_low": 1.1290942996220292,
+        "or_ci_high": 1.6680368114083717
+      },
+      {
+        "feature": "M_6",
+        "coef": 0.013018408150011375,
+        "std_err": 0.09326413148295368,
+        "p_value": 0.8889867545545929,
+        "odds_ratio": 1.0131035165496698,
+        "or_ci_low": 0.8438538772411504,
+        "or_ci_high": 1.2162991282340176
+      },
+      {
+        "feature": "M_7",
+        "coef": -0.42285837521151864,
+        "std_err": 0.10492260207416683,
+        "p_value": 5.573098669166142e-05,
+        "odds_ratio": 0.6551714150546158,
+        "or_ci_low": 0.5333897432396598,
+        "or_ci_high": 0.8047578502307262
+      },
+      {
+        "feature": "M_8",
+        "coef": 0.3821034930207261,
+        "std_err": 0.09496985795488949,
+        "p_value": 5.735941454635295e-05,
+        "odds_ratio": 1.4653637322047262,
+        "or_ci_low": 1.2164855341624097,
+        "or_ci_high": 1.7651593934813576
+      },
+      {
+        "feature": "M_9",
+        "coef": -0.6599485825048159,
+        "std_err": 0.13549799865280213,
+        "p_value": 1.112930014101144e-06,
+        "odds_ratio": 0.5168779103759282,
+        "or_ci_low": 0.3963253635931926,
+        "or_ci_high": 0.6740996130361587
+      },
+      {
+        "feature": "M_10",
+        "coef": -0.3268155928244076,
+        "std_err": 0.09502381711724427,
+        "p_value": 0.0005832164922781987,
+        "odds_ratio": 0.721216728304367,
+        "or_ci_low": 0.5986615581103674,
+        "or_ci_high": 0.8688608148281358
+      },
+      {
+        "feature": "M_11",
+        "coef": 0.9682540115383191,
+        "std_err": 0.08594846514273127,
+        "p_value": 1.94205732090293e-29,
+        "odds_ratio": 2.6333426572812666,
+        "or_ci_low": 2.2250916712517537,
+        "or_ci_high": 3.1164979134347632
+      },
+      {
+        "feature": "M_12",
+        "coef": 0.47603512272422394,
+        "std_err": 0.08712653047230029,
+        "p_value": 4.6625408909353046e-08,
+        "odds_ratio": 1.6096795512965625,
+        "or_ci_low": 1.3569916952503471,
+        "or_ci_high": 1.9094208659724219
+      },
+      {
+        "feature": "H_7-12",
+        "coef": 0.20780912559906534,
+        "std_err": 0.05806307018987045,
+        "p_value": 0.00034487971052612126,
+        "odds_ratio": 1.2309781848996977,
+        "or_ci_low": 1.0985680941187295,
+        "or_ci_high": 1.379347625159761
+      },
+      {
+        "feature": "H_13-18",
+        "coef": 0.2947396849826388,
+        "std_err": 0.05676287380791015,
+        "p_value": 2.0751906444880908e-07,
+        "odds_ratio": 1.3427767682286942,
+        "or_ci_low": 1.2013987424066377,
+        "or_ci_high": 1.500791856734288
+      },
+      {
+        "feature": "H_19-24",
+        "coef": 0.3741983680057233,
+        "std_err": 0.06142536590340022,
+        "p_value": 1.1156497122601845e-09,
+        "odds_ratio": 1.4538255143227703,
+        "or_ci_low": 1.2889228416619145,
+        "or_ci_high": 1.6398255642444957
+      },
+      {
+        "feature": "Week_2nd Week",
+        "coef": 0.5045901159388382,
+        "std_err": 0.06873635871345538,
+        "p_value": 2.120843396145688e-13,
+        "odds_ratio": 1.656306487678302,
+        "or_ci_low": 1.4475454492707744,
+        "or_ci_high": 1.89517447103802
+      },
+      {
+        "feature": "Week_3rd Week",
+        "coef": 0.7446627382370808,
+        "std_err": 0.06938704808649684,
+        "p_value": 7.200974433076865e-27,
+        "odds_ratio": 2.1057311326145265,
+        "or_ci_low": 1.8379790451926565,
+        "or_ci_high": 2.4124886594652524
+      },
+      {
+        "feature": "Week_4th Week",
+        "coef": 0.5554796280398977,
+        "std_err": 0.07041922188770498,
+        "p_value": 3.0662074705632966e-15,
+        "odds_ratio": 1.742776668906971,
+        "or_ci_low": 1.5181014214950495,
+        "or_ci_high": 2.0007032960257214
+      }
+    ],
+    "decision_tree_rules_top4": "|--- ATD <= 13.50\n|   |--- Alarm Tag Type_Level <= 0.50\n|   |   |--- Alarm Tag Type_Pressure <= 0.50\n|   |   |   |--- Week_3rd Week <= 0.50\n|   |   |   |   |--- M_4 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_4 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |--- Week_3rd Week >  0.50\n|   |   |   |   |--- M_4 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_4 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 5\n|   |   |--- Alarm Tag Type_Pressure >  0.50\n|   |   |   |--- M_10 <= 0.50\n|   |   |   |   |--- M_3 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_3 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 5\n|   |   |   |--- M_10 >  0.50\n|   |   |   |   |--- Week_3rd Week <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 4\n|   |   |   |   |--- Week_3rd Week >  0.50\n|   |   |   |   |   |--- truncated branch of depth 3\n|   |--- Alarm Tag Type_Level >  0.50\n|   |   |--- M_11 <= 0.50\n|   |   |   |--- M_10 <= 0.50\n|   |   |   |   |--- M_8 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_8 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 4\n|   |   |   |--- M_10 >  0.50\n|   |   |   |   |--- Week_4th Week <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 4\n|   |   |   |   |--- Week_4th Week >  0.50\n|   |   |   |   |   |--- truncated branch of depth 5\n|   |   |--- M_11 >  0.50\n|   |   |   |--- Week_2nd Week <= 0.50\n|   |   |   |   |--- Week_4th Week <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 4\n|   |   |   |   |--- Week_4th Week >  0.50\n|   |   |   |   |   |--- truncated branch of depth 3\n|   |   |   |--- Week_2nd Week >  0.50\n|   |   |   |   |--- ATD <= 6.50\n|   |   |   |   |   |--- truncated branch of depth 3\n|   |   |   |   |--- ATD >  6.50\n|   |   |   |   |   |--- truncated branch of depth 3\n|--- ATD >  13.50\n|   |--- Alarm Tag Type_Pressure <= 0.50\n|   |   |--- ATD <= 21.50\n|   |   |   |--- M_11 <= 0.50\n|   |   |   |   |--- Alarm Tag Type_Flow <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- Alarm Tag Type_Flow >  0.50\n|   |   |   |   |   |--- truncated branch of depth 5\n|   |   |   |--- M_11 >  0.50\n|   |   |   |   |--- Week_2nd Week <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 4\n|   |   |   |   |--- Week_2nd Week >  0.50\n|   |   |   |   |   |--- truncated branch of depth 2\n|   |   |--- ATD >  21.50\n|   |   |   |--- ATD <= 31.50\n|   |   |   |   |--- M_11 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_11 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |--- ATD >  31.50\n|   |   |   |   |--- Alarm Tag Type_Flow <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- Alarm Tag Type_Flow >  0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |--- Alarm Tag Type_Pressure >  0.50\n|   |   |--- ATD <= 29.50\n|   |   |   |--- Week_2nd Week <= 0.50\n|   |   |   |   |--- M_3 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_3 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 2\n|   |   |   |--- Week_2nd Week >  0.50\n|   |   |   |   |--- H_13-18 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 5\n|   |   |   |   |--- H_13-18 >  0.50\n|   |   |   |   |   |--- truncated branch of depth 2\n|   |   |--- ATD >  29.50\n|   |   |   |--- M_12 <= 0.50\n|   |   |   |   |--- M_3 <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 6\n|   |   |   |   |--- M_3 >  0.50\n|   |   |   |   |   |--- class: 1\n|   |   |   |--- M_12 >  0.50\n|   |   |   |   |--- Week_3rd Week <= 0.50\n|   |   |   |   |   |--- truncated branch of depth 3\n|   |   |   |   |--- Week_3rd Week >  0.50\n|   |   |   |   |   |--- class: 0\n",
+    "top_feature_importances": {
+      "source_model": "Random_Forest",
+      "features": [
+        {
+          "feature": "ATD",
+          "importance": 0.43867745121036883
+        },
+        {
+          "feature": "Alarm Tag Type_Pressure",
+          "importance": 0.09950159233865626
+        },
+        {
+          "feature": "Alarm Tag Type_Level",
+          "importance": 0.05621597121069898
+        },
+        {
+          "feature": "M_4",
+          "importance": 0.039381642638946085
+        },
+        {
+          "feature": "Week_2nd Week",
+          "importance": 0.03916319517244915
+        },
+        {
+          "feature": "Alarm Tag Type_Flow",
+          "importance": 0.037484580567104554
+        },
+        {
+          "feature": "M_11",
+          "importance": 0.031109706711042837
+        },
+        {
+          "feature": "Week_3rd Week",
+          "importance": 0.03079200100456157
+        },
+        {
+          "feature": "H_13-18",
+          "importance": 0.02825573973767415
+        },
+        {
+          "feature": "Week_4th Week",
+          "importance": 0.02801667170175464
+        },
+        {
+          "feature": "Alarm Tag Type_Temperature",
+          "importance": 0.022154433155105555
+        },
+        {
+          "feature": "H_19-24",
+          "importance": 0.018800020546256437
+        },
+        {
+          "feature": "H_7-12",
+          "importance": 0.018032838327301706
+        },
+        {
+          "feature": "M_12",
+          "importance": 0.017844287512244317
+        },
+        {
+          "feature": "M_10",
+          "importance": 0.016010739491599417
+        },
+        {
+          "feature": "M_3",
+          "importance": 0.014781054647133989
+        },
+        {
+          "feature": "M_8",
+          "importance": 0.014282585109689017
+        },
+        {
+          "feature": "M_5",
+          "importance": 0.012981375156396469
+        },
+        {
+          "feature": "M_2",
+          "importance": 0.009719897310159284
+        },
+        {
+          "feature": "M_7",
+          "importance": 0.009688770461630311
+        },
+        {
+          "feature": "M_6",
+          "importance": 0.00922185247297163
+        },
+        {
+          "feature": "M_9",
+          "importance": 0.007883593516254962
+        }
+      ]
+    },
+    "lift_table": [
+      {
+        "decile": 1,
+        "Count": 200,
+        "Positives": 126,
+        "Avg_Prob": 0.8321520575562283,
+        "Response_Rate": 0.63,
+        "Lift": 2.597938144329897,
+        "Cum_Positives": 126,
+        "Cum_Capture_Pct": 25.979381443298973
+      },
+      {
+        "decile": 2,
+        "Count": 200,
+        "Positives": 131,
+        "Avg_Prob": 0.7142189291228346,
+        "Response_Rate": 0.655,
+        "Lift": 2.7010309278350517,
+        "Cum_Positives": 257,
+        "Cum_Capture_Pct": 52.98969072164949
+      },
+      {
+        "decile": 3,
+        "Count": 200,
+        "Positives": 124,
+        "Avg_Prob": 0.6190885435361014,
+        "Response_Rate": 0.62,
+        "Lift": 2.5567010309278353,
+        "Cum_Positives": 381,
+        "Cum_Capture_Pct": 78.55670103092784
+      },
+      {
+        "decile": 4,
+        "Count": 200,
+        "Positives": 69,
+        "Avg_Prob": 0.43245473237994825,
+        "Response_Rate": 0.345,
+        "Lift": 1.4226804123711339,
+        "Cum_Positives": 450,
+        "Cum_Capture_Pct": 92.78350515463917
+      },
+      {
+        "decile": 5,
+        "Count": 200,
+        "Positives": 22,
+        "Avg_Prob": 0.29474898154899226,
+        "Response_Rate": 0.11,
+        "Lift": 0.4536082474226804,
+        "Cum_Positives": 472,
+        "Cum_Capture_Pct": 97.31958762886597
+      },
+      {
+        "decile": 6,
+        "Count": 200,
+        "Positives": 9,
+        "Avg_Prob": 0.1786606093691604,
+        "Response_Rate": 0.045,
+        "Lift": 0.18556701030927836,
+        "Cum_Positives": 481,
+        "Cum_Capture_Pct": 99.17525773195877
+      },
+      {
+        "decile": 7,
+        "Count": 200,
+        "Positives": 4,
+        "Avg_Prob": 0.09666525668222313,
+        "Response_Rate": 0.02,
+        "Lift": 0.08247422680412371,
+        "Cum_Positives": 485,
+        "Cum_Capture_Pct": 100.0
+      },
+      {
+        "decile": 8,
+        "Count": 200,
+        "Positives": 0,
+        "Avg_Prob": 0.045721720541743574,
+        "Response_Rate": 0.0,
+        "Lift": 0.0,
+        "Cum_Positives": 485,
+        "Cum_Capture_Pct": 100.0
+      },
+      {
+        "decile": 9,
+        "Count": 200,
+        "Positives": 0,
+        "Avg_Prob": 0.01847699703996706,
+        "Response_Rate": 0.0,
+        "Lift": 0.0,
+        "Cum_Positives": 485,
+        "Cum_Capture_Pct": 100.0
+      },
+      {
+        "decile": 10,
+        "Count": 200,
+        "Positives": 0,
+        "Avg_Prob": 0.005333417502038698,
+        "Response_Rate": 0.0,
+        "Lift": 0.0,
+        "Cum_Positives": 485,
+        "Cum_Capture_Pct": 100.0
+      }
+    ],
+    "sensitivity_and_subgroup_audits": {
+      "deduplicated_and_unseen": {
+        "train_dedup_rows": 14592,
+        "test_dedup_rows": 1225,
+        "test_unseen_feature_rows": 515,
+        "models": {
+          "Logistic_Regression": {
+            "dedup_test": {
+              "threshold": 0.29,
+              "accuracy": 0.8195918367346938,
+              "balanced_accuracy": 0.5652149863559259,
+              "precision": 0.3274336283185841,
+              "recall": 0.2032967032967033,
+              "f1": 0.25084745762711863,
+              "roc_auc": 0.7602620294374848,
+              "pr_auc": 0.3161628464071567,
+              "confusion_matrix": {
+                "tn": 967,
+                "fp": 76,
+                "fn": 145,
+                "tp": 37
+              }
+            },
+            "unseen_feature_combos_test": {
+              "threshold": 0.29,
+              "accuracy": 0.7203883495145631,
+              "balanced_accuracy": 0.7233714788732395,
+              "precision": 0.536697247706422,
+              "recall": 0.73125,
+              "f1": 0.6190476190476191,
+              "roc_auc": 0.7885827464788733,
+              "pr_auc": 0.517323864071515,
+              "confusion_matrix": {
+                "tn": 254,
+                "fp": 101,
+                "fn": 43,
+                "tp": 117
+              }
+            }
+          },
+          "Decision_Tree": {
+            "dedup_test": {
+              "threshold": 0.34,
+              "accuracy": 0.8179591836734694,
+              "balanced_accuracy": 0.7207389925510731,
+              "precision": 0.4189723320158103,
+              "recall": 0.5824175824175825,
+              "f1": 0.48735632183908045,
+              "roc_auc": 0.8419473623212836,
+              "pr_auc": 0.4233645698175764,
+              "confusion_matrix": {
+                "tn": 896,
+                "fp": 147,
+                "fn": 76,
+                "tp": 106
+              }
+            },
+            "unseen_feature_combos_test": {
+              "threshold": 0.34,
+              "accuracy": 0.7689320388349514,
+              "balanced_accuracy": 0.7465669014084507,
+              "precision": 0.6145251396648045,
+              "recall": 0.6875,
+              "f1": 0.6489675516224189,
+              "roc_auc": 0.8355633802816901,
+              "pr_auc": 0.598477488478685,
+              "confusion_matrix": {
+                "tn": 286,
+                "fp": 69,
+                "fn": 50,
+                "tp": 110
+              }
+            }
+          },
+          "Random_Forest": {
+            "dedup_test": {
+              "threshold": 0.4,
+              "accuracy": 0.8587755102040816,
+              "balanced_accuracy": 0.7877977726971015,
+              "precision": 0.5186721991701245,
+              "recall": 0.6868131868131868,
+              "f1": 0.5910165484633569,
+              "roc_auc": 0.9048576064395815,
+              "pr_auc": 0.5385689938249266,
+              "confusion_matrix": {
+                "tn": 927,
+                "fp": 116,
+                "fn": 57,
+                "tp": 125
+              }
+            },
+            "unseen_feature_combos_test": {
+              "threshold": 0.4,
+              "accuracy": 0.7883495145631068,
+              "balanced_accuracy": 0.8275968309859155,
+              "precision": 0.6032388663967612,
+              "recall": 0.93125,
+              "f1": 0.7321867321867321,
+              "roc_auc": 0.8896038732394366,
+              "pr_auc": 0.7115932784432267,
+              "confusion_matrix": {
+                "tn": 257,
+                "fp": 98,
+                "fn": 11,
+                "tp": 149
+              }
+            }
+          },
+          "XGBoost": {
+            "dedup_test": {
+              "threshold": 0.38,
+              "accuracy": 0.8489795918367347,
+              "balanced_accuracy": 0.7865808687956339,
+              "precision": 0.49416342412451364,
+              "recall": 0.6978021978021978,
+              "f1": 0.5785876993166287,
+              "roc_auc": 0.8957387291519603,
+              "pr_auc": 0.5611547795876626,
+              "confusion_matrix": {
+                "tn": 913,
+                "fp": 130,
+                "fn": 55,
+                "tp": 127
+              }
+            },
+            "unseen_feature_combos_test": {
+              "threshold": 0.38,
+              "accuracy": 0.7980582524271844,
+              "balanced_accuracy": 0.8346390845070423,
+              "precision": 0.6157024793388429,
+              "recall": 0.93125,
+              "f1": 0.7412935323383084,
+              "roc_auc": 0.9092693661971831,
+              "pr_auc": 0.8009023508937076,
+              "confusion_matrix": {
+                "tn": 262,
+                "fp": 93,
+                "fn": 11,
+                "tp": 149
+              }
+            }
+          }
+        }
+      },
+      "tag_grouped_cv_by_SO": {
+        "Logistic_Regression": {
+          "mean_roc_auc": 0.803652264365571,
+          "std_roc_auc": 0.04035517285073626,
+          "mean_f1": 0.5009250870926201,
+          "mean_precision": 0.45408012799052455,
+          "mean_recall": 0.6497493465950591
+        },
+        "Decision_Tree": {
+          "mean_roc_auc": 0.8530170522127216,
+          "std_roc_auc": 0.03872408968111863,
+          "mean_f1": 0.6206961834129936,
+          "mean_precision": 0.5831632442994146,
+          "mean_recall": 0.6847393484680582
+        },
+        "Random_Forest": {
+          "mean_roc_auc": 0.882611048171215,
+          "std_roc_auc": 0.035752939491909295,
+          "mean_f1": 0.6060491058625972,
+          "mean_precision": 0.648338143773137,
+          "mean_recall": 0.588173803196137
+        },
+        "XGBoost": {
+          "mean_roc_auc": 0.8789309800255654,
+          "std_roc_auc": 0.03709707488837639,
+          "mean_f1": 0.6166381388566726,
+          "mean_precision": 0.634523040184068,
+          "mean_recall": 0.6181113441804534
+        }
+      },
+      "plant_area_subgroups": {
+        "Evaporator": {
+          "rows": 44,
+          "chb_rate": 0.045454545454545456,
+          "models": {
+            "Logistic_Regression": {
+              "threshold": 0.29,
+              "accuracy": 0.38636363636363635,
+              "balanced_accuracy": 0.44047619047619047,
+              "precision": 0.037037037037037035,
+              "recall": 0.5,
+              "f1": 0.06896551724137931,
+              "roc_auc": 0.2857142857142857,
+              "pr_auc": 0.04625779625779626,
+              "confusion_matrix": {
+                "tn": 16,
+                "fp": 26,
+                "fn": 1,
+                "tp": 1
+              }
+            },
+            "Decision_Tree": {
+              "threshold": 0.34,
+              "accuracy": 0.5681818181818182,
+              "balanced_accuracy": 0.5357142857142857,
+              "precision": 0.05263157894736842,
+              "recall": 0.5,
+              "f1": 0.09523809523809523,
+              "roc_auc": 0.5833333333333333,
+              "pr_auc": 0.06349206349206349,
+              "confusion_matrix": {
+                "tn": 24,
+                "fp": 18,
+                "fn": 1,
+                "tp": 1
+              }
+            },
+            "Random_Forest": {
+              "threshold": 0.4,
+              "accuracy": 0.9090909090909091,
+              "balanced_accuracy": 0.47619047619047616,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0,
+              "roc_auc": 0.5119047619047619,
+              "pr_auc": 0.067816091954023,
+              "confusion_matrix": {
+                "tn": 40,
+                "fp": 2,
+                "fn": 2,
+                "tp": 0
+              }
+            },
+            "XGBoost": {
+              "threshold": 0.38,
+              "accuracy": 0.5909090909090909,
+              "balanced_accuracy": 0.30952380952380953,
+              "precision": 0.0,
+              "recall": 0.0,
+              "f1": 0.0,
+              "roc_auc": 0.23809523809523808,
+              "pr_auc": 0.043498168498168496,
+              "confusion_matrix": {
+                "tn": 26,
+                "fp": 16,
+                "fn": 2,
+                "tp": 0
+              }
+            }
+          }
+        },
+        "Miscellaneous": {
+          "rows": 1686,
+          "chb_rate": 0.2627520759193357,
+          "models": {
+            "Logistic_Regression": {
+              "threshold": 0.29,
+              "accuracy": 0.6862396204033214,
+              "balanced_accuracy": 0.7254630445165613,
+              "precision": 0.4463840399002494,
+              "recall": 0.8081264108352144,
+              "f1": 0.5751004016064257,
+              "roc_auc": 0.7940602815949906,
+              "pr_auc": 0.522899296620525,
+              "confusion_matrix": {
+                "tn": 799,
+                "fp": 444,
+                "fn": 85,
+                "tp": 358
+              }
+            },
+            "Decision_Tree": {
+              "threshold": 0.34,
+              "accuracy": 0.7627520759193357,
+              "balanced_accuracy": 0.8107687474234948,
+              "precision": 0.5281045751633987,
+              "recall": 0.9119638826185101,
+              "f1": 0.6688741721854304,
+              "roc_auc": 0.8348930080686607,
+              "pr_auc": 0.5255129477463722,
+              "confusion_matrix": {
+                "tn": 882,
+                "fp": 361,
+                "fn": 39,
+                "tp": 404
+              }
+            },
+            "Random_Forest": {
+              "threshold": 0.4,
+              "accuracy": 0.8084223013048636,
+              "balanced_accuracy": 0.835930874295604,
+              "precision": 0.5892857142857143,
+              "recall": 0.8939051918735892,
+              "f1": 0.7103139013452915,
+              "roc_auc": 0.8786041561866089,
+              "pr_auc": 0.5772863889189856,
+              "confusion_matrix": {
+                "tn": 967,
+                "fp": 276,
+                "fn": 47,
+                "tp": 396
+              }
+            },
+            "XGBoost": {
+              "threshold": 0.38,
+              "accuracy": 0.8072360616844603,
+              "balanced_accuracy": 0.8278622134971643,
+              "precision": 0.5902140672782875,
+              "recall": 0.871331828442438,
+              "f1": 0.7037374658158614,
+              "roc_auc": 0.8651318716641636,
+              "pr_auc": 0.5681177923945101,
+              "confusion_matrix": {
+                "tn": 975,
+                "fp": 268,
+                "fn": 57,
+                "tp": 386
+              }
+            }
+          }
+        },
+        "Unmapped": {
+          "rows": 270,
+          "chb_rate": 0.14814814814814814,
+          "models": {
+            "Logistic_Regression": {
+              "threshold": 0.29,
+              "accuracy": 0.5370370370370371,
+              "balanced_accuracy": 0.38749999999999996,
+              "precision": 0.0707070707070707,
+              "recall": 0.175,
+              "f1": 0.10071942446043165,
+              "roc_auc": 0.35288043478260867,
+              "pr_auc": 0.11623030583906482,
+              "confusion_matrix": {
+                "tn": 138,
+                "fp": 92,
+                "fn": 33,
+                "tp": 7
+              }
+            },
+            "Decision_Tree": {
+              "threshold": 0.34,
+              "accuracy": 0.7222222222222222,
+              "balanced_accuracy": 0.816304347826087,
+              "precision": 0.34234234234234234,
+              "recall": 0.95,
+              "f1": 0.5033112582781457,
+              "roc_auc": 0.9518478260869565,
+              "pr_auc": 0.7467335711079636,
+              "confusion_matrix": {
+                "tn": 157,
+                "fp": 73,
+                "fn": 2,
+                "tp": 38
+              }
+            },
+            "Random_Forest": {
+              "threshold": 0.4,
+              "accuracy": 0.9,
+              "balanced_accuracy": 0.9206521739130434,
+              "precision": 0.6031746031746031,
+              "recall": 0.95,
+              "f1": 0.7378640776699029,
+              "roc_auc": 0.9503804347826087,
+              "pr_auc": 0.7615845078260135,
+              "confusion_matrix": {
+                "tn": 205,
+                "fp": 25,
+                "fn": 2,
+                "tp": 38
+              }
+            },
+            "XGBoost": {
+              "threshold": 0.38,
+              "accuracy": 0.7962962962962963,
+              "balanced_accuracy": 0.8597826086956522,
+              "precision": 0.4175824175824176,
+              "recall": 0.95,
+              "f1": 0.5801526717557252,
+              "roc_auc": 0.9294565217391304,
+              "pr_auc": 0.6954273416475747,
+              "confusion_matrix": {
+                "tn": 177,
+                "fp": 53,
+                "fn": 2,
+                "tp": 38
+              }
+            }
+          }
+        }
+      }
+    },
+    "charts": [
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\08_chattering_roc_pr_curves.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\09_chattering_threshold_tuning.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\10_chattering_interpretability.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\11_decision_tree_rules.png"
+    ]
+  },
+  "task3_markov": {
+    "reconciliation": {
+      "viz_sheet_is_chronological": false,
+      "published_matches_sheet_order_wraparound": true,
+      "note": "The workbook's published Markov matrix reflects sheet row order with wrap-around (85,397 pairs). Sorting Data for Visualization chronologically reduces self-loop persistence by ~4-7 percentage points."
+    },
+    "published_workbook_matrix": {
+      "counts": {
+        "Others": {
+          "Others": 11250,
+          "Level": 3134,
+          "Flow": 992,
+          "Pressure": 963,
+          "Temperature": 814
+        },
+        "Level": {
+          "Others": 3118,
+          "Level": 23463,
+          "Flow": 1517,
+          "Pressure": 1811,
+          "Temperature": 1469
+        },
+        "Flow": {
+          "Others": 945,
+          "Level": 1472,
+          "Flow": 9588,
+          "Pressure": 530,
+          "Temperature": 803
+        },
+        "Pressure": {
+          "Others": 949,
+          "Level": 1778,
+          "Flow": 575,
+          "Pressure": 8989,
+          "Temperature": 433
+        },
+        "Temperature": {
+          "Others": 891,
+          "Level": 1531,
+          "Flow": 666,
+          "Pressure": 431,
+          "Temperature": 7285
+        }
+      },
+      "probabilities": {
+        "Others": {
+          "Others": 0.655862,
+          "Level": 0.182709,
+          "Flow": 0.057832,
+          "Pressure": 0.056142,
+          "Temperature": 0.047455
+        },
+        "Level": {
+          "Others": 0.099369,
+          "Level": 0.747753,
+          "Flow": 0.048346,
+          "Pressure": 0.057716,
+          "Temperature": 0.046816
+        },
+        "Flow": {
+          "Others": 0.07085,
+          "Level": 0.110361,
+          "Flow": 0.718848,
+          "Pressure": 0.039736,
+          "Temperature": 0.060204
+        },
+        "Pressure": {
+          "Others": 0.074583,
+          "Level": 0.139736,
+          "Flow": 0.04519,
+          "Pressure": 0.70646,
+          "Temperature": 0.03403
+        },
+        "Temperature": {
+          "Others": 0.082469,
+          "Level": 0.141707,
+          "Flow": 0.061644,
+          "Pressure": 0.039893,
+          "Temperature": 0.674287
+        }
+      },
+      "steady_state": {
+        "Others": 0.200862,
+        "Level": 0.367437,
+        "Flow": 0.156188,
+        "Pressure": 0.148998,
+        "Temperature": 0.126515
+      },
+      "p2": {
+        "Others": {
+          "Others": 0.460509,
+          "Level": 0.277405,
+          "Flow": 0.093798,
+          "Pressure": 0.091219,
+          "Temperature": 0.077069
+        },
+        "Level": {
+          "Others": 0.151067,
+          "Level": 0.597325,
+          "Flow": 0.082145,
+          "Pressure": 0.093298,
+          "Temperature": 0.076165
+        },
+        "Flow": {
+          "Others": 0.116294,
+          "Level": 0.188885,
+          "Flow": 0.531683,
+          "Pressure": 0.069385,
+          "Temperature": 0.093753
+        },
+        "Pressure": {
+          "Others": 0.1215,
+          "Level": 0.226642,
+          "Flow": 0.077577,
+          "Pressure": 0.514491,
+          "Temperature": 0.059789
+        },
+        "Temperature": {
+          "Others": 0.131121,
+          "Level": 0.228958,
+          "Flow": 0.099301,
+          "Pressure": 0.07034,
+          "Temperature": 0.47028
+        }
+      },
+      "p3": {
+        "Others": {
+          "Others": 0.349401,
+          "Level": 0.325589,
+          "Flow": 0.116344,
+          "Pressure": 0.113109,
+          "Temperature": 0.095558
+        },
+        "Level": {
+          "Others": 0.177494,
+          "Level": 0.507149,
+          "Flow": 0.105576,
+          "Pressure": 0.11517,
+          "Temperature": 0.094611
+        },
+        "Flow": {
+          "Others": 0.145618,
+          "Level": 0.244146,
+          "Flow": 0.406972,
+          "Pressure": 0.091315,
+          "Temperature": 0.111949
+        },
+        "Pressure": {
+          "Others": 0.151008,
+          "Level": 0.280599,
+          "Flow": 0.100685,
+          "Pressure": 0.388838,
+          "Temperature": 0.07887
+        },
+        "Temperature": {
+          "Others": 0.159814,
+          "Level": 0.282591,
+          "Flow": 0.122203,
+          "Pressure": 0.092975,
+          "Temperature": 0.342417
+        }
+      },
+      "evaluation": {
+        "transitions_evaluated": 85396,
+        "persistence_rate": 0.7093306478055178,
+        "switch_rate": 0.2906693521944822,
+        "overall_top1_accuracy": 0.7093306478055178,
+        "overall_top2_accuracy": 0.8385287367089793,
+        "switch_only_top1_accuracy": 0.44448473128676175,
+        "switch_only_random_baseline": 0.25,
+        "switch_prediction_targets": {
+          "Others": "Level",
+          "Level": "Others",
+          "Flow": "Level",
+          "Pressure": "Level",
+          "Temperature": "Level"
+        }
+      }
+    },
+    "chronological_full_plant": {
+      "counts": {
+        "Others": {
+          "Others": 10592,
+          "Level": 3627,
+          "Flow": 1030,
+          "Pressure": 869,
+          "Temperature": 1035
+        },
+        "Level": {
+          "Others": 3588,
+          "Level": 21960,
+          "Flow": 1794,
+          "Pressure": 2144,
+          "Temperature": 1891
+        },
+        "Flow": {
+          "Others": 933,
+          "Level": 1816,
+          "Flow": 9174,
+          "Pressure": 573,
+          "Temperature": 842
+        },
+        "Pressure": {
+          "Others": 895,
+          "Level": 2082,
+          "Flow": 608,
+          "Pressure": 8579,
+          "Temperature": 560
+        },
+        "Temperature": {
+          "Others": 1144,
+          "Level": 1893,
+          "Flow": 732,
+          "Pressure": 559,
+          "Temperature": 6476
+        }
+      },
+      "probabilities": {
+        "Others": {
+          "Others": 0.617501,
+          "Level": 0.21145,
+          "Flow": 0.060048,
+          "Pressure": 0.050662,
+          "Temperature": 0.060339
+        },
+        "Level": {
+          "Others": 0.114351,
+          "Level": 0.699876,
+          "Flow": 0.057176,
+          "Pressure": 0.06833,
+          "Temperature": 0.060267
+        },
+        "Flow": {
+          "Others": 0.069951,
+          "Level": 0.136152,
+          "Flow": 0.687809,
+          "Pressure": 0.04296,
+          "Temperature": 0.063128
+        },
+        "Pressure": {
+          "Others": 0.07034,
+          "Level": 0.163628,
+          "Flow": 0.047784,
+          "Pressure": 0.674238,
+          "Temperature": 0.044011
+        },
+        "Temperature": {
+          "Others": 0.105887,
+          "Level": 0.175213,
+          "Flow": 0.067753,
+          "Pressure": 0.05174,
+          "Temperature": 0.599408
+        }
+      },
+      "steady_state": {
+        "Others": 0.200841,
+        "Level": 0.367452,
+        "Flow": 0.15619,
+        "Pressure": 0.149001,
+        "Temperature": 0.126516
+      },
+      "empirical_shares": {
+        "Others": 0.200862,
+        "Level": 0.367437,
+        "Flow": 0.156188,
+        "Pressure": 0.148998,
+        "Temperature": 0.126515
+      },
+      "p2": {
+        "Others": {
+          "Others": 0.41964,
+          "Level": 0.305597,
+          "Flow": 0.09698,
+          "Pressure": 0.085592,
+          "Temperature": 0.092191
+        },
+        "Level": {
+          "Others": 0.165831,
+          "Level": 0.54353,
+          "Flow": 0.093557,
+          "Pressure": 0.105261,
+          "Temperature": 0.091821
+        },
+        "Flow": {
+          "Others": 0.116583,
+          "Level": 0.221818,
+          "Flow": 0.491396,
+          "Pressure": 0.074627,
+          "Temperature": 0.095576
+        },
+        "Pressure": {
+          "Others": 0.117574,
+          "Level": 0.253934,
+          "Flow": 0.081645,
+          "Pressure": 0.473671,
+          "Temperature": 0.073177
+        },
+        "Temperature": {
+          "Others": 0.157269,
+          "Level": 0.267732,
+          "Flow": 0.106061,
+          "Pressure": 0.086146,
+          "Temperature": 0.382792
+        }
+      },
+      "p3": {
+        "Others": {
+          "Others": 0.31664,
+          "Level": 0.345975,
+          "Flow": 0.119711,
+          "Pressure": 0.108787,
+          "Temperature": 0.108888
+        },
+        "Level": {
+          "Others": 0.188225,
+          "Level": 0.461518,
+          "Flow": 0.116634,
+          "Pressure": 0.125282,
+          "Temperature": 0.10834
+        },
+        "Flow": {
+          "Others": 0.147098,
+          "Level": 0.275758,
+          "Flow": 0.367712,
+          "Pressure": 0.097435,
+          "Temperature": 0.111997
+        },
+        "Pressure": {
+          "Others": 0.148417,
+          "Level": 0.304026,
+          "Flow": 0.105327,
+          "Pressure": 0.349968,
+          "Temperature": 0.092262
+        },
+        "Temperature": {
+          "Others": 0.18174,
+          "Level": 0.31624,
+          "Flow": 0.127753,
+          "Pressure": 0.108707,
+          "Temperature": 0.26556
+        }
+      },
+      "evaluation": {
+        "transitions_evaluated": 85396,
+        "persistence_rate": 0.6649140474963698,
+        "switch_rate": 0.33508595250363016,
+        "overall_top1_accuracy": 0.6649140474963698,
+        "overall_top2_accuracy": 0.8172162630568176,
+        "switch_only_top1_accuracy": 0.4545168617857767,
+        "switch_only_random_baseline": 0.25,
+        "switch_prediction_targets": {
+          "Others": "Level",
+          "Level": "Others",
+          "Flow": "Level",
+          "Pressure": "Level",
+          "Temperature": "Level"
+        }
+      },
+      "worked_operator_examples": [
+        {
+          "current_type": "Others",
+          "most_likely_next_1step": "Others",
+          "most_likely_next_1step_prob": 0.6175013117238967,
+          "most_likely_switch_target": "Level",
+          "most_likely_switch_prob": 0.21144989214714627,
+          "step1_probs": {
+            "Others": 0.6175,
+            "Level": 0.2114,
+            "Flow": 0.06,
+            "Pressure": 0.0507,
+            "Temperature": 0.0603
+          },
+          "step2_probs": {
+            "Others": 0.4196,
+            "Level": 0.3056,
+            "Flow": 0.097,
+            "Pressure": 0.0856,
+            "Temperature": 0.0922
+          },
+          "step3_probs": {
+            "Others": 0.3166,
+            "Level": 0.346,
+            "Flow": 0.1197,
+            "Pressure": 0.1088,
+            "Temperature": 0.1089
+          }
+        },
+        {
+          "current_type": "Level",
+          "most_likely_next_1step": "Level",
+          "most_likely_next_1step_prob": 0.6998757051343341,
+          "most_likely_switch_target": "Others",
+          "most_likely_switch_prob": 0.11435127641265895,
+          "step1_probs": {
+            "Others": 0.1144,
+            "Level": 0.6999,
+            "Flow": 0.0572,
+            "Pressure": 0.0683,
+            "Temperature": 0.0603
+          },
+          "step2_probs": {
+            "Others": 0.1658,
+            "Level": 0.5435,
+            "Flow": 0.0936,
+            "Pressure": 0.1053,
+            "Temperature": 0.0918
+          },
+          "step3_probs": {
+            "Others": 0.1882,
+            "Level": 0.4615,
+            "Flow": 0.1166,
+            "Pressure": 0.1253,
+            "Temperature": 0.1083
+          }
+        },
+        {
+          "current_type": "Flow",
+          "most_likely_next_1step": "Flow",
+          "most_likely_next_1step_prob": 0.6878092667566352,
+          "most_likely_switch_target": "Level",
+          "most_likely_switch_prob": 0.13615234667866247,
+          "step1_probs": {
+            "Others": 0.07,
+            "Level": 0.1362,
+            "Flow": 0.6878,
+            "Pressure": 0.043,
+            "Temperature": 0.0631
+          },
+          "step2_probs": {
+            "Others": 0.1166,
+            "Level": 0.2218,
+            "Flow": 0.4914,
+            "Pressure": 0.0746,
+            "Temperature": 0.0956
+          },
+          "step3_probs": {
+            "Others": 0.1471,
+            "Level": 0.2758,
+            "Flow": 0.3677,
+            "Pressure": 0.0974,
+            "Temperature": 0.112
+          }
+        },
+        {
+          "current_type": "Pressure",
+          "most_likely_next_1step": "Pressure",
+          "most_likely_next_1step_prob": 0.6742376611128575,
+          "most_likely_switch_target": "Level",
+          "most_likely_switch_prob": 0.16362779000314367,
+          "step1_probs": {
+            "Others": 0.0703,
+            "Level": 0.1636,
+            "Flow": 0.0478,
+            "Pressure": 0.6742,
+            "Temperature": 0.044
+          },
+          "step2_probs": {
+            "Others": 0.1176,
+            "Level": 0.2539,
+            "Flow": 0.0816,
+            "Pressure": 0.4737,
+            "Temperature": 0.0732
+          },
+          "step3_probs": {
+            "Others": 0.1484,
+            "Level": 0.304,
+            "Flow": 0.1053,
+            "Pressure": 0.35,
+            "Temperature": 0.0923
+          }
+        },
+        {
+          "current_type": "Temperature",
+          "most_likely_next_1step": "Temperature",
+          "most_likely_next_1step_prob": 0.5994076268048871,
+          "most_likely_switch_target": "Level",
+          "most_likely_switch_prob": 0.1752128841169937,
+          "step1_probs": {
+            "Others": 0.1059,
+            "Level": 0.1752,
+            "Flow": 0.0678,
+            "Pressure": 0.0517,
+            "Temperature": 0.5994
+          },
+          "step2_probs": {
+            "Others": 0.1573,
+            "Level": 0.2677,
+            "Flow": 0.1061,
+            "Pressure": 0.0861,
+            "Temperature": 0.3828
+          },
+          "step3_probs": {
+            "Others": 0.1817,
+            "Level": 0.3162,
+            "Flow": 0.1278,
+            "Pressure": 0.1087,
+            "Temperature": 0.2656
+          }
+        }
+      ]
+    },
+    "chronological_evaporator_only": {
+      "counts": {
+        "Others": {
+          "Others": 1380,
+          "Level": 304,
+          "Flow": 111,
+          "Pressure": 37,
+          "Temperature": 160
+        },
+        "Level": {
+          "Others": 288,
+          "Level": 7310,
+          "Flow": 605,
+          "Pressure": 417,
+          "Temperature": 653
+        },
+        "Flow": {
+          "Others": 138,
+          "Level": 561,
+          "Flow": 6831,
+          "Pressure": 149,
+          "Temperature": 353
+        },
+        "Pressure": {
+          "Others": 33,
+          "Level": 441,
+          "Flow": 128,
+          "Pressure": 1864,
+          "Temperature": 132
+        },
+        "Temperature": {
+          "Others": 153,
+          "Level": 657,
+          "Flow": 357,
+          "Pressure": 131,
+          "Temperature": 4135
+        }
+      },
+      "probabilities": {
+        "Others": {
+          "Others": 0.692771,
+          "Level": 0.15261,
+          "Flow": 0.055723,
+          "Pressure": 0.018574,
+          "Temperature": 0.080321
+        },
+        "Level": {
+          "Others": 0.031058,
+          "Level": 0.78831,
+          "Flow": 0.065243,
+          "Pressure": 0.044969,
+          "Temperature": 0.070419
+        },
+        "Flow": {
+          "Others": 0.017181,
+          "Level": 0.069846,
+          "Flow": 0.850473,
+          "Pressure": 0.018551,
+          "Temperature": 0.043949
+        },
+        "Pressure": {
+          "Others": 0.012702,
+          "Level": 0.169746,
+          "Flow": 0.049269,
+          "Pressure": 0.717475,
+          "Temperature": 0.050808
+        },
+        "Temperature": {
+          "Others": 0.028161,
+          "Level": 0.120928,
+          "Flow": 0.06571,
+          "Pressure": 0.024112,
+          "Temperature": 0.76109
+        }
+      },
+      "steady_state": {
+        "Others": 0.072892,
+        "Level": 0.339322,
+        "Flow": 0.293911,
+        "Pressure": 0.095067,
+        "Temperature": 0.198807
+      },
+      "empirical_shares": {
+        "Others": 0.07289,
+        "Level": 0.33931,
+        "Flow": 0.2939,
+        "Pressure": 0.095064,
+        "Temperature": 0.198836
+      },
+      "evaluation": {
+        "transitions_evaluated": 27328,
+        "persistence_rate": 0.7874707259953162,
+        "switch_rate": 0.21252927400468383,
+        "overall_top1_accuracy": 0.7874707259953162,
+        "overall_top2_accuracy": 0.8831967213114754,
+        "switch_only_top1_accuracy": 0.45041322314049587,
+        "switch_only_random_baseline": 0.25,
+        "switch_prediction_targets": {
+          "Others": "Level",
+          "Level": "Temperature",
+          "Flow": "Level",
+          "Pressure": "Level",
+          "Temperature": "Level"
+        }
+      }
+    },
+    "charts": [
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\12_markov_transitions_and_network.png",
+      "C:\\Users\\anura\\OneDrive - Manipal Academy of Higher Education\\Desktop\\Enhancing Alarm In-telligence Through Machine Learning\\reports\\sagd_charts\\13_markov_multistep_and_steady_state.png"
+    ]
+  }
+}

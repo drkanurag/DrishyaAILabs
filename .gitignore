@@ -1,0 +1,26 @@
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Unrelated folders, nested clone, and local runtime logs
+MovieStars/
+DrishyaAILabs/
+runtime-logs/
+
+# Copyrighted IIM Bangalore case documents & derived event log (academic use only)
+*.pdf
+*.xlsx
+data/external_alarm_events.csv

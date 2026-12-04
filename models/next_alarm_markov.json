@@ -1,0 +1,91 @@
+{
+  "source": {
+    "workbook": "IM009B-XLS-ENG.xlsx",
+    "sheet": "Markov Matrix for next alarm "
+  },
+  "alarm_types": [
+    "Others",
+    "Level",
+    "Flow",
+    "Pressure",
+    "Temperature"
+  ],
+  "transition_counts": {
+    "Others": {
+      "Others": 11250,
+      "Level": 3134,
+      "Flow": 992,
+      "Pressure": 963,
+      "Temperature": 814
+    },
+    "Level": {
+      "Others": 3118,
+      "Level": 23463,
+      "Flow": 1517,
+      "Pressure": 1811,
+      "Temperature": 1469
+    },
+    "Flow": {
+      "Others": 945,
+      "Level": 1472,
+      "Flow": 9588,
+      "Pressure": 530,
+      "Temperature": 803
+    },
+    "Pressure": {
+      "Others": 949,
+      "Level": 1778,
+      "Flow": 575,
+      "Pressure": 8989,
+      "Temperature": 433
+    },
+    "Temperature": {
+      "Others": 891,
+      "Level": 1531,
+      "Flow": 666,
+      "Pressure": 431,
+      "Temperature": 7285
+    }
+  },
+  "transition_probabilities": {
+    "Others": {
+      "Others": 0.65586195,
+      "Level": 0.18270856,
+      "Flow": 0.05783245,
+      "Pressure": 0.05614178,
+      "Temperature": 0.04745526
+    },
+    "Level": {
+      "Others": 0.09936898,
+      "Level": 0.7477532,
+      "Flow": 0.04834597,
+      "Pressure": 0.0577156,
+      "Temperature": 0.04681624
+    },
+    "Flow": {
+      "Others": 0.0708502,
+      "Level": 0.11036137,
+      "Flow": 0.7188484,
+      "Pressure": 0.03973609,
+      "Temperature": 0.06020393
+    },
+    "Pressure": {
+      "Others": 0.07458346,
+      "Level": 0.13973593,
+      "Flow": 0.04519019,
+      "Pressure": 0.70646023,
+      "Temperature": 0.03403018
+    },
+    "Temperature": {
+      "Others": 0.08246946,
+      "Level": 0.14170678,
+      "Flow": 0.06164384,
+      "Pressure": 0.03989263,
+      "Temperature": 0.6742873
+    }
+  },
+  "validation": {
+    "row_stochastic": true,
+    "total_observed_transitions": 85397
+  }
+}

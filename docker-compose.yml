@@ -1,0 +1,30 @@
+services:
+  severity-service:
+    build: .
+    command: uvicorn services.severity_service.main:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  alarm-type-service:
+    build: .
+    command: uvicorn services.alarm_type_service.main:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  sequence-service:
+    build: .
+    command: uvicorn services.sequence_service.main:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+
+  gateway:
+    build: .
+    command: uvicorn services.gateway.main:app --host 0.0.0.0 --port 8080
+    ports:
+      - "8080:8080"
+    environment:
+      SEVERITY_SERVICE_URL: http://severity-service:8000
+      ALARM_TYPE_SERVICE_URL: http://alarm-type-service:8000
+      SEQUENCE_SERVICE_URL: http://sequence-service:8000
+    depends_on:
+      - severity-service
+      - alarm-type-service
+      - sequence-service
+    restart: unless-stopped

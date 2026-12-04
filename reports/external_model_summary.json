@@ -1,0 +1,115 @@
+{
+  "model_type": "RandomForestClassifier",
+  "source": {
+    "workbook": "IM009B-XLS-ENG.xlsx",
+    "sheet": "Data for Visualization",
+    "rows": 85397,
+    "time_range": {
+      "start": "2018-01-12T01:02:00",
+      "end": "2020-12-11T23:59:00"
+    }
+  },
+  "target": {
+    "column": "Severity",
+    "labels": [
+      "Level_1",
+      "Level_2",
+      "Level_3",
+      "Level_4"
+    ],
+    "note": "The source does not define the ordinal meaning of numeric severity codes; labels are preserved as Level_n."
+  },
+  "evaluation": {
+    "strategy": "chronological_holdout",
+    "train_rows": 68317,
+    "test_rows": 17080,
+    "train_end": "2020-08-08T18:34:00",
+    "test_start": "2020-08-08T18:34:00",
+    "accuracy": 0.9288641686182669,
+    "balanced_accuracy": 0.8458553508054945,
+    "macro_f1": 0.577993621268924,
+    "weighted_f1": 0.9308547257271711,
+    "classification_report": {
+      "Level_1": {
+        "precision": 0.4891304347826087,
+        "recall": 0.7627118644067796,
+        "f1-score": 0.5960264900662252,
+        "support": 59.0
+      },
+      "Level_2": {
+        "precision": 0.6532602071907374,
+        "recall": 0.6633663366336634,
+        "f1-score": 0.658274485723058,
+        "support": 1616.0
+      },
+      "Level_3": {
+        "precision": 0.9644819466248038,
+        "recall": 0.9573432021815349,
+        "f1-score": 0.9608993157380255,
+        "support": 15402.0
+      },
+      "Level_4": {
+        "precision": 0.05084745762711865,
+        "recall": 1.0,
+        "f1-score": 0.0967741935483871,
+        "support": 3.0
+      },
+      "accuracy": 0.9288641686182669,
+      "macro avg": {
+        "precision": 0.5394300115563171,
+        "recall": 0.8458553508054945,
+        "f1-score": 0.577993621268924,
+        "support": 17080.0
+      },
+      "weighted avg": {
+        "precision": 0.933233646063262,
+        "recall": 0.9288641686182669,
+        "f1-score": 0.9308547257271711,
+        "support": 17080.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        45,
+        13,
+        1,
+        0
+      ],
+      [
+        0,
+        1072,
+        542,
+        2
+      ],
+      [
+        47,
+        556,
+        14745,
+        54
+      ],
+      [
+        0,
+        0,
+        0,
+        3
+      ]
+    ],
+    "test_unseen_tag_rate": 0.07699063231850117,
+    "classes_missing_from_train": [],
+    "classes_missing_from_test": []
+  },
+  "features": [
+    "TagName",
+    "Alarm_Group",
+    "Alarm_Type",
+    "Hour",
+    "Day_Of_Week",
+    "Month",
+    "Weekend"
+  ],
+  "leakage_controls": [
+    "Severity is excluded from features.",
+    "Evaluation uses future events only.",
+    "No whole-dataset severity rate or target-derived score is used."
+  ]
+}

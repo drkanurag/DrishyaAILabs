@@ -1,0 +1,76 @@
+{
+  "model_type": "RandomForestClassifier",
+  "source": {
+    "workbook": "IM009B-XLS-ENG.xlsx",
+    "training_sheet": "Training Data 20000",
+    "test_sheet": "Test Data for LR and DT"
+  },
+  "target": "Alarm Tag Type",
+  "features": [
+    "SO",
+    "ATD",
+    "CHB",
+    "M",
+    "H",
+    "Week"
+  ],
+  "evaluation": {
+    "strategy": "workbook_designated_holdout",
+    "train_rows": 20000,
+    "test_rows": 2000,
+    "accuracy": 0.7275,
+    "macro_f1": 0.5377800074740575,
+    "classification_report": {
+      "Flow": {
+        "precision": 0.9130434782608695,
+        "recall": 0.28187919463087246,
+        "f1-score": 0.4307692307692308,
+        "support": 149.0
+      },
+      "Level": {
+        "precision": 0.33047210300429186,
+        "recall": 0.8953488372093024,
+        "f1-score": 0.4827586206896552,
+        "support": 86.0
+      },
+      "Others": {
+        "precision": 0.7903899721448467,
+        "recall": 0.8839563862928349,
+        "f1-score": 0.8345588235294118,
+        "support": 1284.0
+      },
+      "Pressure": {
+        "precision": 0.76,
+        "recall": 0.06354515050167224,
+        "f1-score": 0.11728395061728394,
+        "support": 299.0
+      },
+      "Temperature": {
+        "precision": 0.7,
+        "recall": 1.0,
+        "f1-score": 0.8235294117647058,
+        "support": 182.0
+      },
+      "accuracy": 0.7275,
+      "macro avg": {
+        "precision": 0.6987811106820017,
+        "recall": 0.6249459137269364,
+        "f1-score": 0.5377800074740575,
+        "support": 2000.0
+      },
+      "weighted avg": {
+        "precision": 0.7669824016766109,
+        "recall": 0.7275,
+        "f1-score": 0.6811128201757174,
+        "support": 2000.0
+      }
+    },
+    "test_tag_seen_in_training_rate": 0.99,
+    "warning": "SO uniquely maps to one target class in the training sheet. This model is a tag-taxonomy classifier, not an independent physical-risk predictor."
+  },
+  "leakage_controls": [
+    "The target's one-hot indicator columns (Flow, Level, Pressure, Temperature and Others) are excluded.",
+    "The P(Y=1), Z and Exp(Z) columns from the test sheet are excluded.",
+    "Training and evaluation use separate workbook sheets."
+  ]
+}
