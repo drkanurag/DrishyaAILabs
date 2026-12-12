@@ -133,7 +133,11 @@ export const api = {
     );
   },
   acknowledgeAlarm: (alarmId: string) =>
-    request<{ status: string }>(`/api/v1/alarms/${alarmId}/acknowledge`, {
+    request<{
+      status: string;
+      acknowledged_at: string;
+      acknowledged_by: string;
+    }>(`/api/v1/alarms/${alarmId}/acknowledge`, {
       method: "POST",
     }),
   getFloods: (siteId = site, hours = 24) =>

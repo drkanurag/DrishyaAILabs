@@ -155,6 +155,14 @@ option {
 summary {
   text-transform: capitalize;
 }
+.facts > div {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+header > div {
+  flex-wrap: wrap;
+}
 .facts dd {
   font-weight: 600;
 }

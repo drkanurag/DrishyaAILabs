@@ -202,8 +202,35 @@ async def ready():
 @app.get("/metrics")
 @app.get("/api/v1/system")
 async def metrics(actor=Depends(permission("audit"))):
+    def site_activity():
+        from datetime import datetime, timedelta, timezone
+
+        with get_conn() as db:
+            recent = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            counts = db.execute(
+                "SELECT MAX(occurred_at) AS latest_event_utc, SUM(CASE WHEN received_at>=:p0 THEN 1 ELSE 0 END) AS last_minute FROM alarm_events WHERE site_id=:p1",
+                (recent, actor["site_id"]),
+            ).fetchone()
+            jobs = {
+                r["status"]: r["n"]
+                for r in db.execute(
+                    "SELECT status,COUNT(*) AS n FROM refresh_jobs WHERE site_id=:p0 GROUP BY status",
+                    (actor["site_id"],),
+                )
+            }
+        return {
+            "events_last_minute": int(counts["last_minute"] or 0),
+            "latest_event_utc": counts["latest_event_utc"],
+            "report_jobs": jobs,
+        }
+
     return {
         **await ready(),
+        **await run_in_threadpool(site_activity),
+        "mean_response_ms": round(
+            stats["latency_ms_total"] / max(stats["requests"], 1), 2
+        ),
+        "error_percent": round(100 * stats["errors"] / max(stats["requests"], 1), 2),
         **stats,
         "sse_subscribers": events.subscribers,
         "environment": settings.ENVIRONMENT,

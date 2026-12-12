@@ -3,9 +3,52 @@
 import { Cpu, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api } from "@/services/api";
+import { useData, Empty } from "@/components/ui/Workspace";
+import { api, hours } from "@/services/api";
 import type { ChatteringPrediction, NextAlarmPrediction } from "@/types/plant";
 
+function EquipmentWatch() {
+  const { data } = useData<{
+    items: {
+      asset_id: string;
+      recent: number;
+      previous: number;
+      incidents: number;
+      tags: number;
+      latest: string;
+    }[];
+  }>("predictions/equipment?hours=" + hours);
+  return (
+    <section className="panel space-y-3">
+      <h2>Equipment to review</h2>
+      <p>
+        At least three activations in {hours} hours and either rising counts or
+        multiple incidents across both periods. Check data coverage before
+        interpreting a rise. These counts cannot establish equipment
+        degradation.
+      </p>
+      {!data?.items.length && <Empty loaded={!!data} />}
+      {data?.items.map((r) => (
+        <div
+          key={r.asset_id}
+          className="flex gap-4 flex-wrap border-t border-[var(--border)] py-3 items-center"
+        >
+          <a href={"/alarms?asset=" + encodeURIComponent(r.asset_id)}>
+            {r.asset_id}
+          </a>
+          <span>
+            {r.previous} previous / {r.recent} current activations
+          </span>
+          <span>{r.tags} tags</span>
+          <span>
+            {r.incidents} incidents over {hours * 2}h
+          </span>
+          <small>Last activation {new Date(r.latest).toLocaleString()}</small>
+        </div>
+      ))}
+    </section>
+  );
+}
 export default function PredictiveIntelligencePage() {
   const [tagName, setTagName] = useState(
     new URLSearchParams(location.search).get("tag") || "",
@@ -246,6 +289,7 @@ export default function PredictiveIntelligencePage() {
           )}
         </AnimatedCard>
       </div>
+      <EquipmentWatch />
     </div>
   );
 }

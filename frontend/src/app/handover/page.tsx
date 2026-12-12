@@ -1,5 +1,6 @@
 "use client";
-import { hours, post, role } from "@/services/api";
+import { useState } from "react";
+import { hours, post, role, request, site } from "@/services/api";
 import { Empty, useData, Facts } from "@/components/ui/Workspace";
 type Report = {
   report_id: string;
@@ -9,6 +10,39 @@ type Report = {
   approved_by: string | null;
 };
 export default function Handover() {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  async function prepare() {
+    const originalSite = site;
+    setBusy(true);
+    setStatus("Preparing shift record.");
+    try {
+      const { job_id } = await post<{ job_id: string }>(
+        "handovers/jobs?hours=" + hours,
+      );
+      for (let n = 0; n < 40; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        if (site !== originalSite) return;
+        const job = await request<{ status: string }>(
+          "/api/v1/handovers/jobs/" + job_id,
+        );
+        if (job.status === "FAILED") {
+          setStatus("Report failed. Check application health before retrying.");
+          return;
+        }
+        if (job.status === "COMPLETED") {
+          refresh();
+          setStatus("Handover saved.");
+          return;
+        }
+      }
+      setStatus("Still processing. Refresh to check for the saved record.");
+    } catch {
+      setStatus("Unable to check report status. Refresh before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const { data, refresh } = useData<{ items: Report[] }>("handovers");
   return (
     <div className="space-y-4">
@@ -19,15 +53,10 @@ export default function Handover() {
           Capture the shift record for review by another engineer or
           administrator.
         </p>
-        <button
-          className="action"
-          onClick={async () => {
-            await post("handovers?hours=" + hours);
-            refresh();
-          }}
-        >
+        <button className="action" disabled={busy} onClick={prepare}>
           Prepare handover
         </button>
+        <p role="status">{status}</p>
       </section>
       {!data?.items.length && <Empty loaded={!!data} />}
       {data?.items.map((r) => {
@@ -45,6 +74,9 @@ export default function Handover() {
             </h2>
             <Facts items={s.kpis} />
             {[
+              "review_actions",
+              "major_alarm_events",
+              "repeated_tags",
               "unresolved_alarms",
               "incidents_requiring_followup",
               "chattering",

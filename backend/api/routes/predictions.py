@@ -93,3 +93,46 @@ def evaluation(actor=Depends(permission("audit"))):
         "sequence": sequence,
         "evaluated": comparison["generated_at"],
     }
+
+
+@router.get("/predictions/equipment")
+def equipment_watch(
+    site_id: str = Depends(selected_site), hours: int = Query(24, ge=1, le=720)
+):
+    """Compare equal observation periods without inferring equipment health."""
+    from datetime import datetime, timedelta, timezone
+    from backend.core.database import get_conn
+
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    with get_conn() as db:
+        records = db.execute(
+            """WITH counts AS (
+        SELECT asset_id,
+          SUM(CASE WHEN occurred_at>=:p1 THEN 1 ELSE 0 END) AS recent,
+          SUM(CASE WHEN occurred_at<:p1 THEN 1 ELSE 0 END) AS previous,
+          COUNT(DISTINCT CASE WHEN occurred_at>=:p1 THEN tag_name END) AS tags,
+          MAX(occurred_at) AS latest
+        FROM alarm_events WHERE site_id=:p0 AND state='ACTIVE' AND asset_id IS NOT NULL
+          AND occurred_at>=:p2 AND occurred_at<:p3 GROUP BY asset_id
+        ), cases AS (
+          SELECT asset_id,COUNT(*) AS incidents FROM incidents WHERE site_id=:p0
+          AND created_at>=:p2 AND created_at<:p3 AND asset_id IS NOT NULL GROUP BY asset_id
+        )
+        SELECT c.*, COALESCE(i.incidents,0) AS incidents
+        FROM counts c LEFT JOIN cases i ON c.asset_id=i.asset_id
+        WHERE c.recent>=3 AND (c.recent>c.previous OR i.incidents>=2)
+        ORDER BY (c.recent-c.previous) DESC,c.recent DESC,c.asset_id LIMIT 25""",
+            (
+                site_id,
+                start.isoformat(),
+                (start - timedelta(hours=hours)).isoformat(),
+                end.isoformat(),
+            ),
+        ).fetchall()
+    return {
+        "hours": hours,
+        "as_of": end.isoformat(),
+        "items": [dict(r) for r in records],
+        "operational_prediction": False,
+    }

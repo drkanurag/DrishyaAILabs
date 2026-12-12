@@ -71,10 +71,14 @@ def acknowledge_alarm(
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
-        conn.execute(
-            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3",
+        changed = conn.execute(
+            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3 AND state='ACTIVE' AND acknowledged_at IS NULL",
             (actor["username"], now_iso, alarm_id, current_site.get()),
         )
+        if not changed.rowcount:
+            raise HTTPException(
+                409, "Only unacknowledged activations can be acknowledged"
+            )
         record_audit(
             conn,
             actor=actor["username"],

@@ -273,3 +273,77 @@ def test_all_private_routes_require_session(client):
             continue
         for method in methods:
             assert client.request(method, path).status_code == 401, path
+
+
+def test_state_carries_between_shifts(client):
+    from datetime import datetime, timedelta, timezone
+
+    assert login(client).is_success
+    site = "NIGHT"
+    assert client.post(
+        "/api/v1/sites", json={"name": "Night shift", "code": site}
+    ).is_success
+    endpoint = "?site_id=" + site
+
+    def create(state, hours):
+        event = dict(
+            site_id=site,
+            source_event_id=state,
+            state=state,
+            priority="CRITICAL",
+            tag_name="PRESS-22",
+            alarm_type="Pressure",
+            asset_id="A-22",
+            occurred_at=(
+                datetime.now(timezone.utc) - timedelta(hours=hours)
+            ).isoformat(),
+        )
+        return client.post("/api/v1/events" + endpoint, json=event).json()["event"][
+            "event_id"
+        ]
+
+    uid = create("ACTIVE", 36)
+    ack = f"/api/v1/alarms/{uid}/acknowledge" + endpoint
+    assert client.post(ack).status_code == 200
+    assert client.post(ack).status_code == 409
+
+    def overview():
+        return client.get("/api/v1/metrics/overview" + endpoint + "&hours=8").json()
+
+    assert overview()["activations"] == 0
+    assert overview()["kpis"]["critical_alarms"] == 1
+    report = client.get("/api/v1/reports/shift" + endpoint).json()
+    assert report["unresolved_alarms"][0]["tag_name"] == "PRESS-22"
+    assert report["review_actions"][0]["count"] == 1
+    create("CLEARED", 1)
+    assert overview()["kpis"]["active_alarms"] == 0
+    assert client.get("/api/v1/predictions/equipment" + endpoint).json()["items"] == []
+    client.post("/api/v1/events/simulate?tag_name=PI-204A&count=3").raise_for_status()
+    trend = client.get("/api/v1/predictions/equipment").json()
+    assert any(r["asset_id"] == "P-204" and r["recent"] >= 3 for r in trend["items"])
+    assert trend["operational_prediction"] is False
+
+
+def test_report_jobs(client, monkeypatch):
+    from backend.api.routes import workspace
+
+    assert login(client).is_success
+    url = "/api/v1/handovers/jobs"
+    job = client.post(url).json()["job_id"]
+    assert client.get(url + "/" + job).json()["status"] == "COMPLETED"
+    assert client.get("/api/v1/handovers").json()["items"][0]["report_id"] == job
+
+    def fail(*args):
+        raise ValueError("synthetic test failure")
+
+    monkeypatch.setattr(workspace, "build_shift_report", fail)
+    bad = client.post(url).json()["job_id"]
+    assert client.get(url + "/" + bad).json()["status"] == "FAILED"
+    assert client.get("/api/v1/system").json()["report_jobs"] == {
+        "COMPLETED": 1,
+        "FAILED": 1,
+    }
+    client.post(
+        "/api/v1/sites", json={"name": "Other site", "code": "OTHER"}
+    ).raise_for_status()
+    assert client.get(url + "/" + job + "?site_id=OTHER").status_code == 404

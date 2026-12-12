@@ -47,7 +47,14 @@ export default function Investigations() {
         <div className="panel">
           <h2>Evidence review · {result.confidence} confidence</h2>
           <p className="whitespace-pre-wrap">{result.answer}</p>
-          <a href="/copilot">Open citations</a>
+          {result.citations.map((c) => (
+            <details key={c.source_type + c.reference_id}>
+              <summary>
+                {c.source_type} / {c.reference_id}
+              </summary>
+              <p>{c.excerpt}</p>
+            </details>
+          ))}
         </div>
       )}
       {!data?.items.length && <Empty loaded={!!data} />}

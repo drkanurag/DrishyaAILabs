@@ -157,6 +157,21 @@ def compute_chattering_tags(
     return sorted(chattering, key=lambda x: x["peak_30m_repeats"], reverse=True)
 
 
+def unresolved_alarms(site):
+    """Activation state carries across shift boundaries, independent of acknowledgement."""
+    with get_conn() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                """SELECT asset_id,tag_name,priority,message,occurred_at,acknowledged_at
+            FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY tag_name ORDER BY occurred_at DESC,received_at DESC,event_id DESC) AS rn
+            FROM alarm_events WHERE site_id=:p0 AND state IN ('ACTIVE','CLEARED') AND occurred_at<=:p1) a
+            WHERE rn=1 AND state='ACTIVE' ORDER BY occurred_at DESC""",
+                (site, datetime.now(timezone.utc).isoformat()),
+            )
+        ]
+
+
 def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
     df = _load_events_df(site_id, hours=hours)
     with get_conn() as conn:
@@ -177,30 +192,12 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
                 (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
             ),
         ).fetchone()["n"]
+    active = unresolved_alarms(site_id)
+    active_df = pd.DataFrame(active, columns=["asset_id", "priority"])
     if df.empty:
-        return {
-            "site_id": site_id,
-            "previous_activations": prev,
-            "activations": 0,
-            "environment": env,
-            "last_updated": datetime.now(timezone.utc).isoformat(),
-            "kpis": {
-                "active_alarms": 0,
-                "flood_windows": 0,
-                "chattering_tags": 0,
-                "open_incidents": int(open_incidents),
-            },
-            "priority_distribution": {},
-            "timeline": [],
-            "console_workload": [],
-            "plant_risk_score": 0,
-            "plant_risk_level": "No observations",
-        }
-
-    # Latest state per tag determines currently active alarms
-    latest_by_tag = df[df.state != "ACKNOWLEDGED"].groupby("tag_name").tail(1)
+        df = pd.DataFrame(columns=["console_id", "state", "priority", "tag_name"])
+        df["occurred_at_dt"] = pd.Series(dtype="datetime64[ns, UTC]")
     df = activations(df)
-    active_df = latest_by_tag[latest_by_tag["state"] == "ACTIVE"]
     active_count = int(len(active_df))
 
     floods = site_floods(df, site_id)
@@ -294,7 +291,9 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
         "previous_activations": prev,
         "activations": len(df),
         "risk_explanation": "Configurable workload points capped at 100. No failure probability is implied.",
-        "plant_risk_level": risk_level,
+        "plant_risk_level": risk_level
+        if len(df) or active or open_incidents
+        else "No observations",
         "is_simulation": env == "SIMULATION",
     }
 
@@ -469,13 +468,9 @@ def build_shift_report(
             ).fetchall()
         ]
 
-    unresolved = []
+    unresolved = unresolved_alarms(site_id)
     major_events = []
     if not df.empty:
-        latest = df[df.state != "ACKNOWLEDGED"].groupby("tag_name").tail(1)
-        unresolved = latest[latest["state"] == "ACTIVE"][
-            ["tag_name", "asset_id", "priority", "message", "occurred_at"]
-        ].to_dict(orient="records")
         major_events = (
             df[df["priority"].fillna("").str.upper().isin(["HIGH", "CRITICAL"])][
                 ["tag_name", "asset_id", "state", "priority", "message", "occurred_at"]
@@ -496,6 +491,20 @@ def build_shift_report(
         "chattering": compute_chattering_tags(df),
         "major_alarm_events": major_events,
         "unresolved_alarms": unresolved,
+        "review_actions": [
+            {
+                "task": "Review unresolved critical alarms with the outgoing operator",
+                "count": sum(r["priority"] == "CRITICAL" for r in unresolved),
+            },
+            {
+                "task": "Review active flood episodes by console",
+                "count": sum(f["active"] for f in floods),
+            },
+            {
+                "task": "Confirm ownership of listed open incidents",
+                "count": len(incidents),
+            },
+        ],
         "repeated_tags": bad_actors,
         "flood_periods": floods,
         "incidents_requiring_followup": incidents,

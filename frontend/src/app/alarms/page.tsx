@@ -68,13 +68,13 @@ export default function LiveAlarmFeedPage() {
   };
 
   const handleAck = async (id: string) => {
-    await api.acknowledgeAlarm(id);
+    const ack = await api.acknowledgeAlarm(id);
     await loadEvents();
     if (selected?.event_id === id) {
       setSelected({
         ...selected,
-        acknowledged_by: "You",
-        acknowledged_at: new Date().toISOString(),
+        acknowledged_by: ack.acknowledged_by,
+        acknowledged_at: ack.acknowledged_at,
       });
     }
   };

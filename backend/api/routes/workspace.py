@@ -2,7 +2,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.app.config import settings
@@ -178,9 +178,63 @@ def list_reports(
 
 @router.post("/handovers")
 def save_report(hours: int = Query(8, ge=1, le=72), actor=Depends(get_current_actor)):
+    return persist_report(actor, hours, str(uuid.uuid4()))
+
+
+@router.post("/handovers/jobs", status_code=202)
+def queue_report(
+    tasks: BackgroundTasks,
+    hours: int = Query(8, ge=1, le=72),
+    actor=Depends(get_current_actor),
+):
+    uid = str(uuid.uuid4())
+    with get_conn() as db:
+        db.execute(
+            "INSERT INTO refresh_jobs(job_id,site_id,status,created_at) VALUES(:p0,:p1,'QUEUED',:p2)",
+            (uid, actor["site_id"], datetime.now(timezone.utc).isoformat()),
+        )
+        audit(db, actor, "QUEUE_HANDOVER", uid)
+    tasks.add_task(run_report, actor, hours, uid)
+    return {"job_id": uid}
+
+
+@router.get("/handovers/jobs/{uid}")
+def job_status(uid: str, actor=Depends(get_current_actor)):
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT status,created_at FROM refresh_jobs WHERE site_id=:p0 AND job_id=:p1",
+            (actor["site_id"], uid),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Unknown report job")
+        return dict(row)
+
+
+def run_report(actor, hours, uid):
+    with get_conn() as db:
+        claimed = db.execute(
+            "UPDATE refresh_jobs SET status='RUNNING' WHERE site_id=:p0 AND job_id=:p1 AND status='QUEUED'",
+            (actor["site_id"], uid),
+        )
+        if not claimed.rowcount:
+            return
+    try:
+        persist_report(actor, hours, uid, background=True)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).error("Report generation failed for job %s", uid)
+        with get_conn() as db:
+            db.execute(
+                "UPDATE refresh_jobs SET status='FAILED' WHERE site_id=:p0 AND job_id=:p1",
+                (actor["site_id"], uid),
+            )
+            audit(db, actor, "HANDOVER_FAILED", uid)
+
+
+def persist_report(actor, hours, uid, background=False):
     site = actor["site_id"]
     report = build_shift_report(site, f"Last {hours} hours", hours)
-    uid = str(uuid.uuid4())
     with get_conn() as db:
         report["pending_approvals"] = [
             dict(r)
@@ -203,6 +257,11 @@ def save_report(hours: int = Query(8, ge=1, le=72), actor=Depends(get_current_ac
             ),
         )
         notify(db, site, "HANDOVER", "Handover awaiting review · " + actor["username"])
+        if background:
+            db.execute(
+                "UPDATE refresh_jobs SET status='COMPLETED' WHERE job_id=:p0 AND site_id=:p1",
+                (uid, site),
+            )
         audit(db, actor, "SAVE_HANDOVER", uid)
     return {"report_id": uid}
 

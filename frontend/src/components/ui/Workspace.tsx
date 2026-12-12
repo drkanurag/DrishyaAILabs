@@ -32,11 +32,20 @@ export function Facts({ items }: { items: Record<string, unknown> }) {
         <div key={key}>
           <dt>{key.replaceAll("_", " ")}</dt>
           <dd>
-            {val == null
-              ? "Unavailable"
-              : typeof val === "object"
-                ? JSON.stringify(val)
-                : String(val)}
+            {val == null ? (
+              "Unavailable"
+            ) : typeof val === "object" ? (
+              <details>
+                <summary>
+                  {Array.isArray(val)
+                    ? val.length + " entries"
+                    : "View details"}
+                </summary>
+                <Facts items={val as Record<string, unknown>} />
+              </details>
+            ) : (
+              String(val)
+            )}
           </dd>
         </div>
       ))}

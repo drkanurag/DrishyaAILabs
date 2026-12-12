@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from backend.core.database import current_site, get_conn
 from backend.core.security import selected_site
+from backend.services.analytics import unresolved_alarms
 
 router = APIRouter(prefix="/api/v1/assets", tags=["assets"])
 
@@ -55,14 +56,7 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
             (site_id,),
         ).fetchall()
 
-        active = [
-            dict(r)
-            for r in conn.execute(
-                """SELECT asset_id,tag_name,priority,occurred_at FROM
-        (SELECT *,ROW_NUMBER() OVER (PARTITION BY tag_name ORDER BY occurred_at DESC,received_at DESC,event_id DESC) AS rn FROM alarm_events WHERE site_id=:p0 AND state IN ('ACTIVE','CLEARED')) a WHERE rn=1 AND state='ACTIVE'""",
-                (site_id,),
-            )
-        ]
+    active = unresolved_alarms(site_id)
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
 
