@@ -36,6 +36,80 @@ jobs:
           pip install -r requirements.txt
           pip install pytest
 
+      - name: Verify installed dependencies
+        run: python -m pip check
+
+      - name: Verify scikit-learn version and model compatibility
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python - <<'PY'
+          import warnings
+          from pathlib import Path
+
+          import joblib
+          import sklearn
+          from sklearn.exceptions import InconsistentVersionWarning
+
+          EXPECTED_VERSION = "1.7.2"
+
+          print("Installed scikit-learn:", sklearn.__version__)
+
+          if sklearn.__version__ != EXPECTED_VERSION:
+              raise RuntimeError(
+                  f"Expected scikit-learn {EXPECTED_VERSION}, "
+                  f"but found {sklearn.__version__}"
+              )
+
+          artifact_path = Path(
+              "models/registry/chattering_pit_v2.joblib"
+          )
+
+          if not artifact_path.is_file():
+              raise FileNotFoundError(
+                  f"Model artifact not found: {artifact_path}"
+              )
+
+          # Treat model-version mismatches as errors.
+          warnings.simplefilter(
+              "error",
+              InconsistentVersionWarning
+          )
+
+          # Verify that the actual model can be deserialized.
+          bundle = joblib.load(artifact_path)
+
+          required_keys = {
+              "model",
+              "feature_columns",
+              "threshold",
+              "version"
+          }
+
+          missing_keys = required_keys.difference(bundle.keys())
+
+          if missing_keys:
+              raise RuntimeError(
+                  f"Invalid model bundle. Missing keys: {missing_keys}"
+              )
+
+          if not hasattr(bundle["model"], "predict_proba"):
+              raise RuntimeError(
+                  "The loaded model does not support predict_proba"
+              )
+
+          if not bundle["feature_columns"]:
+              raise RuntimeError(
+                  "Model feature schema is empty"
+              )
+
+          print("SUCCESS: scikit-learn version matches.")
+          print("SUCCESS: Chattering model loaded.")
+          print("Model version:", bundle["version"])
+          print("Model features:", len(bundle["feature_columns"]))
+
+          PY
+
       # FIX 1: Configure Python import path
 
       - name: Configure Python package path

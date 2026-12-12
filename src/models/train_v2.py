@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import platform
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import joblib
 import pandas as pd
+import sklearn
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from xgboost import XGBClassifier
@@ -97,6 +99,12 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
     )
 
     chattering_model_path = REGISTRY_DIR / "chattering_pit_v2.joblib"
+    training_environment = {
+        "python_version": platform.python_version(),
+        "scikit_learn_version": sklearn.__version__,
+        "pandas_version": pd.__version__,
+        "joblib_version": joblib.__version__,
+    }
     joblib.dump(
         {
             "model": comparison["winner_model"],
@@ -104,6 +112,7 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
             "threshold": comparison["report"]["winning_threshold"],
             "feature_columns": POINT_IN_TIME_FEATURES,
             "version": "2.0.0",
+            "training_environment": training_environment,
         },
         chattering_model_path,
     )
@@ -145,6 +154,7 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
                 "test_metrics": test_metrics,
                 "calibration": test_cal,
                 "deployment_status": "STAGING_SIMULATION",
+                "training_environment": training_environment,
                 "limitations": "Trained on synthetic plant alarm data; requires site-specific recalibration before production plant deployment.",
             },
             {
