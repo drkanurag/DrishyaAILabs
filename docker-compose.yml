@@ -1,30 +1,48 @@
 services:
-  severity-service:
-    build: .
-    command: uvicorn services.severity_service.main:app --host 0.0.0.0 --port 8000
-    restart: unless-stopped
-
-  alarm-type-service:
-    build: .
-    command: uvicorn services.alarm_type_service.main:app --host 0.0.0.0 --port 8000
-    restart: unless-stopped
-
-  sequence-service:
-    build: .
-    command: uvicorn services.sequence_service.main:app --host 0.0.0.0 --port 8000
-    restart: unless-stopped
-
-  gateway:
-    build: .
-    command: uvicorn services.gateway.main:app --host 0.0.0.0 --port 8080
-    ports:
-      - "8080:8080"
+  postgres:
+    image: postgres:16-alpine
     environment:
-      SEVERITY_SERVICE_URL: http://severity-service:8000
-      ALARM_TYPE_SERVICE_URL: http://alarm-type-service:8000
-      SEQUENCE_SERVICE_URL: http://sequence-service:8000
-    depends_on:
-      - severity-service
-      - alarm-type-service
-      - sequence-service
+      POSTGRES_DB: drishya
+      POSTGRES_USER: drishya
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drishya_dev_password}
+    volumes:
+      - ./database/migrations:/docker-entrypoint-initdb.d:ro
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drishya -d drishya"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    ports:
+      - "8000:8000"
+    environment:
+      DRISHYA_ENV: ${DRISHYA_ENV:-SIMULATION}
+      DRISHYA_JWT_SECRET: ${DRISHYA_JWT_SECRET:-change-me-in-production}
+      DRISHYA_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://backend:8000
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://backend:8000
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  pg_data:

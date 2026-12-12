@@ -1,0 +1,50 @@
+"""Predictive intelligence, model registry, and drift monitoring routes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query
+
+from backend.schemas.alarm import ChatteringPredictionRequest
+from backend.services.prediction_service import (
+    get_drift_status,
+    get_model_registry,
+    predict_chattering_for_tag,
+    predict_next_alarm,
+)
+
+router = APIRouter(prefix="/api/v1", tags=["predictions"])
+
+
+@router.get("/predictions/next-alarm")
+def get_next_alarm_prediction(
+    current_alarm_type: str = Query(..., description="Current alarm category: Level, Flow, Pressure, Temperature, Others"),
+    asset_id: str | None = None,
+    top_k: int = Query(default=3, ge=1, le=5),
+) -> dict[str, Any]:
+    try:
+        return predict_next_alarm(current_alarm_type=current_alarm_type, asset_id=asset_id, top_k=top_k)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/predictions/chattering")
+def post_chattering_prediction(req: ChatteringPredictionRequest) -> dict[str, Any]:
+    return predict_chattering_for_tag(
+        site_id=req.site_id,
+        tag_name=req.tag_name,
+        asset_id=req.asset_id,
+        console_id=req.console_id,
+        cutoff=req.cutoff,
+    )
+
+
+@router.get("/models/registry")
+def list_models() -> dict[str, Any]:
+    return get_model_registry()
+
+
+@router.get("/models/drift")
+def model_drift(site_id: str = "sagd-demo-01") -> dict[str, Any]:
+    return get_drift_status(site_id=site_id)

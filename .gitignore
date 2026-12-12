@@ -24,3 +24,9 @@ runtime-logs/
 *.pdf
 *.xlsx
 data/external_alarm_events.csv
+
+# Next.js & Node
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+database/*.db

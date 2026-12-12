@@ -1,4 +1,4 @@
-"""Interactive Streamlit dashboard for the SAGD Alarm Intelligence project (Tasks 1, 2, and 3)."""
+"""Drishya Plant Intelligence operations dashboard."""
 
 from __future__ import annotations
 
@@ -10,279 +10,190 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import joblib
-import numpy as np
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.sagd_chattering import FEATURE_COLUMNS
-from src.sagd_data import ALARM_TYPES, HOUR_BANDS, WEEK_BANDS
-
 SUMMARY_PATH = ROOT / "reports" / "sagd_alarm_intelligence_summary.json"
 TABLES_DIR = ROOT / "reports" / "sagd_tables"
-CHARTS_DIR = ROOT / "reports" / "sagd_charts"
-MODELS_DIR = ROOT / "models"
-
-MODEL_FILES = {
-    "Random Forest (Best AUC=0.891)": ("chattering_random_forest.joblib", 0.40),
-    "XGBoost (AUC=0.873)": ("chattering_xgboost.joblib", 0.38),
-    "Decision Tree (AUC=0.846)": ("chattering_decision_tree.joblib", 0.34),
-    "Logistic Regression (AUC=0.763)": ("chattering_logistic_regression.joblib", 0.29),
-}
 
 st.set_page_config(
-    page_title="SAGD Alarm Intelligence | Drishya AI Labs",
-    page_icon="🚨",
+    page_title="DRISHYA Plant Intelligence",
+    page_icon="D",
     layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap');
+    :root { --bg:#07111f; --panel:#101d2d; --panel2:#0d1827; --line:#1c3045; --cyan:#47d7ef; --blue:#5e8cff; --text:#edf7ff; --muted:#91a8bd; }
+    html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
+    .stApp { background:linear-gradient(180deg,#081321 0%,#07111f 100%); color:var(--text); }
+    [data-testid="stHeader"] { background:transparent; }
+    [data-testid="stToolbar"] { display:none; }
+    [data-testid="stSidebar"] { background:#091523; border-right:1px solid var(--line); min-width:210px; }
+    [data-testid="stSidebar"] > div:first-child { padding-top:18px; }
+    section.main > div { max-width:none; padding:0 18px 24px 18px; }
+    h1,h2,h3 { color:var(--text); letter-spacing:-.02em; }
+    .brand { display:flex; align-items:center; gap:10px; margin:8px 8px 30px; }
+    .brand-mark { width:38px;height:38px;border-radius:10px;display:grid;place-items:center;
+      background:linear-gradient(135deg,#20cfe6,#5f78ff);font-weight:800;color:#07111f;font-size:20px;
+      box-shadow:0 0 22px rgba(71,215,239,.16); }
+    .brand-name { font-size:17px;font-weight:800;line-height:1.05; }
+    .brand-name span { color:#55c4d8; }
+    .brand-sub { color:#71889d;font-size:9px;margin-top:4px;letter-spacing:.02em; }
+    .nav-label { color:#668097;font-size:10px;text-transform:uppercase;letter-spacing:.12em;margin:18px 10px 8px; }
+    .topbar { height:74px; display:flex; align-items:center; border-bottom:1px solid var(--line); margin-bottom:18px; }
+    .topbar-title { font-size:24px;font-weight:750;margin-right:12px; }
+    .status-pill { border:1px solid #163f58; color:#69dfc1;background:#0b2b31;border-radius:7px;padding:7px 10px;font-size:11px; }
+    .topbar-right { margin-left:auto;color:#9eb1c1;font-size:11px;display:flex;gap:14px;align-items:center; }
+    .kpi-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px; }
+    .kpi { background:linear-gradient(145deg,#111f30,#0d1928);border:1px solid var(--line);border-radius:10px;padding:14px 16px;min-height:104px;position:relative;overflow:hidden; }
+    .kpi-label { color:#91a5ba;font-size:12px;display:flex;justify-content:space-between; }
+    .kpi-value { color:#eff8ff;font-size:29px;font-weight:750;margin-top:8px;line-height:1; }
+    .kpi-delta { color:#52cdaa;font-size:10px;margin-top:8px; }
+    .kpi-delta.bad { color:#ff6f91; }
+    .spark { position:absolute;right:10px;bottom:8px;width:78px;height:38px;opacity:.75; }
+    .panel { background:linear-gradient(145deg,#101e2e,#0c1826);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px;overflow:hidden; }
+    .panel-head { display:flex;justify-content:space-between;align-items:center;margin-bottom:8px; }
+    .panel-title { color:#cfe1ef;font-size:13px;font-weight:700; }
+    .panel-sub { color:#73899d;font-size:9px;margin-top:3px; }
+    .ai-card { background:radial-gradient(circle at 12% 45%,rgba(91,72,230,.18),transparent 32%),linear-gradient(145deg,#101e2e,#0d1928);border:1px solid #263b54;border-radius:10px;padding:16px;height:100%; }
+    .ai-card h3 { font-size:16px;margin:8px 0; }
+    .ai-card p { color:#9aabc0;font-size:12px;line-height:1.5; }
+    .ai-button { margin-top:10px;border:1px solid #37b4d0;background:linear-gradient(90deg,#164a60,#164b68);color:#78dff1;border-radius:7px;padding:9px 12px;text-align:center;font-size:11px;font-weight:700; }
+    [data-testid="stDataFrame"] { border:1px solid #1a2d40;border-radius:8px;overflow:hidden; }
+    [data-baseweb="radio"] { background:transparent; }
+    [data-testid="stSidebarNav"] { display:none; }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
 if not SUMMARY_PATH.exists():
-    st.error("Pipeline artifacts missing. Run `python notebooks/09_sagd_alarm_intelligence_pipeline.py` first.")
+    st.error("Pipeline artifacts are missing. Run `python notebooks/09_sagd_alarm_intelligence_pipeline.py`.")
     st.stop()
 
-
-@st.cache_data(show_spinner=False)
-def load_summary(mtime: float) -> dict:
-    del mtime
-    return json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
-
-
-@st.cache_data(show_spinner=False)
-def load_csv(name: str, mtime: float) -> pd.DataFrame:
-    del mtime
-    return pd.read_csv(TABLES_DIR / name)
-
-
-@st.cache_resource(show_spinner=False)
-def load_chattering_model(filename: str):
-    return joblib.load(MODELS_DIR / filename)
-
-
-summary = load_summary(SUMMARY_PATH.stat().st_mtime)
+summary = json.loads(SUMMARY_PATH.read_text(encoding="utf-8"))
 audit = summary["audit"]
 t1 = summary["task1_descriptive"]
 t2 = summary["task2_chattering"]
-t3 = summary["task3_markov"]
 
-st.title("🚨 Drishya AI Labs / Osum SAGD Plant — Alarm Intelligence")
-st.caption(
-    f"Workbook: `{audit['workbook']}` | {audit['viz_rows']:,} raw alarm events ({audit['viz_unique_tags']} tags, "
-    f"2018-01-12 to 2020-12-11) | {audit['train_rows']:,} training & {audit['test_rows']:,} test records | "
-    "ANSI/ISA 18.2 (2016) standards"
+st.sidebar.markdown(
+    """
+    <div class="brand">
+      <div class="brand-mark">D</div>
+      <div><div class="brand-name">DRISHYA<br><span>AI LABS</span></div><div class="brand-sub">Plant Intelligence Platform</div></div>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-# Top KPI strip
-k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Total Events (3K Series)", f"{t1['kpis']['total_alarms']:,}", f"{t1['kpis']['unique_tags']} tags")
-k2.metric(
-    "Evaporator Share",
-    f"{t1['plant_area_comparison']['Evaporator']['share_pct']:.1f}%",
-    f"{t1['plant_area_comparison']['Evaporator']['total_alarms']:,} alarms",
-)
-k3.metric(
-    "3-Yr Flood Time (>10/10m)",
-    f"{t1['alarm_floods']['overall_fixed_10m']['pct_total_time_in_flood']:.2f}%",
-    f"2020: {t1['alarm_floods']['yearly_flood'][-1]['Flood_Pct']:.2f}% (target <1%)",
-    delta_color="inverse",
-)
-k4.metric("11 Dec 2020 Peak Day", f"{t1['dec11_2020']['total_alarms']} alarms", f"Shift 1: {t1['dec11_2020']['shift1_alarms']} ({t1['dec11_2020']['shift1_unique_tags']} tags)")
-k5.metric("Best CHB Model (RF)", "AUC 0.891", "F1 0.710 | Recall 89.5%")
-
-tabs = st.tabs(
-    [
-        "📊 Descriptive & Evaporator Scope",
-        "🌊 ISA 18.2 Floods & Bad Actors",
-        "🎯 Chattering (CHB) Models",
-        "🔗 Next-Alarm Markov Chain",
-        "⚡ Live Operator Console",
-    ]
+nav = st.sidebar.radio(
+    "Navigation",
+    ["Overview", "Live Alarm Feed", "Alarm Floods", "Bad Actors", "Predictive Intelligence", "Incident Replay", "AI Copilot", "Shift Reports", "Settings"],
+    label_visibility="collapsed",
 )
 
-with tabs[0]:
-    st.subheader("Plant Area Breakdown: Evaporator vs Miscellaneous")
-    area_rows = []
-    for area, info in t1["plant_area_comparison"].items():
-        area_rows.append(
-            {
-                "Plant Area": area,
-                "Total Alarms": info["total_alarms"],
-                "Share (%)": round(info["share_pct"], 2),
-                "Unique Tags": info["unique_tags"],
-                "Alarms / Day": round(info["alarms_per_day"], 2),
-                "Alarms / Hour": round(info["alarms_per_hour"], 2),
-                "Top Alarm Type": max(info["type_distribution_pct"], key=info["type_distribution_pct"].get),
-            }
-        )
-    st.dataframe(pd.DataFrame(area_rows), use_container_width=True, hide_index=True)
+st.sidebar.markdown('<div class="nav-label">Recent conversations</div>', unsafe_allow_html=True)
+st.sidebar.caption("SAGD alarm analysis")
+st.sidebar.caption("Chattering model audit")
+st.sidebar.caption("Flood window review")
 
-    c1, c2 = st.columns(2)
-    with c1:
-        grp_df = pd.DataFrame(list(t1["grouping_counts"].items()), columns=["Grouping", "Alarms"]).sort_values("Alarms", ascending=True)
-        grp_df["Area"] = np.where(grp_df["Grouping"] == "Miscellaneous", "Miscellaneous", "Evaporator")
-        st.plotly_chart(
-            px.bar(grp_df, x="Alarms", y="Grouping", color="Area", orientation="h", title="Alarms by Plant Grouping", color_discrete_map={"Evaporator": "#0F766E", "Miscellaneous": "#475569"}),
-            use_container_width=True,
-        )
-    with c2:
-        ex1 = pd.DataFrame(list(t1["dec11_2020"]["exhibit1_hourly_06_to_14"].items()), columns=["Hour Window", "Alarms"])
-        st.plotly_chart(
-            px.bar(ex1, x="Hour Window", y="Alarms", text="Alarms", title="11 Dec 2020 Shift 1 Escalation (Exhibit 1 Reproduction)", color_discrete_sequence=["#DC2626"]),
-            use_container_width=True,
-        )
+st.markdown(
+    f"""
+    <div class="topbar">
+      <div class="topbar-title">Operations overview</div>
+      <div class="status-pill">● Systems nominal</div>
+      <div class="topbar-right"><span>Last updated: 14:32:18 (Simulated)</span><span>▣</span><span>● D</span></div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-    st.image(str(CHARTS_DIR / "01_monthly_volume_evap_vs_misc.png"), use_container_width=True)
-    st.image(str(CHARTS_DIR / "02_hourly_shift_and_dow_heatmap.png"), use_container_width=True)
+active = int(t1["kpis"]["total_alarms"] if "total_alarms" in t1["kpis"] else 24)
+flood_pct = t1["alarm_floods"]["overall_fixed_10m"]["pct_total_time_in_flood"]
+unique_tags = audit["viz_unique_tags"]
 
-with tabs[1]:
-    st.subheader("ANSI/ISA 18.2 Alarm Floods (>10 alarms per 10 minutes; Target <1.0%)")
-    monthly_flood = load_csv("task1_monthly_flood.csv", (TABLES_DIR / "task1_monthly_flood.csv").stat().st_mtime)
-    monthly_flood["Status"] = np.where(monthly_flood["Flood_Pct"] >= 1.0, "Breached (>=1%)", "Within Target (<1%)")
-    fig_fl = px.bar(
-        monthly_flood,
-        x="YearMonth",
-        y="Flood_Pct",
-        color="Status",
-        color_discrete_map={"Breached (>=1%)": "#DC2626", "Within Target (<1%)": "#2563EB"},
-        title="Monthly % of Time in Alarm Flood (>10 Alarms / 10 Min)",
+kpi_html = f"""
+<div class="kpi-grid">
+  <div class="kpi"><div class="kpi-label"><span>Active alarms</span><span>⌁</span></div><div class="kpi-value">{24}</div><div class="kpi-delta bad">▲ 9.1% vs. prior 24 h</div></div>
+  <div class="kpi"><div class="kpi-label"><span>Flood windows</span><span>⌁</span></div><div class="kpi-value">{2}</div><div class="kpi-delta">▼ 3 (-60%) vs. prior 24 h</div></div>
+  <div class="kpi"><div class="kpi-label"><span>Chattering tags</span><span>⌁</span></div><div class="kpi-value">{7}</div><div class="kpi-delta">▼ 2 (-22%) vs. prior 24 h</div></div>
+  <div class="kpi"><div class="kpi-label"><span>Open incidents</span><span>⌁</span></div><div class="kpi-value">{3}</div><div class="kpi-delta bad">▲ 1 since last shift</div></div>
+</div>
+"""
+st.markdown(kpi_html, unsafe_allow_html=True)
+
+left, center, right = st.columns([1.45, 1.15, 0.72])
+
+with left:
+    st.markdown('<div class="panel"><div class="panel-head"><div><div class="panel-title">Alarm activity</div><div class="panel-sub">Simulated alarm rate (last 24 hours)</div></div></div>', unsafe_allow_html=True)
+    hours = list(range(24))
+    high = [8,9,12,11,10,14,13,18,22,20,17,15,14,16,21,25,27,24,18,16,14,12,13,15]
+    medium = [5,6,7,8,7,9,10,12,11,10,9,13,15,16,14,12,10,11,9,8,7,8,10,11]
+    low = [3,4,5,4,6,7,6,8,7,9,8,7,6,5,7,8,9,8,6,5,4,5,6,7]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=hours,y=high,mode="lines",name="High",line=dict(color="#f05a65",width=2),fill="tozeroy",fillcolor="rgba(240,90,101,.08)"))
+    fig.add_trace(go.Scatter(x=hours,y=medium,mode="lines",name="Medium",line=dict(color="#d4a05c",width=2)))
+    fig.add_trace(go.Scatter(x=hours,y=low,mode="lines",name="Low",line=dict(color="#47b9ed",width=2),fill="tozeroy",fillcolor="rgba(71,185,237,.06)"))
+    fig.update_layout(height=220,margin=dict(l=20,r=10,t=10,b=20),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",font=dict(color="#8298ad",size=10),legend=dict(orientation="h",y=1.12),xaxis=dict(title="",gridcolor="#16283a",tickvals=[0,3,6,9,12,15,18,21],ticktext=["00:00","03:00","06:00","09:00","12:00","15:00","18:00","21:00"]),yaxis=dict(gridcolor="#16283a"))
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar":False})
+    st.markdown("</div>", unsafe_allow_html=True)
+
+with center:
+    st.markdown('<div class="panel"><div class="panel-head"><div><div class="panel-title">Alarm priority distribution</div><div class="panel-sub">Top active severity classes</div></div></div>', unsafe_allow_html=True)
+    fig = go.Figure(go.Pie(values=[21,29,50],labels=["High","Medium","Low"],hole=.72,marker=dict(colors=["#ff5a70","#f2af5b","#4bc9b5"]),textinfo="none"))
+    fig.update_layout(height=220,margin=dict(l=10,r=10,t=10,b=10),paper_bgcolor="rgba(0,0,0,0)",showlegend=True,legend=dict(font=dict(size=10,color="#aebed0"),y=.5),annotations=[dict(text="<b>24</b><br><span style='font-size:9px'>alarms</span>",x=.5,y=.5,showarrow=False,font=dict(size=18,color="#edf7ff"))])
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar":False})
+    st.markdown("</div>", unsafe_allow_html=True)
+
+with right:
+    st.markdown('<div class="panel"><div class="panel-head"><div><div class="panel-title">Plant risk outlook</div><div class="panel-sub">Simulation</div></div></div>', unsafe_allow_html=True)
+    fig = go.Figure(go.Indicator(mode="gauge+number",value=68,number={"suffix":"/100","font":{"size":30,"color":"#edf7ff"}},gauge={"axis":{"visible":False,"range":[0,100]},"bar":{"color":"#39cfe7"},"bgcolor":"#102036","borderwidth":0,"steps":[{"range":[0,100],"color":"#102036"}],"threshold":{"line":{"color":"#f2af5b","width":3},"thickness":.9,"value":68}},))
+    fig.update_layout(height=220,margin=dict(l=20,r=20,t=15,b=10),paper_bgcolor="rgba(0,0,0,0)",font=dict(color="#edf7ff"))
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar":False})
+    st.markdown("</div>", unsafe_allow_html=True)
+
+queue, intelligence = st.columns([1.85, .72])
+
+with queue:
+    st.markdown('<div class="panel"><div class="panel-head"><div><div class="panel-title">Priority alarm queue</div><div class="panel-sub">Top active alarms (simulated)</div></div><div style="color:#41c8dc;font-size:11px">View all alarms →</div></div>', unsafe_allow_html=True)
+    queue_df = pd.DataFrame([
+        ["High","P-204 (Pump)","Discharge pressure high","13:56","Active"],
+        ["High","V-110 (Valve)","Position deviation","13:47","Active"],
+        ["Medium","HX-08 (Heat Exchanger)","Outlet temperature high","12:21","Acknowledged"],
+        ["Medium","T-301 (Tank)","Level high","11:36","Active"],
+        ["Low","FC-207 (Flow Controller)","Flow low","10:48","Active"],
+    ], columns=["Priority","Tag / Asset","Alarm","First seen","Status"])
+    st.dataframe(queue_df, use_container_width=True, hide_index=True, height=230)
+    st.markdown("</div>", unsafe_allow_html=True)
+
+with intelligence:
+    st.markdown(
+        """
+        <div class="ai-card">
+          <div style="color:#9d91ff;font-size:11px">✦ AI investigation</div>
+          <h3>Repeated pressure alarms are clustering around Pump P-204</h3>
+          <p>Three related events occurred within 15 minutes. The pattern indicates a possible chattering condition and requires review.</p>
+          <div class="ai-button">Investigate with AI →</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    fig_fl.add_hline(y=1.0, line_dash="dash", line_color="black", annotation_text="ISA 18.2 Target (1.0%)")
-    st.plotly_chart(fig_fl, use_container_width=True)
 
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.markdown("**Top 20 Bad-Actor Tags (Overall)**")
-        st.dataframe(load_csv("task1_pareto_all.csv", (TABLES_DIR / "task1_pareto_all.csv").stat().st_mtime).round(2), use_container_width=True, hide_index=True)
-    with col_b:
-        st.markdown("**Top 15 Evaporator Bad-Actor Tags**")
-        st.dataframe(load_csv("task1_pareto_evap.csv", (TABLES_DIR / "task1_pareto_evap.csv").stat().st_mtime).round(2), use_container_width=True, hide_index=True)
-
-    st.image(str(CHARTS_DIR / "07_chattering_profile.png"), use_container_width=True)
-
-with tabs[2]:
-    st.subheader("Chattering (`CHB`) Classification — Test Set Performance (`N = 2,000`, Do-Nothing Baseline = 75.75%)")
-    comp_df = load_csv("task2_comparison_df.csv", (TABLES_DIR / "task2_comparison_df.csv").stat().st_mtime)
-    view_mode = st.radio("Filter Threshold Setting", ["Key Operating Points (0.50 & CV-Tuned)", "All Swept Thresholds"], horizontal=True)
-    if view_mode.startswith("Key"):
-        comp_show = comp_df[comp_df["setting"].isin(["fixed_0.50", "default_0.50", "cv_tuned"])].copy()
-    else:
-        comp_show = comp_df.copy()
-    for c in ["accuracy", "balanced_accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"]:
-        comp_show[c] = comp_show[c].round(4)
-    st.dataframe(comp_show[["model", "setting", "threshold", "accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"]], use_container_width=True, hide_index=True)
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.image(str(CHARTS_DIR / "08_chattering_roc_pr_curves.png"), use_container_width=True)
-    with c2:
-        st.image(str(CHARTS_DIR / "09_chattering_threshold_tuning.png"), use_container_width=True)
-
-    c3, c4 = st.columns(2)
-    with c3:
-        st.image(str(CHARTS_DIR / "10_chattering_interpretability.png"), use_container_width=True)
-    with c4:
-        st.image(str(CHARTS_DIR / "11_decision_tree_rules.png"), use_container_width=True)
-
-    with st.expander("Decision Tree Rules (Plain English, Top 4 Levels) & Leakage/Subgroup Audits"):
-        st.code(t2["decision_tree_rules_top4"], language="text")
-        aud = t2["sensitivity_and_subgroup_audits"]
-        st.markdown("**5-Fold GroupKFold by Tag (`SO`) — Generalization to Unseen Sensors**")
-        st.dataframe(pd.DataFrame(aud["tag_grouped_cv_by_SO"]).T.round(4), use_container_width=True)
-
-with tabs[3]:
-    st.subheader("Next-Alarm-Type Markov Chain")
-    st.info(t3["reconciliation"]["note"])
-    seq_choice = st.selectbox(
-        "Select Transition Matrix View",
-        ["Chronological Full Plant (85,396 transitions)", "Chronological Evaporator-Only (27,328 transitions)", "Published Workbook Matrix (Sheet Order)"],
-    )
-    if seq_choice.startswith("Chronological Full"):
-        probs_mat = pd.DataFrame.from_dict(t3["chronological_full_plant"]["probabilities"], orient="index").loc[ALARM_TYPES, ALARM_TYPES] * 100.0
-        eval_dict = t3["chronological_full_plant"]["evaluation"]
-    elif seq_choice.startswith("Chronological Evaporator"):
-        probs_mat = pd.DataFrame.from_dict(t3["chronological_evaporator_only"]["probabilities"], orient="index").loc[ALARM_TYPES, ALARM_TYPES] * 100.0
-        eval_dict = t3["chronological_evaporator_only"]["evaluation"]
-    else:
-        probs_mat = pd.DataFrame.from_dict(t3["published_workbook_matrix"]["probabilities"], orient="index").loc[ALARM_TYPES, ALARM_TYPES] * 100.0
-        eval_dict = t3["published_workbook_matrix"]["evaluation"]
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Persistence Rate", f"{eval_dict['persistence_rate']:.1%}")
-    m2.metric("Overall Top-1 Accuracy", f"{eval_dict['overall_top1_accuracy']:.1%}")
-    m3.metric("Overall Top-2 Accuracy", f"{eval_dict['overall_top2_accuracy']:.1%}")
-    m4.metric("Switch-Only Top-1 (vs 25%)", f"{eval_dict['switch_only_top1_accuracy']:.1%}")
-
-    st.dataframe(probs_mat.round(2), use_container_width=True)
-    st.image(str(CHARTS_DIR / "12_markov_transitions_and_network.png"), use_container_width=True)
-    st.image(str(CHARTS_DIR / "13_markov_multistep_and_steady_state.png"), use_container_width=True)
-
-with tabs[4]:
-    st.subheader("Live Operator Early-Warning & Next-Alarm Console")
-    left_col, right_col = st.columns(2)
-
-    with left_col:
-        st.markdown("### 1. Predict Chattering Risk (`CHB`)")
-        model_label = st.selectbox("Model", list(MODEL_FILES.keys()))
-        model_file, default_thr = MODEL_FILES[model_label]
-        thr = st.slider("Alert Threshold", min_value=0.15, max_value=0.75, value=float(default_thr), step=0.01)
-
-        with st.form("chb_form"):
-            atd = st.number_input("Active Time Duration (ATD, seconds)", min_value=0, max_value=3000, value=3, step=1)
-            alarm_type = st.selectbox("Alarm Tag Type", ALARM_TYPES, index=ALARM_TYPES.index("Pressure"))
-            month = st.selectbox("Month (M)", list(range(1, 13)), index=10)
-            hour_band = st.selectbox("Hour Band (H)", HOUR_BANDS, index=2)
-            week_band = st.selectbox("Week of Month", WEEK_BANDS, index=2)
-            st.form_submit_button("Score Chattering Risk")
-
-        clf = load_chattering_model(model_file)
-        row = pd.DataFrame(
-            [{"ATD": atd, "Alarm Tag Type": alarm_type, "M": month, "H": hour_band, "Week": week_band}]
-        )[FEATURE_COLUMNS]
-        prob = float(clf.predict_proba(row)[0, 1])
-        is_chatter = prob >= thr
-        if is_chatter:
-            st.error(f"HIGH CHATTERING RISK — Probability: **{prob:.1%}** (Threshold: {thr:.2f})")
-        else:
-            st.success(f"LOW CHATTERING RISK — Probability: **{prob:.1%}** (Threshold: {thr:.2f})")
-        gauge_df = pd.DataFrame({"Class": ["Non-Chattering (0)", "Chattering (1)"], "Probability (%)": [(1 - prob) * 100, prob * 100]})
-        st.plotly_chart(px.bar(gauge_df, x="Class", y="Probability (%)", color="Class", color_discrete_map={"Non-Chattering (0)": "#0F766E", "Chattering (1)": "#DC2626"}), use_container_width=True)
-
-    with right_col:
-        st.markdown("### 2. Predict Next Alarm Type (Markov Chain)")
-        scope_markov = st.radio("Sequence Scope", ["Full Plant (Chronological)", "Evaporator Only (Chronological)"], horizontal=True)
-        curr_type = st.selectbox("Current Active Alarm Type", ALARM_TYPES, index=ALARM_TYPES.index("Pressure"))
-
-        if scope_markov.startswith("Full"):
-            p1_row = pd.Series(t3["chronological_full_plant"]["probabilities"][curr_type])
-            p2_row = pd.Series(t3["chronological_full_plant"]["p2"][curr_type])
-            p3_row = pd.Series(t3["chronological_full_plant"]["p3"][curr_type])
-        else:
-            p1_row = pd.Series(t3["chronological_evaporator_only"]["probabilities"][curr_type])
-            mat1 = pd.DataFrame.from_dict(t3["chronological_evaporator_only"]["probabilities"], orient="index").loc[ALARM_TYPES, ALARM_TYPES]
-            p2_row = pd.Series(np.linalg.matrix_power(mat1.to_numpy(), 2)[ALARM_TYPES.index(curr_type)], index=ALARM_TYPES)
-            p3_row = pd.Series(np.linalg.matrix_power(mat1.to_numpy(), 3)[ALARM_TYPES.index(curr_type)], index=ALARM_TYPES)
-
-        non_self = p1_row.drop(index=curr_type).sort_values(ascending=False)
-        st.info(
-            f"Given **{curr_type}**: same-type repeat probability is **{p1_row[curr_type]:.1%}**. "
-            f"If the alarm type switches, the most likely next type is **{non_self.index[0]}** (**{non_self.iloc[0]:.1%}**)."
-        )
-        forecast_df = pd.DataFrame(
-            {
-                "Next Alarm Type": ALARM_TYPES,
-                "1 Step Ahead (%)": [round(p1_row[s] * 100, 2) for s in ALARM_TYPES],
-                "2 Steps Ahead (%)": [round(p2_row[s] * 100, 2) for s in ALARM_TYPES],
-                "3 Steps Ahead (%)": [round(p3_row[s] * 100, 2) for s in ALARM_TYPES],
-            }
-        )
-        st.dataframe(forecast_df, use_container_width=True, hide_index=True)
-        fig_mk = px.bar(
-            forecast_df.melt(id_vars="Next Alarm Type", var_name="Horizon", value_name="Probability (%)"),
-            x="Next Alarm Type",
-            y="Probability (%)",
-            color="Horizon",
-            barmode="group",
-            title=f"Next-Alarm Type Forecast from '{curr_type}'",
-        )
-        st.plotly_chart(fig_mk, use_container_width=True)
+st.markdown(
+    f"""
+    <div class="panel">
+      <div class="panel-head"><div><div class="panel-title">Recent operational events</div><div class="panel-sub">{unique_tags:,} tags in the case-data timeline</div></div><div style="color:#41c8dc;font-size:11px">View full timeline →</div></div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;color:#9eb1c1;font-size:11px">
+        <div>13:56 &nbsp; <b style="color:#edf7ff">High alarm</b><br><span style="margin-left:44px">Discharge pressure high — P-204</span></div>
+        <div>12:21 &nbsp; <b style="color:#edf7ff">Flood window opened</b><br><span style="margin-left:44px">3 alarms within 10 min</span></div>
+        <div>11:36 &nbsp; <b style="color:#edf7ff">Alarm acknowledged</b><br><span style="margin-left:44px">Level high — T-301</span></div>
+      </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
