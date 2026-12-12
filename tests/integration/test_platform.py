@@ -178,6 +178,34 @@ def test_knowledge_and_handover(client):
     ).json()
     r = ask("ZY-700")
     assert r["citations"][0]["reference_id"].startswith(doc["document_id"])
+    assert (
+        c.get("/api/v1/investigations").json()["items"][0]["citations"]
+        == r["citations"]
+    )
+    with get_conn() as db:
+        db.execute(
+            "UPDATE investigations SET citations='[{}]' WHERE investigation_id=:p0",
+            (r["investigation_id"],),
+        )
+    archived = c.get("/api/v1/investigations").json()["items"][0]
+    assert archived["citations"] == [] and "unavailable" in archived["answer"]
+    proposal = c.post(
+        "/api/v1/rationalization",
+        json={
+            "site_id": SITE,
+            "tag_name": "PI-204A",
+            "current_priority": "HIGH",
+            "proposed_priority": "HIGH",
+            "justification": "Review activations",
+        },
+    ).json()
+    assert (
+        c.patch(
+            "/api/v1/rationalization/" + proposal["request_id"],
+            json={"status": "APPROVED"},
+        ).status_code
+        == 409
+    )
     assert c.get("/api/v1/reports/shift/export").is_success
     assert c.post("/api/v1/simulations/what-if", json={"site_id": SITE}).json()[
         "is_simulation"

@@ -3,7 +3,7 @@
 import { Check, ShieldAlert, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api, role } from "@/services/api";
+import { api, role, username } from "@/services/api";
 
 export default function RationalizationPage() {
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
@@ -188,7 +188,9 @@ export default function RationalizationPage() {
                   </span>
                   <div
                     hidden={
-                      role !== "admin" || item.status !== "PENDING_REVIEW"
+                      role !== "admin" ||
+                      item.engineer === username ||
+                      item.status !== "PENDING_REVIEW"
                     }
                     className="flex gap-2"
                   >

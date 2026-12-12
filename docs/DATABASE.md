@@ -1,0 +1,28 @@
+# Data storage and upgrades
+
+## Ownership
+
+`backend/core/database.py` chooses the engine from `DATABASE_URL`. PostgreSQL uses psycopg 3, connection pre-ping, a pool of 10 and up to 20 overflow connections per worker. SQLite enables foreign keys and uses the shared schema builder. A `get_conn()` block commits on success and rolls back on exceptions.
+
+| Area | Tables and boundaries |
+| --- | --- |
+| Identity | users and roles, with memberships keyed by user and site. The role on the membership controls access. |
+| Registry | sites, process_units, assets, asset_relationships, alarm_tags and policies. Use globally unique unit and asset IDs. Tags on fresh databases are keyed by site and name. |
+| Ingestion | alarm_events is unique on site and source event ID. event_stream has a monotonic cursor per stored record. Invalid ingestion attempts produce quarantined_events. |
+| Workflow | incidents, incident_events, shift_reports, rationalization_requests, operator_feedback and refresh_jobs. Approval is stored separately from the saved handover summary. |
+| Evidence | document_sources, document_chunks, investigations and investigation_evidence. Stored excerpts reproduce the evidence at question time. |
+| History | notifications and notification_reads track recipients' read state. audit_logs rejects ordinary updates and deletes. |
+| Reserved | saved_dashboards, model_registry and model_evaluations are schema foundations. The API still reads the versioned file registry and evaluation JSON. |
+
+Indexes cover time, tag and asset searches within a site, incident status, replay position and selected history tables. The portable schema stores UTC ISO timestamps and serialized JSON as text. PostgreSQL ingestion locks the site row during insertion and stream allocation. This trades throughput on a busy site for ordered commits. Profile before increasing producer concurrency.
+
+## Upgrade procedure
+
+1. Stop writers, inventory each site's record totals and verify the existing schema. Back up credentials separately. On PostgreSQL run `docker compose exec -T postgres pg_dump -U drishya -Fc -f /tmp/before.dump drishya` and `docker compose cp postgres:/tmp/before.dump ./before.dump`. Protect the dump outside source control. For SQLite, stop the application and create a consistent backup with the SQLite backup API.
+2. Restore into a separate empty database first. Use `docker compose exec -T postgres createdb -U drishya restore_check` and `docker compose exec -T postgres pg_restore -U drishya --exit-on-error -d restore_check /tmp/before.dump` while the dump is still present, or copy it into the container again. Keep the source volume untouched.
+3. Start one backend against the copy with demo seeding disabled. PostgreSQL takes an advisory lock and runs Alembic to head. SQLite calls the revision's schema function directly. Do not apply the historical SQL scripts on top of this schema.
+4. Revision 0001 detects the supplied legacy PostgreSQL users table by its missing token_version column. It archives matching tables under `drishya_legacy_v1` and copies matching columns, converting native values. The unscoped legacy model registry stays archived. SQLite adds missing columns and indexes in place. Existing SQLite primary keys are not rebuilt.
+5. Compare counts, timestamps, JSON, sampled IDs, replay rows and relationships. Check the audit trigger and sign in under each role. Old roles carry over automatically only for a single-site database. A trusted administrator must assign ambiguous memberships explicitly. Unscoped historical audit rows are retained outside site views. Rotate legacy passwords.
+6. Rehearse a second start and restore test. Only then schedule a separate deployment. For rollback, stop writers, restore the verified snapshot to a fresh database and reconnect the previous application. Reconcile intervening events from source. There is no automatic destructive downgrade.
+
+Custom or partially upgraded databases, orphan references, large installations and historic multi-site records require independent reconciliation. The migration is not a generic cross-engine importer.

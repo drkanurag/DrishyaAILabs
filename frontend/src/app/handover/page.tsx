@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { hours, post, role, request, site } from "@/services/api";
+import { hours, post, role, request, site, username } from "@/services/api";
 import { Empty, useData, Facts } from "@/components/ui/Workspace";
 type Report = {
   report_id: string;
@@ -94,19 +94,21 @@ export default function Handover() {
                 ))}
               </details>
             ))}
-            {!r.approved_by && role !== "operator" && (
-              <button
-                className="action"
-                onClick={async () => {
-                  if (confirm("Approve this handover?")) {
-                    await post("handovers/" + r.report_id + "/approve");
-                    refresh();
-                  }
-                }}
-              >
-                Approve handover
-              </button>
-            )}
+            {!r.approved_by &&
+              username !== r.generated_by &&
+              role !== "operator" && (
+                <button
+                  className="action"
+                  onClick={async () => {
+                    if (confirm("Approve this handover?")) {
+                      await post("handovers/" + r.report_id + "/approve");
+                      refresh();
+                    }
+                  }}
+                >
+                  Approve handover
+                </button>
+              )}
           </section>
         );
       })}

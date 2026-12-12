@@ -18,10 +18,12 @@ export class ApiError extends Error {
 export let site = "";
 export let hours = 24;
 export let role = "";
+export let username = "";
 export let environment = "";
 export function activate(user: Profile, range = hours) {
   site = user.site_id;
   role = user.role;
+  username = user.username;
   hours = range;
   environment = user.sites.find((s) => s.site_id === site)?.environment || "";
 }

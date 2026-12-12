@@ -3,7 +3,7 @@
 import { BookOpen, Bot, Send, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api } from "@/services/api";
+import { api, environment } from "@/services/api";
 import type { InvestigationRecord } from "@/types/plant";
 
 const QUICK_PROMPTS = [
@@ -77,7 +77,10 @@ export default function CopilotPage() {
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {QUICK_PROMPTS.map((p) => (
+        {(environment === "SIMULATION"
+          ? QUICK_PROMPTS
+          : [QUICK_PROMPTS[1]]
+        ).map((p) => (
           <button
             key={p}
             onClick={() => submitQuestion(p)}

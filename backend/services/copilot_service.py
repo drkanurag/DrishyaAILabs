@@ -112,6 +112,19 @@ def retrieve(db, site, question):
                 f"{r['tag_name']} · {r['state']} · {r['occurred_at']} · {r['message'] or ''}",
                 0.85,
             )
+    if tags or assets:
+        for r in db.execute(
+            "SELECT feedback_id,target_id,feedback_category,created_at FROM operator_feedback WHERE site_id=:p0 AND target_type IN ('PREDICTION','BAD_ACTOR') ORDER BY created_at DESC LIMIT 100",
+            (site,),
+        ):
+            if r["target_id"] in tags | assets:
+                add(
+                    "FEEDBACK",
+                    r["feedback_id"],
+                    r["target_id"],
+                    f"Unverified feedback for {r['target_id']} at {r['created_at']}: {r['feedback_category']}",
+                    0.86,
+                )
     if not ids and "repeated" in terms(question):
         for r in db.execute(
             "SELECT tag_name,COUNT(*) AS n,MAX(event_id) AS ref FROM alarm_events WHERE site_id=:p0 AND state='ACTIVE' GROUP BY tag_name HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 5",
@@ -176,11 +189,28 @@ def investigate_question(site_id, question, actor, role_name):
             and types & {"INCIDENT", "SOP"}
         ):
             confidence = "MEDIUM"
+        feedback = [x for x in citations if x["source_type"] == "FEEDBACK"]
+        caution = (
+            " A reviewer disputed a prior result. Reconcile the feedback against event timestamps."
+            if any(
+                "FALSE_ALERT" in x["excerpt"] or "PREDICTION_INCORRECT" in x["excerpt"]
+                for x in feedback
+            )
+            else ""
+        )
+        hypothesis = (
+            " Hypothesis to check: a shared upstream disturbance could account for related events. Verify the order across linked equipment."
+            if any(x["title"] == "Registry relationship" for x in citations)
+            and "ALARM" in types
+            else ""
+        )
         answer = (
             mode.replace("_", " ").title()
             + " · Observed records\n"
             + "\n".join(x["excerpt"] for x in citations[:5])
             + "\n\nCause remains unconfirmed. Compare the event sequence with the incident timeline and the approved site procedure."
+            + caution
+            + hypothesis
         )
     uid = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()

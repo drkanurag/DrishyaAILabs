@@ -76,6 +76,10 @@ test("simulation operations and review", async ({ page }) => {
   ).toBeVisible();
   for (const [path, ready] of [
     ["floods", "CONSOLE-EVAP"],
+    ["bad-actors", "PI-204A"],
+    ["asset-graph", "Centrifugal Pump"],
+    ["reports", "PI-204A"],
+    ["replay", "Simulate Before vs. After Impact"],
     ["predictions", "Check observed chattering"],
     ["twin", "Centrifugal Pump"],
     ["handover", "Prepare handover"],
@@ -87,11 +91,18 @@ test("simulation operations and review", async ({ page }) => {
     await expect(
       page.getByText(new RegExp(ready)).filter({ visible: true }).first(),
     ).toBeVisible();
+    if (path === "replay") {
+      await page
+        .getByRole("button", { name: "Simulate Before vs. After Impact" })
+        .click();
+      await expect(page.getByText(/Baseline Events/)).toBeVisible();
+    }
     if (path === "predictions") {
       await page.getByPlaceholder("Tag Name", { exact: true }).fill("PI-204A");
       await page.getByPlaceholder("Asset ID", { exact: true }).fill("P-204");
       await page.getByText("Check observed chattering").click();
       await expect(page.getByText("CHATTERING_OBSERVED")).toBeVisible();
+      await expect(page.getByText(/current activations/).first()).toBeVisible();
     }
     if (path === "handover") {
       await page.getByText("Prepare handover").click();
