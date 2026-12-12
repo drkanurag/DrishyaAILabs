@@ -84,7 +84,9 @@ test("simulation operations and review", async ({ page }) => {
     ["notifications", "Review requested"],
   ]) {
     await open(path);
-    await expect(page.getByText(new RegExp(ready)).first()).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(ready)).filter({ visible: true }).first(),
+    ).toBeVisible();
     if (path === "predictions") {
       await page.getByPlaceholder("Tag Name", { exact: true }).fill("PI-204A");
       await page.getByPlaceholder("Asset ID", { exact: true }).fill("P-204");
@@ -97,10 +99,34 @@ test("simulation operations and review", async ({ page }) => {
     }
     await capture(path);
   }
+  await open("settings");
+  const plant = page.getByLabel("Plant", { exact: true });
+  const original = await plant.inputValue();
+  await page.getByText("Add plant", { exact: true }).click();
+  await page.getByPlaceholder("Site code").fill("QA-EMPTY");
+  await page.getByPlaceholder("Plant name").fill("QA empty site");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByText("Create plant", { exact: true }).click();
+  await expect(plant.locator('option[value="QA-EMPTY"]')).toHaveCount(1);
+  await plant.selectOption("QA-EMPTY");
+  await expect(plant).toHaveValue("QA-EMPTY");
+  await expect(page.getByText("PROPOSE_RATIONALIZATION")).toHaveCount(0);
+  await plant.selectOption(original);
+  await expect(page.getByText("PROPOSE_RATIONALIZATION").first()).toBeVisible();
+  await page.route(
+    "**/api/v1/metrics/overview**",
+    (route) => route.fulfill({ status: 503, json: { detail: "Test outage" } }),
+    { times: 1 },
+  );
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Test outage")).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Open menu").click();
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();
+  await capture("mobile-overview");
   await page.getByText("Sign out", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
 });
