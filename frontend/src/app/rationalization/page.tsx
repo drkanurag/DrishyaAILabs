@@ -7,7 +7,9 @@ import { api, role } from "@/services/api";
 
 export default function RationalizationPage() {
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
-  const [tag, setTag] = useState("");
+  const [tag, setTag] = useState(
+    new URLSearchParams(location.search).get("tag") || "",
+  );
   const [currPrio, setCurrPrio] = useState("HIGH");
   const [propPrio, setPropPrio] = useState("HIGH (10s On-Delay)");
   const [justification, setJustification] = useState("");

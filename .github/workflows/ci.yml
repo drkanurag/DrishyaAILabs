@@ -175,7 +175,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - run: npm install --no-save eslint@9 @typescript-eslint/parser@8
+      - run: npm install --no-save eslint@10 @typescript-eslint/parser@8
       - run: npm run lint
       - run: npm run typecheck
       - name: Run frontend tests
@@ -204,6 +204,10 @@ jobs:
       - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 180
       - run: docker compose exec -T redis redis-cli ping | grep PONG
       - run: docker compose exec -T postgres psql -U drishya -d drishya -Atc 'SELECT count(*) FROM alarm_events' | grep -E '^[1-9]'
+      - name: Verify database audit protection
+        run: |
+          docker compose exec -T backend python -c "from backend.core.database import get_conn; from sqlalchemy import text; from backend.app.config import settings; from backend.core.database import database_engine; assert database_engine(settings.DATABASE_URL).dialect.name == 'postgresql'"
+          docker compose exec -T postgres psql -U drishya -d drishya -Atc "SELECT tgname FROM pg_trigger WHERE tgname='immutable_audit'" | grep immutable_audit
       - name: Browser workflows and screenshots
         working-directory: frontend
         run: |

@@ -20,7 +20,7 @@ def _load_events_df(site_id: str, hours: int = 24) -> pd.DataFrame:
                       occurred_at, received_at, provenance
                FROM alarm_events
                WHERE site_id = :p0 AND occurred_at >= :p1 AND occurred_at <= :p2
-               ORDER BY occurred_at ASC""",
+               ORDER BY occurred_at ASC, received_at ASC, event_id ASC""",
             (site_id, cutoff, datetime.now(timezone.utc).isoformat()),
         ).fetchall()
     if not rows:
@@ -31,7 +31,7 @@ def _load_events_df(site_id: str, hours: int = 24) -> pd.DataFrame:
     )
     return (
         df.dropna(subset=["occurred_at_dt"])
-        .sort_values("occurred_at_dt")
+        .sort_values("occurred_at_dt", kind="stable")
         .reset_index(drop=True)
     )
 
@@ -72,7 +72,7 @@ def compute_flood_windows(
     )
     for console, g in work.groupby(work.console_id.fillna("UNASSIGNED")):
         entry, leave = settings.get(console, default)
-        g = g.sort_values("occurred_at_dt")
+        g = g.sort_values("occurred_at_dt", kind="stable")
         times = g.occurred_at_dt.tolist()
         start = None
         peak = episodes = 0
@@ -106,6 +106,7 @@ def compute_flood_windows(
                     entry=entry,
                     exit_count=leave,
                     episode=episodes,
+                    affected_tags=sorted(window.tag_name.unique().tolist()),
                     affected_assets=sorted(window.asset_id.dropna().unique().tolist()),
                     priorities=dict(Counter(window.priority.fillna("MEDIUM")))
                     if "priority" in window
@@ -132,7 +133,7 @@ def compute_chattering_tags(
     df = activations(df)
     chattering: list[dict[str, Any]] = []
     for tag, grp in df.groupby("tag_name"):
-        g = grp.sort_values("occurred_at_dt")
+        g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
         max_30m = max(count for _, _, count in rolling(times, 30)) - 1
         if max_30m >= min_repeats_30m:
@@ -168,9 +169,19 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
         ).fetchone()
         env = site_row["environment"] if site_row else "SIMULATION"
 
+        prev = conn.execute(
+            "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE'",
+            (
+                site_id,
+                (datetime.now(timezone.utc) - timedelta(hours=hours * 2)).isoformat(),
+                (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
+            ),
+        ).fetchone()["n"]
     if df.empty:
         return {
             "site_id": site_id,
+            "previous_activations": prev,
+            "activations": 0,
             "environment": env,
             "last_updated": datetime.now(timezone.utc).isoformat(),
             "kpis": {
@@ -280,6 +291,8 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
         "console_workload": console_workload,
         "plant_risk_score": int(risk_score),
         "risk_contributions": contributions,
+        "previous_activations": prev,
+        "activations": len(df),
         "risk_explanation": "Configurable workload points capped at 100. No failure probability is implied.",
         "plant_risk_level": risk_level,
         "is_simulation": env == "SIMULATION",
@@ -290,14 +303,40 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
     df = _load_events_df(site_id, hours=hours)
     if df.empty:
         return []
+    end = datetime.now(timezone.utc)
+    with get_conn() as db:
+        previous = {
+            r["tag_name"]: r["n"]
+            for r in db.execute(
+                "SELECT tag_name,COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE' GROUP BY tag_name",
+                (
+                    site_id,
+                    (end - timedelta(hours=2 * hours)).isoformat(),
+                    (end - timedelta(hours=hours)).isoformat(),
+                ),
+            )
+        }
+    observed = {}
+    for name, g in df.groupby("tag_name"):
+        start = None
+        minutes = 0
+        complete = False
+        for r in g.itertuples():
+            if r.state == "ACTIVE" and start is None:
+                start = r.occurred_at_dt
+            if r.state == "CLEARED" and start is not None:
+                minutes += (r.occurred_at_dt - start).total_seconds() / 60
+                start = None
+                complete = True
+        observed[name] = round(minutes, 2) if complete else None
     df = activations(df)
     total = len(df)
     floods = site_floods(df, site_id)
-    flood_assets = {a for f in floods for a in f["affected_assets"]}
+    flood_tags = {tag for f in floods for tag in f["affected_tags"]}
 
     actors = []
     for tag, grp in df.groupby("tag_name"):
-        g = grp.sort_values("occurred_at_dt")
+        g = grp.sort_values("occurred_at_dt", kind="stable")
         intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
         asset_id = (
             str(g["asset_id"].dropna().iloc[-1])
@@ -322,7 +361,9 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
                 "avg_recurrence_interval_min": round(float(intervals.mean()), 2)
                 if not intervals.empty
                 else 0.0,
-                "flood_contributor": asset_id in flood_assets if asset_id else False,
+                "flood_contributor": tag in flood_tags,
+                "previous": previous.get(tag, 0),
+                "closed_minutes": observed[tag],
                 "high_priority_count": int(
                     g["priority"]
                     .fillna("")
@@ -335,8 +376,8 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
     actors.sort(key=lambda x: x["occurrences"], reverse=True)
     cum = 0.0
     for a in actors:
-        cum = round(min(100.0, cum + a["volume_pct"]), 1)
-        a["cumulative_pct"] = cum
+        cum += a["occurrences"]
+        a["cumulative_pct"] = round(100 * cum / total, 1)
     return actors
 
 
@@ -351,6 +392,7 @@ def simulate_what_if(
     if df.empty:
         return {
             "is_simulation": True,
+            "events_suppressed": 0,
             "disclaimer": "SIMULATION ONLY — Not an actual operational outcome.",
             "baseline_events": 0,
             "simulated_events": 0,

@@ -4,7 +4,7 @@ WORKDIR /app
 
 RUN useradd --create-home --shell /bin/bash drishya
 
-COPY requirements.txt .
+COPY docker/runtime.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src

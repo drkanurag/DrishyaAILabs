@@ -236,7 +236,8 @@ export default function OverviewPage() {
                 Alarm Activity Timeline ({hours}h)
               </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Derived from stored events ({overview.environment})
+                {overview.activations} activations ·{" "}
+                {overview.previous_activations} in the preceding {hours}h
               </p>
             </div>
           </div>
@@ -355,7 +356,10 @@ export default function OverviewPage() {
           <div>
             <h2 className="text-sm font-semibold">Workload risk index</h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Composite alarm &amp; flood indicator
+              {Object.entries(overview.risk_contributions || {})
+                .filter(([, v]) => v)
+                .map(([key, v]) => key.replaceAll("_", " ") + " +" + v)
+                .join(" · ") || "No contributing signals"}
             </p>
           </div>
           <div className="my-4 flex flex-col items-center justify-center">
@@ -372,12 +376,11 @@ export default function OverviewPage() {
             </div>
           </div>
           <div className="flex items-center justify-between text-xs border-t border-[var(--border)] pt-3">
-            <span className="text-[var(--text-secondary)]">Status</span>
+            <span className="text-[var(--text-secondary)] max-w-[65%]">
+              {overview.risk_explanation || "No data"}
+            </span>
             <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547] font-semibold">
               {overview.plant_risk_level}{" "}
-              <p className="text-xs text-slate-400">
-                {overview.risk_explanation}
-              </p>
             </span>
           </div>
         </AnimatedCard>

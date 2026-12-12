@@ -1,4 +1,7 @@
 export interface OverviewMetrics {
+  activations: number;
+  previous_activations: number;
+  risk_contributions?: Record<string, number>;
   site_id: string;
   environment: string;
   last_updated: string;
@@ -48,6 +51,10 @@ export interface AlarmEvent {
 }
 
 export interface BadActor {
+  previous: number;
+  repeats: number;
+  repeat_ratio: number;
+  closed_minutes: number | null;
   tag_name: string;
   asset_id: string | null;
   console_id: string | null;

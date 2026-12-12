@@ -31,7 +31,7 @@ def list_alarms(
             """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
                       ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
-                      (SELECT COUNT(*) FROM alarm_events sub WHERE sub.site_id = ae.site_id AND sub.tag_name = ae.tag_name) as repeat_count
+                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC

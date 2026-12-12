@@ -1,16 +1,30 @@
 import { test, expect } from "@playwright/test";
 test("simulation operations and review", async ({ page }) => {
   const base = "http://127.0.0.1:3000";
-  const capture = async (name) =>
-    page.screenshot({
+  page.on("pageerror", (error) =>
+    console.error("Browser rendering error", error.message),
+  );
+  page.on("response", (response) => {
+    if (response.status() >= 400)
+      console.log(
+        "Request failed",
+        response.status(),
+        new URL(response.url()).pathname,
+      );
+  });
+  const capture = async (name) => {
+    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+    await expect(page.locator("main")).toHaveCSS("opacity", "1");
+    await page.screenshot({
       path: "screens/" + name + ".png",
       animations: "disabled",
       fullPage: true,
     });
+  };
   const open = async (path) => {
-    await page.goto(base + "/" + path);
+    await page.goto(base + "/" + path, { waitUntil: "domcontentloaded" });
     await expect(page.locator("main h1").first()).toBeVisible();
-    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
   };
   test.setTimeout(120000);
   await page.goto(base);
@@ -24,7 +38,10 @@ test("simulation operations and review", async ({ page }) => {
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
   await capture("overview");
   await open("alarms");
-  await page.getByPlaceholder(/Search tag/).fill("PI-204A");
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes("search=PI-204A") && r.ok()),
+    page.getByPlaceholder(/Search tag/).fill("PI-204A"),
+  ]);
   await expect(page.locator("tbody tr").first()).toContainText("PI-204A");
   await capture("alarms");
   await page.getByText("Inspect", { exact: true }).first().click();
@@ -58,7 +75,7 @@ test("simulation operations and review", async ({ page }) => {
     page.getByText("Evaluate repeated pressure notifications"),
   ).toBeVisible();
   for (const [path, ready] of [
-    ["floods", "Console Workload Assessment"],
+    ["floods", "CONSOLE-EVAP"],
     ["predictions", "Check observed chattering"],
     ["twin", "Centrifugal Pump"],
     ["handover", "Prepare handover"],
@@ -68,6 +85,12 @@ test("simulation operations and review", async ({ page }) => {
   ]) {
     await open(path);
     await expect(page.getByText(new RegExp(ready)).first()).toBeVisible();
+    if (path === "predictions") {
+      await page.getByPlaceholder("Tag Name", { exact: true }).fill("PI-204A");
+      await page.getByPlaceholder("Asset ID", { exact: true }).fill("P-204");
+      await page.getByText("Check observed chattering").click();
+      await expect(page.getByText("CHATTERING_OBSERVED")).toBeVisible();
+    }
     if (path === "handover") {
       await page.getByText("Prepare handover").click();
       await expect(page.getByText("Awaiting independent review")).toBeVisible();

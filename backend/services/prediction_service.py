@@ -109,18 +109,18 @@ def predict_chattering_for_tag(
     # No eligible forecasting artifact. Return only the observable cadence rule.
     is_chattering_predicted = feats["repeat_30m"] >= 3
     model_version = "observed-cadence-v1"
-    # Top contributing features (non-zero trailing signals)
+    # Report directly relevant evidence without claiming feature attribution.
     contributing = [
-        {"feature": k, "value": v}
-        for k, v in sorted(
-            feats.items(),
-            key=lambda kv: abs(float(kv[1]))
-            if isinstance(kv[1], (int, float))
-            else 0.0,
-            reverse=True,
-        )[:6]
+        {"feature": key, "value": feats[key]}
+        for key in (
+            "repeat_1m",
+            "repeat_5m",
+            "repeat_10m",
+            "repeat_30m",
+            "repeat_60m",
+            "minutes_since_previous",
+        )
     ]
-
     return {
         "tag_name": tag_name,
         "asset_id": asset_id,
@@ -150,7 +150,19 @@ def predict_chattering_for_tag(
 def predict_next_alarm(
     current_alarm_type: str, asset_id: str | None = None, top_k: int = 3
 ) -> dict[str, Any]:
-    svc = SequenceModelService()
+    from fastapi import HTTPException
+
+    record = next(
+        (
+            m
+            for m in get_model_registry()["models"]
+            if m["model_name"] == "next_alarm_markov_sequence"
+        ),
+        None,
+    )
+    if not record or not record["artifact_verified"]:
+        raise HTTPException(503, "Sequence artifact unavailable or unverified")
+    svc = SequenceModelService(ROOT_DIR / record["artifact_path"])
     return svc.predict_next(
         current_alarm_type=current_alarm_type, asset_id=asset_id, top_k=top_k
     )
@@ -160,7 +172,7 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
     """Compute basic prediction/data freshness & feedback-based drift indicators."""
     with get_conn() as conn:
         fb_rows = conn.execute(
-            "SELECT feedback_category, COUNT(*) as cnt FROM operator_feedback WHERE site_id = :p0 GROUP BY feedback_category",
+            "SELECT feedback_category, COUNT(*) as cnt FROM operator_feedback WHERE site_id = :p0 AND target_type='PREDICTION' GROUP BY feedback_category",
             (site_id,),
         ).fetchall()
         latest_ev = conn.execute(
@@ -171,7 +183,7 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
     fb_counts = {r["feedback_category"]: int(r["cnt"]) for r in fb_rows}
     total_fb = sum(fb_counts.values())
     neg_fb = fb_counts.get("PREDICTION_INCORRECT", 0) + fb_counts.get("FALSE_ALERT", 0)
-    false_alert_ratio = round(neg_fb / total_fb, 3) if total_fb > 0 else 0.0
+    false_alert_ratio = round(neg_fb / total_fb, 3) if total_fb > 0 else None
 
     drift_alert = total_fb >= 5 and false_alert_ratio > 0.35
     return {

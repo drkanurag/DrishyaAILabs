@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, Plus, Radio, Search, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { drawerSlide } from "@/animations/variants";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import {
@@ -29,7 +29,9 @@ export default function LiveAlarmFeedPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [selected, setSelected] = useState<AlarmEvent | null>(null);
 
+  const current = useRef(0);
   const loadEvents = useCallback(async () => {
+    const sequence = ++current.current;
     const res = await api.getEvents({
       site_id: site,
       search: search || undefined,
@@ -44,6 +46,7 @@ export default function LiveAlarmFeedPage() {
       end: params.get("end") || undefined,
       hours: params.has("start") ? undefined : hours,
     });
+    if (sequence !== current.current) return;
     setEvents(res.items);
     setTotal(res.total);
   }, [search, priority, stateFilter, asset, order, offset]);
@@ -155,14 +158,20 @@ export default function LiveAlarmFeedPage() {
             <Search className="w-4 h-4 text-[var(--text-secondary)]" />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setOffset(0);
+                setSearch(e.target.value);
+              }}
               placeholder="Search tag, asset, or alarm message..."
               className="w-full bg-transparent text-xs focus:outline-none"
             />
           </div>
           <select
             value={priority}
-            onChange={(e) => setPriority(e.target.value)}
+            onChange={(e) => {
+              setOffset(0);
+              setPriority(e.target.value);
+            }}
             className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
           >
             <option value="">All Priorities</option>
@@ -173,7 +182,10 @@ export default function LiveAlarmFeedPage() {
           </select>
           <select
             value={stateFilter}
-            onChange={(e) => setStateFilter(e.target.value)}
+            onChange={(e) => {
+              setOffset(0);
+              setStateFilter(e.target.value);
+            }}
             className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
           >
             <option value="">All States</option>

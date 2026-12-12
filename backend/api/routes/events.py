@@ -196,6 +196,9 @@ def list_events(
         asset_id=asset_id,
         console_id=console_id,
     ).items():
+        if field == "state" and value == "ACKNOWLEDGED":
+            clauses.append("(acknowledged_at IS NOT NULL OR state='ACKNOWLEDGED')")
+            continue
         if value:
             clauses.append(field + "=" + bind(value))
     if hours:

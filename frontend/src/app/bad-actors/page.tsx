@@ -37,9 +37,6 @@ export default function BadActorsPage() {
         </p>
       </div>
 
-      <button className="action" onClick={() => csv("bad-actors", actors)}>
-        Export CSV
-      </button>
       <AnimatedCard>
         <h2 className="text-sm font-semibold mb-3">
           Pareto Volume &amp; Cumulative Share (%)
@@ -95,7 +92,9 @@ export default function BadActorsPage() {
               <tr>
                 <th className="py-2 pr-3">Tag</th>
                 <th className="py-2 pr-3">Asset</th>
-                <th className="py-2 pr-3">Occurrences</th>
+                <th className="py-2 pr-3">Current / prior</th>
+                <th>Repeats</th>
+                <th>Closed minutes</th>
                 <th className="py-2 pr-3">% Volume</th>
                 <th className="py-2 pr-3">Avg Interval (min)</th>
                 <th className="py-2 pr-3">Flood Contributor</th>
@@ -109,7 +108,13 @@ export default function BadActorsPage() {
                     {a.tag_name}
                   </td>
                   <td className="py-2.5 pr-3">{a.asset_id || "—"}</td>
-                  <td className="py-2.5 pr-3 tabular-nums">{a.occurrences}</td>
+                  <td className="py-2.5 pr-3 tabular-nums">
+                    {a.occurrences} / {a.previous}
+                  </td>
+                  <td>
+                    {a.repeats} · {Math.round(a.repeat_ratio * 100)}%
+                  </td>
+                  <td>{a.closed_minutes ?? "Unavailable"}</td>
                   <td className="py-2.5 pr-3 tabular-nums">{a.volume_pct}%</td>
                   <td className="py-2.5 pr-3 tabular-nums">
                     {a.avg_recurrence_interval_min}
@@ -125,7 +130,9 @@ export default function BadActorsPage() {
                   </td>
                   <td className="py-2.5 text-right">
                     <Link
-                      href="/rationalization"
+                      href={
+                        "/rationalization?tag=" + encodeURIComponent(a.tag_name)
+                      }
                       className="text-[var(--primary)] hover:underline"
                     >
                       Propose Rationalization →

@@ -145,7 +145,12 @@ def generate(question, items):
         response.raise_for_status()
         chosen = response.json()["citation_ids"]
         by_id = {x["source_id"]: x for x in items}
-        if not isinstance(chosen, list) or not chosen or len(chosen) > 10:
+        if (
+            not isinstance(chosen, list)
+            or not chosen
+            or len(chosen) > 10
+            or len(set(chosen)) != len(chosen)
+        ):
             raise ValueError()
         return "EXTRACTIVE", [by_id[k] for k in chosen]
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
@@ -172,7 +177,8 @@ def investigate_question(site_id, question, actor, role_name):
         ):
             confidence = "MEDIUM"
         answer = (
-            "Observed records\n"
+            mode.replace("_", " ").title()
+            + " · Observed records\n"
             + "\n".join(x["excerpt"] for x in citations[:5])
             + "\n\nCause remains unconfirmed. Compare the event sequence with the incident timeline and the approved site procedure."
         )

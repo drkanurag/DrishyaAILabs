@@ -3,8 +3,95 @@
 import { ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api } from "@/services/api";
+import { api, role } from "@/services/api";
 
+import { useData, Facts } from "@/components/ui/Workspace";
+import {
+  CartesianGrid,
+  LineChart,
+  Line,
+  ResponsiveContainer,
+  XAxis,
+  YAxis,
+  Tooltip,
+} from "recharts";
+
+function Research() {
+  type Curve = { x: number; y: number }[];
+  const { data } = useData<{
+    evaluated: string;
+    model: string;
+    diagnostics?: {
+      roc: Curve;
+      pr: Curve;
+      validation_permutation_importance: Record<string, number>;
+    };
+    audit: { rows: number; two_more_within_30m: number };
+    test: Record<string, unknown>;
+    sequence: Record<string, unknown>;
+  }>("models/evaluation");
+  if (!data) return <div role="status">Loading research results…</div>;
+  return (
+    <section className="panel">
+      <h2>Synthetic label audit · {data.model}</h2>
+      <p>
+        {data.audit.two_more_within_30m} observed bursts in {data.audit.rows}{" "}
+        records. The training label is based on a random prior count. These
+        curves evaluate that proxy only. Deployment is blocked.
+      </p>
+      <Facts
+        items={{
+          specificity: data.test.specificity,
+          recall: data.test.recall,
+          balanced_accuracy: data.test.balanced_accuracy,
+          confusion_matrix: data.test.confusion_matrix,
+        }}
+      />
+      {data.diagnostics && (
+        <>
+          <div className="grid gap-4 md:grid-cols-2">
+            {(["roc", "pr"] as const).map((k) => (
+              <div key={k}>
+                <h2>
+                  {k === "roc"
+                    ? "ROC · False positive rate vs recall"
+                    : "Precision–recall · Recall vs precision"}
+                </h2>
+                <ResponsiveContainer width="100%" height={180}>
+                  <LineChart data={data.diagnostics?.[k]}>
+                    <CartesianGrid stroke="#213648" />
+                    <XAxis dataKey="x" type="number" domain={[0, 1]} />
+                    <YAxis domain={[0, 1]} />
+                    <Tooltip contentStyle={{ background: "#102538" }} />
+                    <Line
+                      dataKey="y"
+                      dot={false}
+                      stroke="#18d7cb"
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            ))}
+          </div>
+          <details>
+            <summary>
+              Validation feature importance · change in average precision
+            </summary>
+            <Facts items={data.diagnostics.validation_permutation_importance} />
+          </details>
+        </>
+      )}
+      <details>
+        <summary>
+          Experimental transition evaluation ·{" "}
+          {new Date(data.evaluated).toLocaleDateString()}
+        </summary>
+        <Facts items={data.sequence} />
+      </details>
+    </section>
+  );
+}
 export default function ModelPerformancePage() {
   const [registry, setRegistry] = useState<{
     updated_at?: string;
@@ -34,13 +121,14 @@ export default function ModelPerformancePage() {
         </p>
       </div>
 
+      {role !== "operator" && <Research />}
       <AnimatedCard glow>
         <h2 className="text-sm font-semibold mb-2">
-          Live Drift &amp; Feedback Governance
+          Feedback and data freshness
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
-            <div className="text-[var(--text-secondary)]">Drift Status</div>
+            <div className="text-[var(--text-secondary)]">Feedback status</div>
             <div className="text-base font-bold text-[#22C98A] mt-1">
               {String(drift.drift_status || "Loading…")}
             </div>
@@ -50,7 +138,7 @@ export default function ModelPerformancePage() {
               False Alert Feedback Ratio
             </div>
             <div className="text-base font-bold mt-1">
-              {String(drift.false_alert_feedback_ratio ?? 0)}
+              {String(drift.false_alert_feedback_ratio ?? "Unavailable")}
             </div>
           </div>
           <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
@@ -58,7 +146,7 @@ export default function ModelPerformancePage() {
               Total Events Stored
             </div>
             <div className="text-base font-bold mt-1">
-              {String(drift.total_events_stored ?? 0)}
+              {String(drift.total_events_stored ?? "Loading…")}
             </div>
           </div>
         </div>

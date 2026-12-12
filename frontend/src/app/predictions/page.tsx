@@ -61,11 +61,9 @@ export default function PredictiveIntelligencePage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Chattering Early Warning */}
+        {/* Historical recurrence */}
         <AnimatedCard glow>
-          <h2 className="text-sm font-semibold mb-1">
-            Chattering Early-Warning (Point-in-Time)
-          </h2>
+          <h2 className="text-sm font-semibold mb-1">Observed alarm cadence</h2>
           <p className="text-xs text-[var(--text-secondary)] mb-4">
             Uses trailing 1m/5m/10m/30m/60m recurrence windows strictly prior to
             prediction cutoff
@@ -115,7 +113,7 @@ export default function PredictiveIntelligencePage() {
                   </strong>
                 </div>
                 <div>
-                  30m Repeats:{" "}
+                  30m activations ·{" "}
                   <strong className="text-[var(--text-primary)]">
                     {chatteringRes.historical_evidence.repeat_30m}
                   </strong>
@@ -130,7 +128,7 @@ export default function PredictiveIntelligencePage() {
               </div>
               <div>
                 <div className="text-[var(--text-secondary)] mb-1">
-                  Top Contributing Trailing Features:
+                  Historical evidence
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {chatteringRes.contributing_features.map((cf) => (
@@ -138,7 +136,8 @@ export default function PredictiveIntelligencePage() {
                       key={cf.feature}
                       className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]"
                     >
-                      {cf.feature}: {cf.value}
+                      {cf.feature.replace("repeat_", "activations_")} ·{" "}
+                      {Number(cf.value.toFixed(2))}
                     </span>
                   ))}
                 </div>

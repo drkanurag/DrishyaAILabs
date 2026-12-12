@@ -85,7 +85,7 @@ async def limit(key):
 
 async def authorize(request):
     path = request.url.path
-    if path.startswith("/health/"):
+    if path in {"/health/live", "/health/ready"}:
         return
     origin = request.headers.get("origin")
     if origin and origin not in settings.CORS_ORIGINS:

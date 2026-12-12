@@ -120,7 +120,32 @@ def compare_and_select_model(
         else {}
     )
 
+    from sklearn.inspection import permutation_importance
+    from sklearn.metrics import precision_recall_curve, roc_curve
+
+    fpr, tpr, _ = roc_curve(y_test, test_probs)
+    precision, recall, _ = precision_recall_curve(y_test, test_probs)
+
+    def points(x, y):
+        idx = np.unique(np.linspace(0, len(x) - 1, min(101, len(x)), dtype=int))
+        return [{"x": round(float(x[i]), 5), "y": round(float(y[i]), 5)} for i in idx]
+
+    importance = permutation_importance(
+        winner_model,
+        X_val,
+        y_val,
+        scoring="average_precision",
+        n_repeats=3,
+        random_state=42,
+    )
     report = {
+        "diagnostics": {
+            "roc": points(fpr, tpr),
+            "pr": points(recall, precision),
+            "validation_permutation_importance": dict(
+                zip(feature_cols, importance.importances_mean.tolist())
+            ),
+        },
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "selection_policy": "Selected strictly on validation PR-AUC; threshold tuned on validation only; test set evaluated once.",
         "dataset_audit": {

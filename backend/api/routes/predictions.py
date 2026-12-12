@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from backend.core.security import get_current_actor, selected_site
+from backend.app.config import ROOT_DIR
+from backend.core.security import get_current_actor, permission, selected_site
 from backend.schemas.alarm import ChatteringPredictionRequest
 from backend.services.prediction_service import (
     get_drift_status,
@@ -65,3 +67,29 @@ def list_models(actor=Depends(get_current_actor)) -> dict[str, Any]:
 @router.get("/models/drift")
 def model_drift(site_id: str = Depends(selected_site)) -> dict[str, Any]:
     return get_drift_status(site_id=site_id)
+
+
+@router.get("/models/evaluation")
+def evaluation(actor=Depends(permission("audit"))):
+    folder = ROOT_DIR / "reports" / "model_evaluation"
+    paths = [
+        folder / (item + ".json")
+        for item in (
+            "label_audit",
+            "chattering_comparison_report",
+            "markov_evaluation_report",
+        )
+    ]
+    if not all(p.is_file() for p in paths):
+        raise HTTPException(503, "No evaluation available")
+    audit, comparison, sequence = [
+        json.loads(p.read_text(encoding="utf8")) for p in paths
+    ]
+    return {
+        "audit": audit,
+        "diagnostics": comparison.get("diagnostics"),
+        "test": comparison["untouched_test_evaluation"]["metrics"],
+        "model": comparison["winning_model"],
+        "sequence": sequence,
+        "evaluated": comparison["generated_at"],
+    }
