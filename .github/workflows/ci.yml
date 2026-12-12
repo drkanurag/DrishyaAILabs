@@ -1,0 +1,174 @@
+name: Drishya Plant Intelligence CI
+
+on:
+  push:
+    branches:
+      - main
+      - feat/drishya-product-transformation
+
+  pull_request:
+    branches:
+      - main
+
+jobs:
+
+  # ==========================================
+  # BACKEND AND MACHINE LEARNING TESTS
+  # ==========================================
+
+  backend-and-ml:
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Verify installed dependencies
+        run: python -m pip check
+
+      - name: Verify scikit-learn version and model compatibility
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python - <<'PY'
+          import warnings
+          from pathlib import Path
+
+          import joblib
+          import sklearn
+          from sklearn.exceptions import InconsistentVersionWarning
+
+          EXPECTED_VERSION = "1.7.2"
+
+          print("Installed scikit-learn:", sklearn.__version__)
+
+          if sklearn.__version__ != EXPECTED_VERSION:
+              raise RuntimeError(
+                  f"Expected scikit-learn {EXPECTED_VERSION}, "
+                  f"but found {sklearn.__version__}"
+              )
+
+          artifact_path = Path(
+              "models/registry/chattering_pit_v2.joblib"
+          )
+
+          if not artifact_path.is_file():
+              raise FileNotFoundError(
+                  f"Model artifact not found: {artifact_path}"
+              )
+
+          # Treat model-version mismatches as errors.
+          warnings.simplefilter(
+              "error",
+              InconsistentVersionWarning
+          )
+
+          # Verify that the actual model can be deserialized.
+          bundle = joblib.load(artifact_path)
+
+          required_keys = {
+              "model",
+              "feature_columns",
+              "threshold",
+              "version"
+          }
+
+          missing_keys = required_keys.difference(bundle.keys())
+
+          if missing_keys:
+              raise RuntimeError(
+                  f"Invalid model bundle. Missing keys: {missing_keys}"
+              )
+
+          if not hasattr(bundle["model"], "predict_proba"):
+              raise RuntimeError(
+                  "The loaded model does not support predict_proba"
+              )
+
+          if not bundle["feature_columns"]:
+              raise RuntimeError(
+                  "Model feature schema is empty"
+              )
+
+          print("SUCCESS: scikit-learn version matches.")
+          print("SUCCESS: Chattering model loaded.")
+          print("Model version:", bundle["version"])
+          print("Model features:", len(bundle["feature_columns"]))
+
+          PY
+
+      # FIX 1: Configure Python import path
+
+      - name: Configure Python package path
+        run: |
+          echo "PYTHONPATH=${GITHUB_WORKSPACE}" >> $GITHUB_ENV
+
+      # FIX 2: Verify package imports
+
+      - name: Verify Python imports
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python -c "import src; print('SUCCESS: src package imported')"
+
+          python -c "from src.features.chattering_features import build_chattering_features; print('SUCCESS: Chattering features imported')"
+
+          python -c "from src.evaluation.calibration import apply_abstention, compute_calibration_metrics; print('SUCCESS: Evaluation modules imported')"
+
+          python -c "from src.sequence.markov_engine import build_transition_matrix; print('SUCCESS: Markov engine imported')"
+
+      # FIX 3: Execute tests using python -m pytest
+
+      - name: Run backend and ML tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python -m pytest \
+            tests/test_temporal_features.py \
+            tests/unit \
+            tests/integration \
+            -v
+
+  # ==========================================
+  # FRONTEND TESTS AND BUILD
+  # ==========================================
+
+  frontend:
+
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build frontend
+        run: npm run build

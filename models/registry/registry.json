@@ -1,0 +1,179 @@
+{
+  "updated_at": "2026-12-12T13:31:33.940107+00:00",
+  "models": [
+    {
+      "model_name": "chattering_early_warning",
+      "model_version": "2.0.0",
+      "algorithm": "gradient_boosting",
+      "artifact_path": "models/registry/chattering_pit_v2.joblib",
+      "training_dataset": "data/feature_engineered_alarm_data.csv",
+      "trained_at": "2026-12-12T13:31:33.940321+00:00",
+      "feature_schema": [
+        "repeat_1m",
+        "repeat_5m",
+        "repeat_10m",
+        "repeat_30m",
+        "repeat_60m",
+        "asset_alarms_5m",
+        "asset_alarms_10m",
+        "asset_recurrence_rate_60m",
+        "console_alarms_10m",
+        "console_alarms_60m",
+        "console_recurrence_rate_60m",
+        "flood_intensity_10m",
+        "unique_tags_asset",
+        "minutes_since_previous",
+        "average_recurrence_interval",
+        "recurrence_interval_std",
+        "consecutive_repeat_count",
+        "active_alarm_duration"
+      ],
+      "threshold": 0.15,
+      "validation_metrics": {
+        "threshold": 0.15,
+        "macro_f1": 0.43904263275991023,
+        "binary_f1": 0.8780852655198205,
+        "roc_auc": 0.5616893636145107,
+        "pr_auc": 0.8208663759107443,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 163,
+          "fn": 0,
+          "tp": 587
+        },
+        "per_class": {
+          "0": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1-score": 0.0,
+            "support": 163.0
+          },
+          "1": {
+            "precision": 0.7826666666666666,
+            "recall": 1.0,
+            "f1-score": 0.8780852655198205,
+            "support": 587.0
+          }
+        },
+        "false_alerts_per_operator_hour": 0.06562349025712598,
+        "mean_prediction_lead_time_minutes": null
+      },
+      "test_metrics": {
+        "threshold": 0.15,
+        "macro_f1": 0.44382647385984425,
+        "binary_f1": 0.8876529477196885,
+        "roc_auc": 0.5111169011638006,
+        "pr_auc": 0.8038415751972383,
+        "confusion_matrix": {
+          "tn": 0,
+          "fp": 202,
+          "fn": 0,
+          "tp": 798
+        },
+        "per_class": {
+          "0": {
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1-score": 0.0,
+            "support": 202.0
+          },
+          "1": {
+            "precision": 0.798,
+            "recall": 1.0,
+            "f1-score": 0.8876529477196885,
+            "support": 798.0
+          }
+        },
+        "false_alerts_per_operator_hour": 0.054241293198356653,
+        "mean_prediction_lead_time_minutes": null
+      },
+      "calibration": {
+        "brier_score": 0.1611419133427297,
+        "ece": 0.0022499263363356444,
+        "n_bins": 10,
+        "bins": [
+          {
+            "bin_lower": 0.7,
+            "bin_upper": 0.8,
+            "count": 734,
+            "mean_predicted_prob": 0.795597630490259,
+            "empirical_positive_rate": 0.7942779291553134
+          },
+          {
+            "bin_lower": 0.8,
+            "bin_upper": 0.9,
+            "count": 266,
+            "mean_predicted_prob": 0.8034538888853927,
+            "empirical_positive_rate": 0.8082706766917294
+          }
+        ]
+      },
+      "deployment_status": "STAGING_SIMULATION",
+      "limitations": "Trained on synthetic plant alarm data; requires site-specific recalibration before production plant deployment."
+    },
+    {
+      "model_name": "next_alarm_markov_sequence",
+      "model_version": "2.0.0",
+      "algorithm": "Hierarchical First-Order Markov (Per-Asset + Plant Fallback)",
+      "artifact_path": "models/registry/markov_sequence_v2.json",
+      "training_dataset": "data/feature_engineered_alarm_data.csv",
+      "trained_at": "2026-12-12T13:31:30.603942+00:00",
+      "feature_schema": [
+        "alarm_type",
+        "asset_id",
+        "occurred_at"
+      ],
+      "threshold": null,
+      "validation_metrics": null,
+      "test_metrics": {
+        "transitions_evaluated": 999,
+        "top1_accuracy": 0.14514514514514515,
+        "top3_accuracy": 0.37737737737737737,
+        "persistence_baseline_accuracy": 0.14514514514514515,
+        "beats_persistence_baseline": false,
+        "switch_only_count": 854,
+        "switch_only_accuracy": 0.16276346604215455,
+        "mean_top1_confidence": 0.322003232881398,
+        "top1_calibration_brier": 0.16646645914967984,
+        "interpretive_note": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
+      },
+      "calibration": {
+        "top1_brier": 0.16646645914967984
+      },
+      "deployment_status": "STAGING_SIMULATION",
+      "limitations": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
+    },
+    {
+      "model_name": "severity_classifier",
+      "model_version": "1.1.0",
+      "algorithm": "RandomForestClassifier (with Abstention Policy)",
+      "artifact_path": "models/external_severity_model.joblib",
+      "training_dataset": "IM009B-XLS-ENG (Data for Visualization)",
+      "trained_at": "2026-01-01T00:00:00+00:00",
+      "feature_schema": [
+        "TagName",
+        "Alarm_Group",
+        "Alarm_Type",
+        "Hour",
+        "Day_Of_Week",
+        "Month",
+        "Weekend"
+      ],
+      "threshold": 0.55,
+      "validation_metrics": {
+        "macro_f1": 0.578,
+        "accuracy": 0.9289
+      },
+      "test_metrics": {
+        "macro_f1": 0.578,
+        "level_4_support": 3,
+        "level_4_precision": 0.0508
+      },
+      "calibration": {
+        "note": "Abstains below 0.55 confidence; never makes autonomous safety escalations."
+      },
+      "deployment_status": "ADVISORY_ONLY",
+      "limitations": "Heavily imbalanced target (Level_4 support=3). Level_1..Level_4 ordinal meaning is undefined in source."
+    }
+  ]
+}

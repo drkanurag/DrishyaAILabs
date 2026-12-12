@@ -1,148 +1,135 @@
-# Drishya AI Labs: Enhancing Alarm Intelligence Through Machine Learning
+# DRISHYA AI LABS — DRISHYA PLANT INTELLIGENCE
 
-This project demonstrates an end-to-end alarm intelligence workflow. It includes the original synthetic demo and a reproducible training route for the supplied IM009B industrial-alarm workbook.
+An intelligent industrial operations and predictive alarm-management platform designed to reduce operator alarm fatigue, detect ISA-18.2 alarm floods, identify chattering and bad-actor tags, map equipment relationships, and support evidence-backed incident investigations.
 
-## Project structure
+> **Simulation Notice:** By default (`DRISHYA_ENV=SIMULATION`), the platform operates on synthetic/replay demonstration data (`sagd-demo-01`). It is **not** connected to a live DCS/PLC/OPC UA network, and AI/ML outputs are strictly advisory.
 
-- `data/` – synthetic alarm dataset and data-generation script
-- `notebooks/` – pipeline scripts and reproducible notebook
-  - `01_data_cleaning.py` – load raw data, clean, and export
-  - `02_eda.py` – exploratory data analysis with static charts
-  - `03_feature_engineering.py` – temporal and risk feature extraction
-  - `04_model_training.py` – train Random Forest and save model
-  - `05_model_evaluation.py` – evaluate saved model and generate confusion matrix
-  - `06_alarm_intelligence.py` – composite alarm intelligence scoring
-  - `09_sagd_alarm_intelligence_pipeline.py` – full SAGD analytics, CHB chattering models, and Markov chain runner
-  - `SAGD_Alarm_Intelligence_Analysis.ipynb` – executed reproducible analysis notebook with inline charts
-- `src/` – reusable ML logic (`sagd_data.py`, `sagd_descriptive.py`, `sagd_chattering.py`, `sagd_markov.py`, `alarm_pipeline.py`)
-- `app/` – Streamlit interactive dashboards (`sagd_dashboard.py` for the full SAGD suite, `external_app.py`, `app.py`)
-- `models/` – trained model artifacts (`chattering_*.joblib`, `best_model.joblib`)
-- `reports/` – generated metrics (`sagd_alarm_intelligence_summary.json`), CSV tables (`sagd_tables/`), and charts (`sagd_charts/`)
-- `tests/` – automated pipeline verification (`test_sagd_pipeline.py`)
-- `dashboard/` – static visualization helper
-- `services/` – independently deployable severity, alarm-type, sequence, and gateway services
-- `docs/system-design.md` – service boundaries, contracts, data controls, and deployment design
+---
 
-## Quick start
+## Architecture Overview
 
-> **Case Data Notice:** The IIM Bangalore case PDF and Excel workbook (`IM009B-XLS-ENG.xlsx`) are excluded from version control due to copyright. Place your authorized academic copy at `data/IM009B-XLS-ENG.xlsx` before re-running training scripts.
+```mermaid
+flowchart LR
+  subgraph Ingestion["Ingestion & Adapters"]
+    SIM["Simulation / Replay Adapter"]
+    REST["REST / CSV Ingestion"]
+    OT["OPC UA / MQTT Interfaces (Read-Only Stubs)"]
+  end
 
-1. Create a virtual environment and install dependencies:
+  subgraph Backend["FastAPI Backend (backend/)"]
+    VAL["Canonical Schema Validation & Quarantine"]
+    ING["Idempotent Event Store & SSE Stream"]
+    ANA["ISA-18.2 Flood, Bad-Actor & What-If Analytics"]
+    ML["Point-in-Time ML & Markov v2 Service"]
+    COP["Evidence-Backed AI Copilot (RAG)"]
+  end
 
+  subgraph Data["Data & Model Registry"]
+    DB["PostgreSQL / SQLite (database/migrations)"]
+    REG["Model Registry (models/registry)"]
+  end
+
+  subgraph Frontend["Next.js 15 + React Flow + Motion (frontend/)"]
+    UI["12-Module Dark Industrial Command Center"]
+  end
+
+  SIM --> VAL
+  REST --> VAL
+  OT -.-> VAL
+  VAL --> ING --> DB
+  DB --> ANA
+  DB --> ML
+  REG --> ML
+  DB --> COP
+  ANA --> UI
+  ML --> UI
+  COP --> UI
+  ING -- "SSE Live Stream" --> UI
+```
+
+---
+
+## Key Capabilities
+
+### 1. Leakage-Free Machine Learning & Sequence Modeling (`src/`)
+- **Point-in-Time Chattering Features** (`src/features/`): Trailing 1m/5m/10m/30m/60m repeat counts, time since previous occurrence, recurrence interval mean/std, consecutive repeat count, active duration, asset/console flood intensity, and historical chattering rate. Strictly `occurred_at < cutoff` with zero future leakage.
+- **Leakage-Free Evaluation** (`src/evaluation/`): Deduplication prior to splitting, chronological train/val/test split, validation-only threshold selection, GroupKFold by tag/equipment, unseen-tag evaluation, Brier score/ECE calibration, and low-confidence abstention.
+- **Hierarchical Markov Sequence Engine** (`src/sequence/`): Strict chronological sorting, no wrap-around transitions, training-only transition matrices, per-asset models with plant-level fallback, and explicit comparison against the persistence baseline.
+- **Deterministic Tag Registry** (`src/models/tag_registry.py`): Uses ISA-style prefix rules when deterministic instead of unnecessary ML.
+
+### 2. FastAPI Backend & Database (`backend/`, `database/`)
+- **Canonical Event Schema** (`AlarmEventInput` with `extra="forbid"`, UTC timezone enforcement, idempotent `UNIQUE(site_id, source_event_id)` ingestion, and `quarantined_events` for invalid payloads).
+- **Operational Endpoints** (`/api/v1/events`, `/api/v1/events/stream` SSE, `/api/v1/alarms`, `/api/v1/metrics/overview`, `/api/v1/metrics/floods`, `/api/v1/metrics/bad-actors`, `/api/v1/predictions/*`, `/api/v1/assets/graph`, `/api/v1/incidents`, `/api/v1/investigations`, `/api/v1/reports/shift`, `/api/v1/rationalization`, `/api/v1/feedback`, `/health/live`, `/health/ready`).
+- **Security & Governance**: PBKDF2 password hashing, HMAC-SHA256 bearer tokens, RBAC (`operator`, `engineer`, `admin`), immutable `audit_logs`, request size limits, and sliding-window rate limiting.
+
+### 3. Next.js 15 Dark Industrial Frontend (`frontend/`)
+12 operational modules with Motion for React animations (`prefers-reduced-motion` compliant), Recharts analytics, and React Flow:
+1. **Overview Command Center** (`/`)
+2. **Live Alarm Feed** (`/alarms`) with SSE stream & slide-over details drawer
+3. **Alarm Floods** (`/floods`) per-console ISA-18.2 analysis
+4. **Bad Actors** (`/bad-actors`) Pareto ranking
+5. **Predictive Intelligence** (`/predictions`) with evidence & operator feedback
+6. **Plant Memory Graph** (`/asset-graph`) interactive React Flow topology
+7. **Incident Replay & What-If Lab** (`/replay`)
+8. **Drishya AI Copilot** (`/copilot`) with SOP & incident citations
+9. **Shift Reports** (`/reports`) with CSV & Print/PDF export
+10. **Alarm Rationalization** (`/rationalization`) with approval workflow
+11. **Model Performance** (`/models`) registry & drift monitoring
+12. **Settings & Audit Trail** (`/settings`)
+
+---
+
+## Running Locally
+
+### Backend (FastAPI)
 ```bash
 pip install -r requirements.txt
+uvicorn backend.app.main:app --reload --port 8000
 ```
 
-2. Run the full SAGD Alarm Intelligence pipeline (Task 1 Descriptive + ISA 18.2 Floods, Task 2 CHB Chattering Models, Task 3 Markov Chain):
-
+### Frontend (Next.js)
 ```bash
-python notebooks/09_sagd_alarm_intelligence_pipeline.py
-python -m unittest discover -s tests -p "test_sagd_pipeline.py" -v
+cd frontend
+npm install
+npm run dev
 ```
+Open `http://localhost:3000`.
 
-3. Launch the interactive SAGD Alarm Intelligence dashboard:
-
+### Legacy Streamlit Analytics (Preserved)
 ```bash
 streamlit run app/sagd_dashboard.py
 ```
 
-4. (Legacy / alternative pipelines) Train the original synthetic demo or earlier workbook models:
+---
 
-```bash
-python data/generate_alarm_data.py
-python notebooks/04_model_training.py
-python notebooks/07_external_dataset_training.py
-python notebooks/08_supporting_model_training.py
-streamlit run app/external_app.py
-```
-
-6. Run the services through the API gateway:
-
+## Running with Docker Compose
 ```bash
 docker compose up --build
 ```
+Starts PostgreSQL 16 (with `database/migrations/001_initial_schema.sql`), FastAPI backend (`:8000`), and Next.js frontend (`:3000`).
 
-The gateway is available at `http://localhost:8080`; all endpoints use the
-`/v1/` namespace. See [system-design.md](docs/system-design.md) for contracts
-and service ownership.
+---
 
-7. (Optional) Run the original synthetic demo pipeline:
+## Training & Testing
 
+### Train & Evaluate V2 Models
 ```bash
-python notebooks/01_data_cleaning.py
-python notebooks/02_eda.py
-python notebooks/03_feature_engineering.py
-python notebooks/05_model_evaluation.py
-python notebooks/06_alarm_intelligence.py
+python -m src.models.train_v2
+```
+Outputs versioned artifacts to `models/registry/` and evaluation reports to `reports/model_evaluation/`.
+
+### Run Automated Tests
+```bash
+# Python unit, ML, integration & E2E tests
+pytest tests/test_temporal_features.py tests/unit tests/integration -v
+
+# Frontend tests & production build
+cd frontend && npm test && npm run build
 ```
 
-8. Launch the original synthetic demo dashboard:
+---
 
-```bash
-streamlit run app/app.py
-```
-
-## Dashboard features
-
-The interactive Streamlit dashboard includes:
-
-- **Hero section** with animated severity signal orbs and a floating particle background
-- **KPI metric cards** with glassmorphism effects and staggered entry animations
-- **Overview tab** – alarm trend charts, severity donut, location hotspot bars, temporal heatmap (hour × day), alarm type breakdown, and recent events table
-- **3D Explorer tab** – rotatable, animated 3D scatter plot of duration × response × frequency across months
-- **Model Insights tab** – feature importance chart, confusion matrix heatmap, per-class precision/recall/F1, Alarm Intelligence Score distribution, and feature correlation matrix
-- **Predict tab** – interactive form for single-alarm severity prediction with model confidence visualization
-- **About tab** – project methodology, ML pipeline workflow, dataset schema, technology stack, and key features
-
-## Project flow
-
-1. Generate a realistic synthetic alarm dataset (5,000 records)
-2. Clean and validate the raw data
-3. Perform exploratory data analysis
-4. Engineer features for severity prediction (13 features including temporal, recurrence, and categorical)
-5. Train a Random Forest Classifier (300 estimators, balanced class weighting)
-6. Evaluate model performance (accuracy, confusion matrix, per-class metrics)
-7. Compute Alarm Intelligence Scores for risk prioritization
-8. Deploy an interactive prediction and analytics dashboard
-
-## Synthetic dataset
-
-The dataset includes alarm metadata such as timestamp, alarm type, device, location, severity, duration, response time, frequency, and status. The model predicts the alarm severity category (Low, Medium, High, Critical) for operational decision support. Model inputs are restricted to alarm attributes available at prediction time; target-derived severity scores and whole-dataset severity rates are excluded from training. All generated example data is synthetic; predictions and visual insights should not be treated as operational findings until validated against representative real data.
-
-## Supplied workbook model
-
-`Data for Visualization` is the labelled source for the external model. It has
-85,397 events, a timestamp, tag name, alarm group, alarm type and four numeric
-severity codes. Training uses a chronological 80/20 split so evaluation is on
-future events, and it excludes severity and any target-derived score from the
-features. The source does not define whether a higher numeric severity code is
-more urgent, so the model preserves labels as `Level_1` through `Level_4`
-rather than guessing Low/Medium/High/Critical. The workbook's `P(Y=1)` field is
-a precomputed logistic-model output, not an observed outcome, and is not used
-as a training label.
-
-The level distribution is heavily imbalanced: Level 4 appears only 63 times in
-the whole source. The evaluation summary reports per-level precision and recall
-alongside overall accuracy, and the supplied-workbook dashboard keeps this
-warning visible. It is decision support only until severity definitions and
-more rare-class labels are available.
-
-## Original synthetic demo performance
-
-- **Overall accuracy**: 82.4%
-- **Macro F1-score**: 81.3%
-- **Critical alarm precision**: 90.3% | **Critical recall**: 63.7%
-- **Low alarm recall**: 95.3%
-
-## Business use case
-
-The goal is to reduce alarm overload, prioritize critical alarms, and improve response efficiency through machine-learning-driven alarm intelligence. Key challenges addressed:
-
-- **Alarm fatigue**: Operators become desensitized when thousands of alarms fire daily
-- **Severity triage**: ML-based classification helps prioritize critical events automatically
-- **Temporal patterns**: Hour × day-of-week heatmaps reveal peak risk windows for staffing
-- **Decision support**: Real-time severity prediction with confidence scores aids operator judgment
-
-## Technology stack
-
-- Python · Pandas · NumPy · Scikit-learn · Plotly · Streamlit · Matplotlib · Seaborn · Joblib
+## Current Limitations & Roadmap
+- **Industrial Connectivity**: `OPCUAAdapter` and `MQTTAdapter` are read-only interface stubs (`DISCONNECTED`). Live plant integration requires explicit OT DMZ authorization.
+- **External Workbook**: `tests/test_sagd_pipeline.py` requires the proprietary `IM009B-XLS-ENG` Excel workbook, which is excluded from version control.
+- **Severity Labels**: `Level_1`–`Level_4` in the external severity model lack an authoritative ordinal definition in the source dataset; the model operates in `ADVISORY_ONLY` mode with abstention below `0.55` confidence.
