@@ -1,15 +1,14 @@
-"""Drishya Plant Intelligence FastAPI Application."""
-
-from __future__ import annotations
-
+import json
+import logging
 import time
-from collections import defaultdict
+import uuid
+from collections import Counter
 from contextlib import asynccontextmanager
-from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from backend.api.routes import (
     alarms,
@@ -21,76 +20,207 @@ from backend.api.routes import (
     investigations,
     predictions,
     reports,
+    workspace,
 )
 from backend.app.config import settings
-from backend.core.database import get_conn, init_database
+from backend.core.database import current_site, get_conn, init_database
+from backend.core.security import permission, resolve_actor, validate_csrf
 
-_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+stats = Counter()
+buckets = Counter()
+logger = logging.getLogger("uvicorn.error")
+redis = None
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    init_database()
-    yield
+async def lifespan(app):
+    global redis
+    await run_in_threadpool(init_database)
+    if settings.REDIS_URL:
+        from redis.asyncio import Redis
+
+        redis = Redis.from_url(settings.REDIS_URL, socket_timeout=2)
+        await redis.ping()
+    try:
+        yield
+    finally:
+        if redis:
+            await redis.aclose()
+        redis = None
 
 
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.VERSION,
-    description="Industrial alarm intelligence, predictive modeling, Plant Memory Graph, and evidence-backed AI Copilot.",
     lifespan=lifespan,
+    docs_url=None if settings.production else "/docs",
+    redoc_url=None,
+    openapi_url=None if settings.production else "/openapi.json",
 )
+public = {
+    "/health/live",
+    "/health/ready",
+    "/api/v1/auth/login",
+    "/api/v1/auth/csrf",
+    "/docs",
+    "/openapi.json",
+}
+
+
+async def limit(key):
+    minute = int(time.time() / 60)
+    if redis:
+        async with redis.pipeline() as pipe:
+            name = f"drishya:{minute}:{key}"
+            count, _ = await pipe.incr(name).expire(name, 90).execute()
+    else:
+        for k in list(buckets):
+            if k[0] != minute:
+                del buckets[k]
+        buckets[minute, key] += 1
+        count = buckets[minute, key]
+    if count > settings.RATE_LIMIT_PER_MIN:
+        raise HTTPException(429, "Rate limit exceeded")
+
+
+async def authorize(request):
+    path = request.url.path
+    if path.startswith("/health/"):
+        return
+    origin = request.headers.get("origin")
+    if origin and origin not in settings.CORS_ORIGINS:
+        raise HTTPException(403, "Untrusted origin")
+    await limit(request.client.host if request.client else "local")
+    write = request.method not in ("GET", "HEAD", "OPTIONS")
+    token = request.cookies.get("drishya_session", "")
+    if path not in public and not token:
+        raise HTTPException(401, "Authentication required")
+    if write:
+        validate_csrf(request)
+    if path in public:
+        return
+    sites = request.query_params.getlist("site_id")
+    if (
+        write
+        and request.headers.get("content-type", "").split(";")[0].strip() != "text/csv"
+    ):
+        try:
+            body = await request.json() if await request.body() else {}
+        except (ValueError, UnicodeError):
+            if path == "/api/v1/events":
+                body = {}
+            else:
+                raise HTTPException(400, "Invalid JSON")
+        if isinstance(body, dict) and "site_id" in body:
+            sites.append(body["site_id"])
+    if sites and any(not isinstance(x, str) or x != sites[0] for x in sites):
+        raise HTTPException(403, "Inconsistent site")
+    actor = await run_in_threadpool(resolve_actor, token, sites[0] if sites else None)
+    request.state.actor = actor
+    current_site.set(actor["site_id"])
+    if write and path.startswith("/api/v1/events"):
+        await limit("source:" + actor["user_id"] + ":" + actor["site_id"])
+
+
+@app.middleware("http")
+async def middleware(request: Request, call_next):
+    started = time.perf_counter()
+    rid = uuid.uuid4().hex
+    try:
+        size = 0
+        chunks = []
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > settings.MAX_REQUEST_BYTES:
+                raise HTTPException(413, "Payload too large")
+            chunks.append(chunk)
+        request._body = b"".join(chunks)
+        await authorize(request)
+        response = await call_next(request)
+    except HTTPException as e:
+        response = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
+    elapsed = round((time.perf_counter() - started) * 1000, 2)
+    stats["requests"] += 1
+    stats["latency_ms_total"] += elapsed
+    stats["errors"] += int(response.status_code >= 400)
+    logger.info(
+        json.dumps(
+            dict(
+                request_id=rid,
+                status=response.status_code,
+                ms=elapsed,
+                method=request.method,
+            )
+        )
+    )
+    response.headers.update(
+        {
+            "X-Request-ID": rid,
+            "X-Correlation-ID": rid,
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Cache-Control": "no-store",
+        }
+    )
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Last-Event-ID"],
 )
 
 
-@app.middleware("http")
-async def security_and_rate_limit_middleware(request: Request, call_next) -> Response:
-    # Request size limit
-    content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > settings.MAX_REQUEST_BYTES:
-        return JSONResponse(status_code=413, content={"detail": "Payload exceeds maximum allowed size"})
-
-    # Lightweight per-client sliding-window rate limiter
-    client_ip = request.client.host if request.client else "unknown"
-    now = time.time()
-    bucket = _RATE_BUCKETS[client_ip]
-    _RATE_BUCKETS[client_ip] = [t for t in bucket if now - t < 60.0]
-    if len(_RATE_BUCKETS[client_ip]) >= settings.RATE_LIMIT_PER_MIN:
-        return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded"})
-    _RATE_BUCKETS[client_ip].append(now)
-
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    return response
-
-
 @app.get("/health/live")
-def health_live() -> dict[str, str]:
-    return {"status": "alive", "service": "drishya-backend", "environment": settings.ENVIRONMENT}
+def live():
+    return {"status": "alive"}
+
+
+def db_check():
+    with get_conn() as db:
+        db.execute("SELECT site_id FROM sites LIMIT 1").fetchone()
 
 
 @app.get("/health/ready")
-def health_ready() -> dict[str, Any]:
-    with get_conn() as conn:
-        cnt = conn.execute("SELECT COUNT(*) FROM sites").fetchone()[0]
-    return {"status": "ready", "sites_loaded": int(cnt), "environment": settings.ENVIRONMENT}
+async def ready():
+    try:
+        await run_in_threadpool(db_check)
+        if redis:
+            await redis.ping()
+    except Exception:
+        raise HTTPException(503, "Dependency unavailable")
+    return {
+        "status": "ready",
+        "database": "connected",
+        "redis": "connected" if redis else "disabled",
+    }
 
 
-app.include_router(auth.router)
-app.include_router(events.router)
-app.include_router(alarms.router)
-app.include_router(predictions.router)
-app.include_router(assets.router)
-app.include_router(incidents.router)
-app.include_router(investigations.router)
-app.include_router(reports.router)
-app.include_router(feedback.router)
+@app.get("/metrics")
+@app.get("/api/v1/system")
+async def metrics(actor=Depends(permission("audit"))):
+    return {
+        **await ready(),
+        **stats,
+        "sse_subscribers": events.subscribers,
+        "environment": settings.ENVIRONMENT,
+        "scope": "worker",
+    }
+
+
+for module in (
+    auth,
+    events,
+    alarms,
+    predictions,
+    assets,
+    incidents,
+    investigations,
+    reports,
+    feedback,
+    workspace,
+):
+    app.include_router(module.router)

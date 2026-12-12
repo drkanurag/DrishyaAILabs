@@ -108,8 +108,14 @@
           }
         ]
       },
-      "deployment_status": "STAGING_SIMULATION",
-      "limitations": "Trained on synthetic plant alarm data; requires site-specific recalibration before production plant deployment."
+      "deployment_status": "RETIRED",
+      "limitations": "Random historical proxy, zero test specificity. Disabled for forecasting.",
+      "operational": false,
+      "artifact_sha256": "4749c54e470215da11ae0bc10777120691074508de1fd5c4361b0a9274a32ba2",
+      "dataset_sha256": "60fe05ab2fde0dbcc3317b5d5c99364bb8931ab9a9e29a75fea128801451064d",
+      "model_card": "docs/ML_MODEL_CARD.md",
+      "last_evaluation_date": "2026-12-12T13:31:33.940107+00:00",
+      "training_environment": null
     },
     {
       "model_name": "next_alarm_markov_sequence",
@@ -140,8 +146,14 @@
       "calibration": {
         "top1_brier": 0.16646645914967984
       },
-      "deployment_status": "STAGING_SIMULATION",
-      "limitations": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
+      "deployment_status": "EXPERIMENTAL",
+      "limitations": "Historical synthetic transitions. Tied persistence on original test.",
+      "operational": false,
+      "artifact_sha256": "a6aa024d17487cf2f427b61c7ba61afed02be378eafd7eb9468fcba67a2bc187",
+      "dataset_sha256": "60fe05ab2fde0dbcc3317b5d5c99364bb8931ab9a9e29a75fea128801451064d",
+      "model_card": "docs/ML_MODEL_CARD.md",
+      "last_evaluation_date": "2026-12-12T13:31:33.940107+00:00",
+      "training_environment": null
     },
     {
       "model_name": "severity_classifier",
@@ -160,20 +172,19 @@
         "Weekend"
       ],
       "threshold": 0.55,
-      "validation_metrics": {
-        "macro_f1": 0.578,
-        "accuracy": 0.9289
-      },
-      "test_metrics": {
-        "macro_f1": 0.578,
-        "level_4_support": 3,
-        "level_4_precision": 0.0508
-      },
+      "validation_metrics": null,
+      "test_metrics": null,
       "calibration": {
         "note": "Abstains below 0.55 confidence; never makes autonomous safety escalations."
       },
-      "deployment_status": "ADVISORY_ONLY",
-      "limitations": "Heavily imbalanced target (Level_4 support=3). Level_1..Level_4 ordinal meaning is undefined in source."
+      "deployment_status": "RETIRED",
+      "limitations": "External training dataset absent. Historical metrics unverified.",
+      "operational": false,
+      "artifact_sha256": "e4fd8cba25d7a8cddcbdf5bceff841cc983fadd2eceae5e7e9a81b8320cf4c3a",
+      "dataset_sha256": null,
+      "model_card": "docs/ML_MODEL_CARD.md",
+      "last_evaluation_date": null,
+      "training_environment": null
     }
   ]
 }

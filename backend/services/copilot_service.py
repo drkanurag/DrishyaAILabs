@@ -1,159 +1,219 @@
-"""Evidence-backed Drishya AI Copilot (RAG over SOPs, asset graph, events, and incidents)."""
-
-from __future__ import annotations
+"""Site-filtered retrieval with optional extractive, citation-constrained generation."""
 
 import json
+import os
+import re
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+
+import httpx
 
 from backend.core.database import get_conn, record_audit
-from backend.services.analytics import compute_chattering_tags, get_bad_actors, get_overview_metrics
 
 
-def investigate_question(
-    site_id: str,
-    question: str,
-    actor: str = "operator",
-    role_name: str = "operator",
-) -> dict[str, Any]:
-    """Retrieve plant records, SOPs, and incidents before synthesizing a grounded response."""
-    q_lower = question.lower()
-    overview = get_overview_metrics(site_id=site_id, hours=24)
-    bad_actors = get_bad_actors(site_id=site_id, hours=24)
+def terms(text):
+    return set(re.findall(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", text.lower()))
 
-    with get_conn() as conn:
-        tags = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT tag_name, asset_id, console_id, alarm_type, default_priority, description, sop_reference FROM alarm_tags WHERE site_id = ?",
-                (site_id,),
-            ).fetchall()
-        ]
-        incidents = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT incident_id, title, summary, severity, status, asset_id, created_at FROM incidents WHERE site_id = ? ORDER BY created_at DESC LIMIT 10",
-                (site_id,),
-            ).fetchall()
-        ]
-        rels = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT source_asset_id, target_asset_id, relationship_type FROM asset_relationships WHERE site_id = ?",
-                (site_id,),
-            ).fetchall()
-        ]
-        recent_events = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT event_id, tag_name, asset_id, priority, state, message, occurred_at FROM alarm_events WHERE site_id = ? ORDER BY occurred_at DESC LIMIT 25",
-                (site_id,),
-            ).fetchall()
-        ]
 
-    citations: list[dict[str, str]] = []
-    relevant_assets: set[str] = set()
-    relevant_alarms: list[str] = []
-
-    # Match tags/assets mentioned in question or top bad actors
-    matched_tags = [
-        t for t in tags
-        if t["tag_name"].lower() in q_lower or (t["asset_id"] and t["asset_id"].lower() in q_lower)
-    ]
-    if not matched_tags and bad_actors:
-        top_tag_names = {b["tag_name"] for b in bad_actors[:2]}
-        matched_tags = [t for t in tags if t["tag_name"] in top_tag_names]
-
-    for t in matched_tags:
-        if t.get("asset_id"):
-            relevant_assets.add(t["asset_id"])
-        relevant_alarms.append(t["tag_name"])
-        if t.get("sop_reference"):
-            citations.append({
-                "source_type": "APPROVED_SOP",
-                "reference_id": t["tag_name"],
-                "excerpt": t["sop_reference"],
-            })
-
-    # Match incidents
-    matched_incidents = [
-        inc for inc in incidents
-        if (inc.get("asset_id") and inc["asset_id"] in relevant_assets)
-        or any(w in (inc["title"] + " " + (inc.get("summary") or "")).lower() for w in q_lower.split() if len(w) > 3)
-    ] or incidents[:2]
-
-    for inc in matched_incidents[:3]:
-        citations.append({
-            "source_type": "HISTORICAL_INCIDENT",
-            "reference_id": inc["incident_id"],
-            "excerpt": f"[{inc['status']}] {inc['title']}: {inc.get('summary') or ''}",
-        })
-
-    # Asset graph links
-    matched_rels = [
-        r for r in rels
-        if r["source_asset_id"] in relevant_assets or r["target_asset_id"] in relevant_assets
-    ]
-    for r in matched_rels:
-        citations.append({
-            "source_type": "ASSET_GRAPH",
-            "reference_id": f"{r['source_asset_id']}->{r['target_asset_id']}",
-            "excerpt": f"{r['source_asset_id']} {r['relationship_type']} {r['target_asset_id']}",
-        })
-
-    # Construct grounded, transparent response
-    top_actor_text = (
-        ", ".join(f"{b['tag_name']} ({b['occurrences']} events, {b['volume_pct']}%)" for b in bad_actors[:3])
-        if bad_actors
-        else "No repeated alarm tags observed in the selected window."
+def retrieve(db, site, question):
+    words = terms(question) - set(
+        "why is are with the a an has had on of this in and what which for how did to about does was we have there do show me can please happening explain alarm alarms incident incidents related repeated".split()
     )
-    sop_text = (
-        " ".join(f"[{t['tag_name']}] {t['sop_reference']}" for t in matched_tags if t.get("sop_reference"))
-        or "No matching SOP document found for the queried tag; consult site alarm philosophy."
-    )
+    ids = {w for w in words if any(c.isdigit() for c in w)}
+    evidence = []
+    assets = set()
+    tags = set()
 
-    answer_parts = [
-        f"**Observed Plant State ({overview['environment']}):** {overview['kpis']['active_alarms']} active alarms, {overview['kpis']['chattering_tags']} chattering tags, and {overview['kpis']['flood_windows']} flood window(s) in the last 24h.",
-        f"**Top Alarm Contributors:** {top_actor_text}",
-        f"**Relevant SOP Guidance:** {sop_text}",
-    ]
-    if matched_rels:
-        rel_desc = "; ".join(f"{r['source_asset_id']} -> {r['relationship_type']} -> {r['target_asset_id']}" for r in matched_rels)
-        answer_parts.append(f"**Connected Equipment:** {rel_desc}")
-    answer_parts.append(
-        "**Governance & Uncertainty Note:** This investigation summarizes retrieved historical records and SOPs. Drishya AI Copilot cannot modify PLC/DCS setpoints or suppress alarms."
-    )
-
-    answer = "\n\n".join(answer_parts)
-    confidence = "HIGH_EVIDENCE" if citations else "INSUFFICIENT_EVIDENCE"
-    inv_id = str(uuid.uuid4())
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO investigations (investigation_id, site_id, question, answer, citations, confidence, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (inv_id, site_id, question, answer, json.dumps(citations), confidence, actor, now_iso),
+    def add(kind, key, title, excerpt, score):
+        evidence.append(
+            dict(
+                source_id=kind + ":" + key,
+                reference_id=key,
+                source_type=kind,
+                title=title,
+                excerpt=excerpt[:600],
+                relevance_score=round(score, 3),
+            )
         )
+
+    for r in db.execute("SELECT * FROM alarm_tags WHERE site_id=:p0", (site,)):
+        tag = r["tag_name"]
+        asset = r["asset_id"]
+        if (ids or words) & terms(
+            tag + " " + (asset or "") + " " + (r["description"] or "")
+        ):
+            tags.add(tag)
+            if asset:
+                assets.add(asset)
+            if r["sop_reference"]:
+                add("SOP", tag, tag, r["sop_reference"], 0.96 if ids else 0.55)
+    for r in db.execute("SELECT * FROM assets WHERE site_id=:p0", (site,)):
+        if r["asset_id"] in assets or (ids or words) & terms(
+            r["asset_id"] + " " + r["name"]
+        ):
+            assets.add(r["asset_id"])
+            add(
+                "ASSET",
+                r["asset_id"],
+                r["name"],
+                r["name"] + " · " + r["criticality"],
+                0.9 if ids else 0.55,
+            )
+    for r in db.execute("SELECT * FROM asset_relationships WHERE site_id=:p0", (site,)):
+        if {r["source_asset_id"], r["target_asset_id"]} & assets:
+            add(
+                "ASSET",
+                r["relationship_id"],
+                "Registry relationship",
+                f"{r['source_asset_id']} {r['relationship_type']} {r['target_asset_id']}",
+                0.72,
+            )
+    for r in db.execute(
+        "SELECT * FROM incidents WHERE site_id=:p0 ORDER BY created_at DESC LIMIT 250",
+        (site,),
+    ):
+        body = r["title"] + " " + (r["summary"] or "")
+        if r["asset_id"] in assets or (ids or words) & terms(
+            body + " " + r["incident_id"]
+        ):
+            add(
+                "INCIDENT",
+                r["incident_id"],
+                r["title"],
+                r["status"] + " · " + body,
+                0.9 if ids else 0.62,
+            )
+    for r in db.execute(
+        "SELECT c.*,s.asset_id,s.title FROM document_sources s JOIN document_chunks c ON c.document_id=s.document_id WHERE s.site_id=:p0 ORDER BY s.created_at DESC LIMIT 500",
+        (site,),
+    ):
+        tokens = terms(r["title"] + " " + r["excerpt"])
+        if r["asset_id"] in assets or (ids or words) & tokens:
+            add(
+                "SOP",
+                r["chunk_id"],
+                r["title"],
+                r["excerpt"],
+                min(1, 0.7 + 0.3 * len(words & tokens) / max(1, len(words))),
+            )
+    for r in db.execute(
+        "SELECT * FROM alarm_events WHERE site_id=:p0 ORDER BY occurred_at DESC LIMIT 500",
+        (site,),
+    ):
+        if (
+            r["tag_name"] in tags
+            or r["asset_id"] in assets
+            or r["tag_name"].lower() in words
+        ):
+            add(
+                "ALARM",
+                r["event_id"],
+                r["tag_name"],
+                f"{r['tag_name']} · {r['state']} · {r['occurred_at']} · {r['message'] or ''}",
+                0.85,
+            )
+    if not ids and "repeated" in terms(question):
+        for r in db.execute(
+            "SELECT tag_name,COUNT(*) AS n,MAX(event_id) AS ref FROM alarm_events WHERE site_id=:p0 AND state='ACTIVE' GROUP BY tag_name HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 5",
+            (site,),
+        ):
+            add(
+                "ALARM",
+                r["ref"],
+                r["tag_name"],
+                f"{r['tag_name']} · {r['n']} historical activations",
+                1,
+            )
+    return sorted(
+        {x["source_id"]: x for x in evidence}.values(),
+        key=lambda x: -x["relevance_score"],
+    )[:10]
+
+
+def generate(question, items):
+    """Configured HTTPS provider selects verbatim quotes only, never commands."""
+    url = os.getenv("DRISHYA_RAG_URL", "")
+    if not url.startswith("https://"):
+        return "RETRIEVAL_ONLY", items
+    try:
+        response = httpx.post(
+            url,
+            json={"question": question, "evidence": items},
+            headers={"Authorization": "Bearer " + os.environ["DRISHYA_RAG_KEY"]},
+            timeout=6,
+        )
+        response.raise_for_status()
+        chosen = response.json()["citation_ids"]
+        by_id = {x["source_id"]: x for x in items}
+        if not isinstance(chosen, list) or not chosen or len(chosen) > 10:
+            raise ValueError()
+        return "EXTRACTIVE", [by_id[k] for k in chosen]
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        return "LLM_UNAVAILABLE", items
+
+
+def investigate_question(site_id, question, actor, role_name):
+    with get_conn() as db:
+        items = retrieve(db, site_id, question)
+    mode, citations = generate(question, items) if items else ("RETRIEVAL_ONLY", [])
+    status = (
+        "INSUFFICIENT_EVIDENCE"
+        if not citations
+        else ("LLM_UNAVAILABLE" if mode == "LLM_UNAVAILABLE" else "ANSWERED")
+    )
+    answer = "Insufficient matching evidence at this site. Try an exact asset or tag identifier."
+    confidence = "LOW"
+    if citations:
+        types = {x["source_type"] for x in citations}
+        if (
+            citations[0]["relevance_score"] >= 0.85
+            and "ALARM" in types
+            and types & {"INCIDENT", "SOP"}
+        ):
+            confidence = "MEDIUM"
+        answer = (
+            "Observed records\n"
+            + "\n".join(x["excerpt"] for x in citations[:5])
+            + "\n\nCause remains unconfirmed. Compare the event sequence with the incident timeline and the approved site procedure."
+        )
+    uid = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    with get_conn() as db:
+        db.execute(
+            "INSERT INTO investigations(investigation_id,site_id,question,answer,citations,confidence,created_by,created_at) VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7)",
+            (
+                uid,
+                site_id,
+                question,
+                answer,
+                json.dumps(citations),
+                confidence,
+                actor,
+                now,
+            ),
+        )
+        for item in citations:
+            db.execute(
+                "INSERT INTO investigation_evidence VALUES (:p0,:p1,:p2)",
+                (uid, item["source_id"], json.dumps(item)),
+            )
         record_audit(
-            conn,
-            actor=actor,
-            role_name=role_name,
-            action="COPILOT_INVESTIGATION",
-            resource_type="investigation",
-            resource_id=inv_id,
-            details={"question": question[:120], "citations_count": len(citations)},
+            db,
+            actor,
+            role_name,
+            "COPILOT_INVESTIGATION",
+            "investigation",
+            uid,
+            {"mode": mode, "count": len(citations)},
         )
-
-    return {
-        "investigation_id": inv_id,
-        "site_id": site_id,
-        "question": question,
-        "answer": answer,
-        "relevant_assets": sorted(relevant_assets),
-        "relevant_alarms": relevant_alarms,
-        "citations": citations,
-        "supporting_events_count": len(recent_events),
-        "confidence": confidence,
-        "created_at": now_iso,
-    }
+    return dict(
+        investigation_id=uid,
+        site_id=site_id,
+        question=question,
+        answer=answer,
+        mode=mode,
+        status=status,
+        citations=citations,
+        confidence=confidence,
+        created_at=now,
+    )

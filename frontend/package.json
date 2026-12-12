@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint":"eslint src",
+    "typecheck":"tsc --noEmit --incremental false",
+    "e2e":"playwright test e2e",
     "test": "vitest run"
   },
   "dependencies": {

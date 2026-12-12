@@ -27,22 +27,62 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { Bell, Boxes, ClipboardList, CalendarCheck } from "lucide-react";
+import {
+  api,
+  ApiError,
+  post,
+  request,
+  scoped,
+  site,
+  environment,
+  hours,
+  type Profile,
+} from "@/services/api";
+import { SessionGate } from "./SessionGate";
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/alarms", label: "Live Alarm Feed", icon: Radio },
   { href: "/floods", label: "Alarm Floods", icon: Activity },
   { href: "/bad-actors", label: "Bad Actors", icon: BarChart3 },
   { href: "/predictions", label: "Predictive Intelligence", icon: Cpu },
+  { href: "/twin", label: "Digital Twin", icon: Boxes },
   { href: "/asset-graph", label: "Asset Graph", icon: GitBranch },
+  { href: "/incidents", label: "Investigations", icon: ClipboardList },
   { href: "/replay", label: "Incident Replay", icon: History },
   { href: "/copilot", label: "AI Copilot", icon: Bot },
+  { href: "/handover", label: "Shift Handover", icon: CalendarCheck },
   { href: "/reports", label: "Shift Reports", icon: FileText },
-  { href: "/rationalization", label: "Alarm Rationalization", icon: SlidersHorizontal },
+  {
+    href: "/rationalization",
+    label: "Alarm Rationalization",
+    icon: SlidersHorizontal,
+  },
   { href: "/models", label: "Model Performance", icon: ShieldCheck },
+  { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <SessionGate>
+      {(user, change) => (
+        <Shell user={user} change={change}>
+          {children}
+        </Shell>
+      )}
+    </SessionGate>
+  );
+}
+function Shell({
+  children,
+  user,
+  change,
+}: {
+  children: ReactNode;
+  user: Profile;
+  change: (user: Profile | null, range?: number) => void;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const reduceMotion = useReducedMotion();
@@ -50,13 +90,33 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
-  const [role, setRole] = useState("engineer");
-
+  const [error, setError] = useState("");
+  const [stream, setStream] = useState("Connecting");
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    const saved = localStorage.getItem("drishya_role");
-    if (saved) setRole(saved);
-  }, []);
-
+    setError("");
+    const es = new EventSource(scoped("/api/v1/events/stream"), {
+      withCredentials: true,
+    });
+    es.addEventListener("connected", () => {
+      setStream("Connected");
+      window.dispatchEvent(new Event("alarm-update"));
+    });
+    es.addEventListener("alarm_event", () =>
+      window.dispatchEvent(new Event("alarm-update")),
+    );
+    es.onerror = () => setStream("Reconnecting");
+    const fail = (e: Event) => {
+      const err = (e as CustomEvent<ApiError>).detail;
+      if (err.status !== 401) setError(err.message);
+    };
+    window.addEventListener("api-failure", fail);
+    return () => {
+      es.close();
+      window.removeEventListener("api-failure", fail);
+    };
+  }, [user.site_id]);
+  useEffect(() => setError(""), [pathname]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -70,13 +130,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const handleRoleChange = (nextRole: string) => {
-    setRole(nextRole);
-    localStorage.setItem("drishya_role", nextRole);
-  };
-
   const filteredNav = NAV_ITEMS.filter((item) =>
-    item.label.toLowerCase().includes(cmdQuery.toLowerCase())
+    item.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
 
   return (
@@ -84,7 +139,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Desktop Sidebar */}
       <motion.aside
         animate={{ width: collapsed ? 76 : 256 }}
-        transition={reduceMotion ? { duration: 0 } : { duration: 0.22, ease: "easeOut" }}
+        transition={
+          reduceMotion ? { duration: 0 } : { duration: 0.22, ease: "easeOut" }
+        }
         className="hidden lg:flex flex-col border-r border-[var(--border)] bg-[#08131F]/95 backdrop-blur-md shrink-0 sticky top-0 h-screen z-30"
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-[var(--border)]">
@@ -94,8 +151,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             {!collapsed && (
               <div className="leading-tight truncate">
-                <div className="text-xs font-bold tracking-wider text-[var(--primary)]">DRISHYA AI LABS</div>
-                <div className="text-[11px] text-[var(--text-secondary)]">Plant Intelligence</div>
+                <div className="text-xs font-bold tracking-wider text-[var(--primary)]">
+                  DRISHYA AI LABS
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  Plant Intelligence
+                </div>
               </div>
             )}
           </Link>
@@ -104,7 +165,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label="Toggle sidebar"
             className="p-1.5 rounded-lg hover:bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
           >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {collapsed ? (
+              <ChevronRight className="w-4 h-4" />
+            ) : (
+              <ChevronLeft className="w-4 h-4" />
+            )}
           </button>
         </div>
 
@@ -116,6 +181,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                title={item.label}
+                aria-label={item.label}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                   active
                     ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] border border-[rgba(24,215,203,0.3)] font-medium"
@@ -133,10 +200,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="p-3 m-3 rounded-xl border border-[rgba(255,181,71,0.3)] bg-[rgba(255,181,71,0.08)]">
             <div className="flex items-center gap-2 text-xs font-semibold text-[var(--warning)]">
               <FlaskConical className="w-3.5 h-3.5" />
-              SIMULATION ENVIRONMENT
+              {environment}
             </div>
             <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-              Demonstrating synthetic &amp; replay plant data. Not connected to live DCS/PLC.
+              {environment === "SIMULATION"
+                ? "Synthetic replay · No plant connection"
+                : "Read-only analysis · Check adapters in Settings"}
             </p>
           </div>
         )}
@@ -153,8 +222,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <div className="w-72 bg-[#08131F] h-full border-r border-[var(--border)] p-4 flex flex-col">
               <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
-                <span className="text-sm font-bold text-[var(--primary)]">DRISHYA PLANT INTELLIGENCE</span>
-                <button onClick={() => setMobileOpen(false)} aria-label="Close navigation">
+                <span className="text-sm font-bold text-[var(--primary)]">
+                  DRISHYA PLANT INTELLIGENCE
+                </span>
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  aria-label="Close navigation"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -166,6 +240,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Link
                       key={item.href}
                       href={item.href}
+                      title={item.label}
+                      aria-label={item.label}
                       onClick={() => setMobileOpen(false)}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm ${
                         active
@@ -187,7 +263,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar */}
-        <header className="h-16 border-b border-[var(--border)] bg-[#08131F]/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
+        <header className="min-h-16 py-2 flex-wrap border-b border-[var(--border)] bg-[#08131F]/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
@@ -196,14 +272,39 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-medium">
-              <span className="w-2 h-2 rounded-full bg-[var(--primary)]" />
-              <span>SAGD Demo Plant</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[rgba(240,93,112,0.12)] border border-[rgba(240,93,112,0.35)] text-[11px] font-semibold text-[#F05D70]">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>SIMULATION DATA</span>
-            </div>
+            <select
+              aria-label="Plant"
+              className="field max-w-40"
+              value={site}
+              onChange={async (e) =>
+                change(
+                  await request<Profile>(
+                    "/api/v1/auth/me?site_id=" +
+                      encodeURIComponent(e.target.value),
+                  ),
+                )
+              }
+            >
+              {user.sites.map((s) => (
+                <option key={s.site_id} value={s.site_id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <span className="text-xs text-amber-300">{environment}</span>
+            <span className="text-xs hidden xl:block">{stream}</span>
+            <select
+              aria-label="Time range"
+              className="field"
+              value={hours}
+              onChange={(e) => change(user, Number(e.target.value))}
+            >
+              {[8, 24, 48, 72].map((h) => (
+                <option key={h} value={h}>
+                  {h}h
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -220,21 +321,49 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
               <User className="w-3.5 h-3.5 text-[var(--primary)]" />
-              <select
-                aria-label="Active role"
-                value={role}
-                onChange={(e) => handleRoleChange(e.target.value)}
-                className="bg-transparent text-xs text-[var(--text-primary)] focus:outline-none cursor-pointer"
+              <Link href="/settings">
+                {user.username} · {user.role}
+              </Link>
+              <Link href="/notifications" aria-label="Notifications">
+                <Bell size={15} />
+              </Link>
+              <button
+                onClick={async () => {
+                  await post("auth/logout");
+                  change(null);
+                }}
               >
-                <option value="operator" className="bg-[#0D1B28]">Operator</option>
-                <option value="engineer" className="bg-[#0D1B28]">Engineer</option>
-                <option value="admin" className="bg-[#0D1B28]">Admin</option>
-              </select>
+                Sign out
+              </button>
             </div>
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+          {error ? (
+            <section role="alert" className="panel">
+              <h2>Data unavailable</h2>
+              <p>{error}</p>
+              <button
+                className="action"
+                onClick={() => {
+                  setError("");
+                  setRetry(retry + 1);
+                }}
+              >
+                Retry
+              </button>
+            </section>
+          ) : (
+            <motion.div
+              key={pathname + retry}
+              initial={reduceMotion ? false : { opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+            >
+              {children}
+            </motion.div>
+          )}
+        </main>
       </div>
 
       {/* Command Palette */}
@@ -248,7 +377,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-24 px-4"
           >
             <motion.div
-              initial={reduceMotion ? false : { opacity: 0, scale: 0.97, y: -8 }}
+              initial={
+                reduceMotion ? false : { opacity: 0, scale: 0.97, y: -8 }
+              }
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97 }}
               onClick={(e) => e.stopPropagation()}
@@ -263,7 +394,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                   placeholder="Jump to module (e.g., Copilot, Floods, Graph, Replay)..."
                   className="w-full bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
                 />
-                <button onClick={() => setCmdOpen(false)} className="text-xs text-[var(--text-secondary)]">
+                <button
+                  onClick={() => setCmdOpen(false)}
+                  className="text-xs text-[var(--text-secondary)]"
+                >
                   ESC
                 </button>
               </div>

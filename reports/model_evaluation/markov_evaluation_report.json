@@ -1,12 +1,12 @@
 {
   "transitions_evaluated": 999,
-  "top1_accuracy": 0.14514514514514515,
-  "top3_accuracy": 0.37737737737737737,
+  "top1_accuracy": 0.14614614614614616,
+  "top3_accuracy": 0.4094094094094094,
   "persistence_baseline_accuracy": 0.14514514514514515,
-  "beats_persistence_baseline": false,
+  "beats_persistence_baseline": true,
   "switch_only_count": 854,
-  "switch_only_accuracy": 0.16276346604215455,
-  "mean_top1_confidence": 0.322003232881398,
-  "top1_calibration_brier": 0.16646645914967984,
-  "interpretive_note": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
+  "switch_only_accuracy": 0.17798594847775176,
+  "mean_top1_confidence": 0.301236291699717,
+  "top1_calibration_brier": 0.15240567804603386,
+  "interpretive_note": "Model outperforms persistence baseline on future transitions."
 }

@@ -18,7 +18,7 @@ class AlarmEventInput(BaseModel):
     tag_name: str = Field(..., min_length=1, max_length=128)
     alarm_type: str = Field(..., min_length=1, max_length=64)
     state: Literal["ACTIVE", "CLEARED", "ACKNOWLEDGED"]
-    priority: str | None = Field(default="MEDIUM", max_length=32)
+    priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
     message: str | None = Field(default=None, max_length=500)
     occurred_at: datetime
     raw_payload: dict[str, Any] = Field(default_factory=dict)
@@ -32,7 +32,7 @@ class AlarmEventInput(BaseModel):
 
 
 class IncidentCreate(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     title: str = Field(..., min_length=3, max_length=200)
     summary: str | None = None
     severity: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
@@ -48,12 +48,12 @@ class IncidentUpdate(BaseModel):
 
 
 class InvestigationRequest(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     question: str = Field(..., min_length=3, max_length=1000)
 
 
 class FeedbackCreate(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     target_type: Literal["PREDICTION", "COPILOT", "FLOOD_ALERT", "BAD_ACTOR"]
     target_id: str = Field(..., min_length=1, max_length=128)
     feedback_category: Literal[
@@ -68,7 +68,7 @@ class FeedbackCreate(BaseModel):
 
 
 class ChatteringPredictionRequest(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     tag_name: str = Field(..., min_length=1, max_length=128)
     asset_id: str = Field(..., min_length=1, max_length=64)
     console_id: str | None = None
@@ -76,7 +76,7 @@ class ChatteringPredictionRequest(BaseModel):
 
 
 class RationalizationCreate(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     tag_name: str = Field(..., min_length=1, max_length=128)
     current_priority: str = Field(..., min_length=1, max_length=32)
     proposed_priority: str = Field(..., min_length=1, max_length=32)
@@ -90,7 +90,7 @@ class RationalizationReview(BaseModel):
 
 
 class WhatIfSimulationRequest(BaseModel):
-    site_id: str = "sagd-demo-01"
+    site_id: str
     suppress_chattering_window_minutes: int = Field(default=5, ge=0, le=60)
     min_on_delay_seconds: int = Field(default=10, ge=0, le=300)
     exclude_tags: list[str] = Field(default_factory=list)
@@ -98,5 +98,5 @@ class WhatIfSimulationRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)

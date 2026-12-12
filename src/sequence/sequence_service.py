@@ -8,15 +8,24 @@ from typing import Any
 
 import pandas as pd
 
-DEFAULT_ARTIFACT_PATH = Path(__file__).resolve().parents[2] / "models" / "registry" / "markov_sequence_v2.json"
-LEGACY_ARTIFACT_PATH = Path(__file__).resolve().parents[2] / "models" / "next_alarm_markov.json"
+DEFAULT_ARTIFACT_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "models"
+    / "registry"
+    / "markov_sequence_v2.json"
+)
+LEGACY_ARTIFACT_PATH = (
+    Path(__file__).resolve().parents[2] / "models" / "next_alarm_markov.json"
+)
 
 
 class SequenceModelService:
     """Loads a single versioned Markov artifact for consistent API & UI predictions."""
 
     def __init__(self, artifact_path: Path | str | None = None) -> None:
-        self.artifact_path = Path(artifact_path) if artifact_path else DEFAULT_ARTIFACT_PATH
+        self.artifact_path = (
+            Path(artifact_path) if artifact_path else DEFAULT_ARTIFACT_PATH
+        )
         self.artifact: dict[str, Any] = self._load()
 
     def _load(self) -> dict[str, Any]:
@@ -33,7 +42,9 @@ class SequenceModelService:
                 "asset_models": {},
                 "plant_transitions": legacy.get("transitions", 0),
             }
-        raise FileNotFoundError(f"No Markov artifact found at {self.artifact_path} or {LEGACY_ARTIFACT_PATH}")
+        raise FileNotFoundError(
+            f"No Markov artifact found at {self.artifact_path} or {LEGACY_ARTIFACT_PATH}"
+        )
 
     def predict_next(
         self,
@@ -41,21 +52,14 @@ class SequenceModelService:
         asset_id: str | None = None,
         top_k: int = 3,
     ) -> dict[str, Any]:
-        asset_models = self.artifact.get("asset_models", {})
-        used_scope = "plant_fallback"
-        if asset_id and asset_id in asset_models:
-            matrix_dict = asset_models[asset_id]["probability_matrix"]
-            used_scope = f"asset:{asset_id}"
-            sample_count = asset_models[asset_id].get("transitions", 0)
-        else:
-            matrix_dict = self.artifact.get("plant_probability_matrix", {})
-            sample_count = self.artifact.get("plant_transitions", 0)
+        from src.sequence.markov_engine import conditional_row
 
-        mat = pd.DataFrame.from_dict(matrix_dict, orient="index")
-        if current_alarm_type not in mat.index:
-            raise ValueError(f"Unsupported alarm_type '{current_alarm_type}'. Valid: {list(mat.index)}")
-
-        row = mat.loc[current_alarm_type].sort_values(ascending=False)
+        values, used_scope, sample_count = conditional_row(
+            self.artifact, current_alarm_type, asset_id, pd.Timestamp.now(tz="UTC")
+        )
+        if not values:
+            raise ValueError("Unsupported alarm type")
+        row = pd.Series(values).sort_values(ascending=False)
         non_self = row.drop(labels=[current_alarm_type], errors="ignore")
         top_predictions = [
             {"alarm_type": str(k), "probability": round(float(v), 4)}
@@ -74,5 +78,8 @@ class SequenceModelService:
             "confidence": round(float(row.iloc[0]), 4),
             "top_k": top_predictions,
             "switch_candidates": switch_predictions,
-            "limitations": "First-order Markov transitions reflect historical category sequence only; verify process context before acting.",
+            "support_sufficient": sample_count
+            >= self.artifact.get("min_row_samples", 5),
+            "operational": False,
+            "limitations": "Experimental only. First-order Markov transitions reflect historical category sequence only; verify process context before acting.",
         }

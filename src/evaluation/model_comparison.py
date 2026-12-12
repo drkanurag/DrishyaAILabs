@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.model_selection import TimeSeriesSplit
 
 from src.evaluation.calibration import compute_calibration_metrics
 from src.evaluation.group_evaluation import evaluate_grouped_cv, evaluate_unseen_tags
@@ -52,14 +53,23 @@ def compare_and_select_model(
     for name, estimator in candidates.items():
         base_est = clone(estimator)
         if calibrate and len(np.unique(y_train)) > 1 and len(X_train) >= 30:
-            model = CalibratedClassifierCV(base_est, method="sigmoid", cv=3)
+            model = CalibratedClassifierCV(
+                base_est,
+                method="sigmoid",
+                cv=TimeSeriesSplit(n_splits=3),
+                ensemble=True,
+            )
         else:
             model = base_est
         model.fit(X_train, y_train)
         fitted_models[name] = model
 
         val_probs = model.predict_proba(X_val)[:, 1]
-        thr, _ = select_threshold_on_validation(y_val, val_probs)
+        try:
+            thr, _ = select_threshold_on_validation(y_val, val_probs)
+        except ValueError as exc:
+            candidate_reports[name] = {"rejected": str(exc)}
+            continue
         val_metrics = compute_operator_metrics(
             y_val,
             val_probs,
@@ -74,7 +84,11 @@ def compare_and_select_model(
         )
 
         # Selection criterion: validation PR-AUC (fallback to macro_f1)
-        score = val_metrics["pr_auc"] if val_metrics["pr_auc"] is not None else val_metrics["macro_f1"]
+        score = (
+            val_metrics["pr_auc"]
+            if val_metrics["pr_auc"] is not None
+            else val_metrics["macro_f1"]
+        )
         candidate_reports[name] = {
             "validation_metrics": val_metrics,
             "validation_calibration": val_cal,
@@ -87,6 +101,8 @@ def compare_and_select_model(
             best_threshold = thr
 
     # Single untouched evaluation on test set for the validation-selected winner
+    if not best_name:
+        raise ValueError("All candidates rejected. No deployment permitted.")
     winner_model = fitted_models[best_name]
     test_probs = winner_model.predict_proba(X_test)[:, 1]
     test_metrics = compute_operator_metrics(
@@ -97,7 +113,9 @@ def compare_and_select_model(
     )
     test_calibration = compute_calibration_metrics(y_test, test_probs)
     unseen_tag_metrics = (
-        evaluate_unseen_tags(train_df[group_col], test_df[group_col], y_test, test_probs, best_threshold)
+        evaluate_unseen_tags(
+            train_df[group_col], test_df[group_col], y_test, test_probs, best_threshold
+        )
         if group_col in train_df.columns and group_col in test_df.columns
         else {}
     )
@@ -114,6 +132,11 @@ def compare_and_select_model(
             "test_rows": int(len(test_df)),
         },
         "winning_model": best_name,
+        "majority_baseline": compute_operator_metrics(
+            y_test, np.full(len(y_test), float(y_train.mean() >= 0.5)), 0.5
+        ),
+        "promotion_allowed": False,
+        "label_warning": "Synthetic random previous count, not a future outcome. Research diagnostic only.",
         "winning_threshold": best_threshold,
         "candidates": candidate_reports,
         "untouched_test_evaluation": {

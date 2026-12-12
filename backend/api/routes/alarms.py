@@ -7,14 +7,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from backend.core.database import get_conn, record_audit
-from backend.core.security import get_current_actor, require_permission
+from backend.core.database import current_site, get_conn, record_audit
+from backend.core.security import get_current_actor, require_permission, selected_site
 from backend.services.analytics import (
     _load_events_df,
     compute_chattering_tags,
     compute_flood_windows,
     get_bad_actors,
     get_overview_metrics,
+    policies,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["alarms"])
@@ -22,7 +23,7 @@ router = APIRouter(prefix="/api/v1", tags=["alarms"])
 
 @router.get("/alarms")
 def list_alarms(
-    site_id: str = "sagd-demo-01",
+    site_id: str = Depends(selected_site),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> dict[str, Any]:
     with get_conn() as conn:
@@ -32,9 +33,9 @@ def list_alarms(
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
                       (SELECT COUNT(*) FROM alarm_events sub WHERE sub.site_id = ae.site_id AND sub.tag_name = ae.tag_name) as repeat_count
                FROM alarm_events ae
-               WHERE ae.site_id = ?
+               WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC
-               LIMIT ?""",
+               LIMIT :p1""",
             (site_id, limit),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
@@ -43,10 +44,16 @@ def list_alarms(
 @router.get("/alarms/{alarm_id}")
 def get_alarm(alarm_id: str) -> dict[str, Any]:
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM alarm_events WHERE event_id = ?", (alarm_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
+            (alarm_id, current_site.get()),
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
-        tag_info = conn.execute("SELECT * FROM alarm_tags WHERE tag_name = ?", (row["tag_name"],)).fetchone()
+        tag_info = conn.execute(
+            "SELECT * FROM alarm_tags WHERE tag_name = :p0 AND site_id = :p1",
+            (row["tag_name"], current_site.get()),
+        ).fetchone()
     return {"alarm": dict(row), "tag_metadata": dict(tag_info) if tag_info else None}
 
 
@@ -58,12 +65,15 @@ def acknowledge_alarm(
     require_permission(actor, "acknowledge:alarms")
     now_iso = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
-        row = conn.execute("SELECT event_id, tag_name FROM alarm_events WHERE event_id = ?", (alarm_id,)).fetchone()
+        row = conn.execute(
+            "SELECT event_id, tag_name FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
+            (alarm_id, current_site.get()),
+        ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
         conn.execute(
-            "UPDATE alarm_events SET state = 'ACKNOWLEDGED', acknowledged_by = ?, acknowledged_at = ? WHERE event_id = ?",
-            (actor["username"], now_iso, alarm_id),
+            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3",
+            (actor["username"], now_iso, alarm_id, current_site.get()),
         )
         record_audit(
             conn,
@@ -74,19 +84,29 @@ def acknowledge_alarm(
             resource_id=alarm_id,
             details={"tag_name": row["tag_name"]},
         )
-    return {"status": "ACKNOWLEDGED", "alarm_id": alarm_id, "acknowledged_by": actor["username"], "acknowledged_at": now_iso}
+    return {
+        "status": "ACKNOWLEDGED",
+        "alarm_id": alarm_id,
+        "acknowledged_by": actor["username"],
+        "acknowledged_at": now_iso,
+    }
 
 
 @router.get("/metrics/overview")
-def metrics_overview(site_id: str = "sagd-demo-01", hours: int = Query(default=24, ge=1, le=720)) -> dict[str, Any]:
+def metrics_overview(
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+) -> dict[str, Any]:
     return get_overview_metrics(site_id=site_id, hours=hours)
 
 
 @router.get("/metrics/floods")
-def metrics_floods(site_id: str = "sagd-demo-01", hours: int = Query(default=24, ge=1, le=720)) -> dict[str, Any]:
+def metrics_floods(
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+) -> dict[str, Any]:
     df = _load_events_df(site_id=site_id, hours=hours)
-    threshold = 5 if len(df) < 80 else 10
-    windows = compute_flood_windows(df, threshold_per_10m=threshold)
+    config = policies(site_id)
+    threshold = config.get("*", (10, 5))[0]
+    windows = compute_flood_windows(df, configuration=config)
     return {
         "site_id": site_id,
         "isa18_threshold_per_10m": threshold,
@@ -96,12 +116,19 @@ def metrics_floods(site_id: str = "sagd-demo-01", hours: int = Query(default=24,
 
 
 @router.get("/metrics/chattering")
-def metrics_chattering(site_id: str = "sagd-demo-01", hours: int = Query(default=24, ge=1, le=720)) -> dict[str, Any]:
+def metrics_chattering(
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+) -> dict[str, Any]:
     df = _load_events_df(site_id=site_id, hours=hours)
-    tags = compute_chattering_tags(df, min_repeats_30m=3)
+    tags = compute_chattering_tags(df, min_repeats_30m=2)
     return {"site_id": site_id, "chattering_tags": tags, "count": len(tags)}
 
 
 @router.get("/metrics/bad-actors")
-def metrics_bad_actors(site_id: str = "sagd-demo-01", hours: int = Query(default=24, ge=1, le=720)) -> dict[str, Any]:
-    return {"site_id": site_id, "bad_actors": get_bad_actors(site_id=site_id, hours=hours)}
+def metrics_bad_actors(
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+) -> dict[str, Any]:
+    return {
+        "site_id": site_id,
+        "bad_actors": get_bad_actors(site_id=site_id, hours=hours),
+    }

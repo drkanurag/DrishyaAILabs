@@ -3,13 +3,20 @@ export interface OverviewMetrics {
   environment: string;
   last_updated: string;
   kpis: {
+    critical_alarms?: number;
     active_alarms: number;
     flood_windows: number;
     chattering_tags: number;
     open_incidents: number;
   };
   priority_distribution: Record<string, { count: number; pct: number }>;
-  timeline: Array<{ time: string; total: number; high: number; medium: number; low: number }>;
+  timeline: Array<{
+    time: string;
+    total: number;
+    high: number;
+    medium: number;
+    low: number;
+  }>;
   console_workload: Array<{
     console_id: string;
     total_alarms: number;
@@ -17,6 +24,7 @@ export interface OverviewMetrics {
     isa18_status: string;
   }>;
   plant_risk_score: number;
+  risk_explanation?: string;
   plant_risk_level: string;
   is_simulation?: boolean;
 }
@@ -54,6 +62,10 @@ export interface BadActor {
 }
 
 export interface FloodWindow {
+  active: boolean;
+  window_start: string;
+  episode: number;
+  priorities: Record<string, number>;
   console_id: string;
   start_time: string;
   end_time: string;
@@ -69,7 +81,7 @@ export interface ChatteringPrediction {
   asset_id: string;
   prediction: string;
   is_chattering_predicted: boolean;
-  confidence: number;
+  confidence: number | null;
   threshold: number;
   prediction_horizon: string;
   contributing_features: Array<{ feature: string; value: number }>;
@@ -116,7 +128,11 @@ export interface InvestigationRecord {
   answer: string;
   relevant_assets?: string[];
   relevant_alarms?: string[];
-  citations: Array<{ source_type: string; reference_id: string; excerpt: string }>;
+  citations: Array<{
+    source_type: string;
+    reference_id: string;
+    excerpt: string;
+  }>;
   confidence: string;
   created_at: string;
 }

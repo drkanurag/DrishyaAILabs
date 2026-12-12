@@ -1,151 +1,177 @@
-"""Idempotent alarm event ingestion, quarantine handling, and SSE fan-out."""
-
-from __future__ import annotations
-
-import asyncio
 import json
-import sqlite3
 import uuid
 from datetime import datetime, timezone
-from typing import Any
 
+from fastapi import HTTPException
 from pydantic import ValidationError
 
-from backend.core.database import get_conn, record_audit
+from backend.core.database import current_site, get_conn, record_audit
 from backend.schemas.alarm import AlarmEventInput
 
-# In-memory SSE subscriber queues
-_SUBSCRIBERS: set[asyncio.Queue[dict[str, Any]]] = set()
+
+def notify(db, site, category, message, priority="MEDIUM"):
+    db.execute(
+        "INSERT INTO notifications(notification_id,site_id,category,priority,message,created_at) VALUES (:p0,:p1,:p2,:p3,:p4,:p5)",
+        (
+            str(uuid.uuid4()),
+            site,
+            category,
+            priority,
+            message,
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
 
 
-def subscribe_events() -> asyncio.Queue[dict[str, Any]]:
-    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
-    _SUBSCRIBERS.add(q)
-    return q
-
-
-def unsubscribe_events(q: asyncio.Queue[dict[str, Any]]) -> None:
-    _SUBSCRIBERS.discard(q)
-
-
-def _broadcast(event_record: dict[str, Any]) -> None:
-    for q in list(_SUBSCRIBERS):
-        try:
-            q.put_nowait(event_record)
-        except asyncio.QueueFull:
-            pass
+def quarantine(site, errors, source):
+    uid = str(uuid.uuid4())
+    with get_conn() as db:
+        db.execute(
+            "INSERT INTO quarantined_events(quarantine_id,site_id,reason,raw_payload,received_at) VALUES (:p0,:p1,:p2,:p3,:p4)",
+            (
+                uid,
+                site,
+                json.dumps(errors),
+                json.dumps({"source": source}),
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+    return {"status": "QUARANTINED", "quarantine_id": uid, "errors": errors}
 
 
 def ingest_raw_payload(
-    raw_payload: dict[str, Any],
-    provenance: str = "API",
-    actor: str = "system",
-    role_name: str = "operator",
-) -> dict[str, Any]:
-    """Validate canonical schema, quarantine invalid records, and insert idempotently."""
+    raw_payload, provenance="API", actor="system", role_name="operator"
+):
     try:
         event = AlarmEventInput.model_validate(raw_payload)
     except ValidationError as exc:
-        quarantine_id = str(uuid.uuid4())
-        with get_conn() as conn:
-            conn.execute(
-                "INSERT INTO quarantined_events (quarantine_id, site_id, reason, raw_payload, received_at) VALUES (?, ?, ?, ?, ?)",
-                (
-                    quarantine_id,
-                    str(raw_payload.get("site_id", "")) or None,
-                    str(exc),
-                    json.dumps(raw_payload, default=str),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
-            )
-        return {
-            "status": "QUARANTINED",
-            "quarantine_id": quarantine_id,
-            "errors": json.loads(exc.json()),
-        }
-
-    return ingest_validated_event(event, provenance=provenance, actor=actor, role_name=role_name)
+        return quarantine(
+            current_site.get(),
+            [{"field": str(e["loc"])[:100], "type": e["type"]} for e in exc.errors()],
+            provenance,
+        )
+    return ingest_validated_event(event, provenance, actor, role_name)
 
 
 def ingest_validated_event(
-    event: AlarmEventInput,
-    provenance: str = "SIMULATION",
-    actor: str = "system",
-    role_name: str = "operator",
-) -> dict[str, Any]:
-    event_id = str(uuid.uuid4())
-    now_iso = datetime.now(timezone.utc).isoformat()
-    occurred_iso = event.occurred_at.isoformat()
-
-    with get_conn() as conn:
-        # Ensure site exists for FK integrity in SQLite/Postgres
-        site_exists = conn.execute(
-            "SELECT 1 FROM sites WHERE site_id = ?", (event.site_id,)
+    event, provenance="SIMULATION", actor="system", role_name="operator"
+):
+    if current_site.get() and current_site.get() != event.site_id:
+        raise HTTPException(403, "Wrong site")
+    uid = str(uuid.uuid4())
+    record = event.model_dump(mode="json", exclude={"raw_payload"})
+    record.update(
+        event_id=uid,
+        occurred_at=event.occurred_at.isoformat(),
+        provenance=provenance,
+        received_at=datetime.now(timezone.utc).isoformat(),
+    )
+    with get_conn() as db:
+        if db.conn.dialect.name == "postgresql":
+            # Allocate sequence ids in commit order within each site's stream.
+            db.execute(
+                "SELECT site_id FROM sites WHERE site_id=:p0 FOR UPDATE",
+                (event.site_id,),
+            )
+        inserted = db.execute(
+            """INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload)
+        VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,:p9,:p10,:p11,:p12,:p13)
+        ON CONFLICT(site_id,source_event_id) DO NOTHING RETURNING event_id""",
+            (
+                uid,
+                event.site_id,
+                event.source_event_id,
+                event.asset_id,
+                event.console_id,
+                event.tag_name,
+                event.alarm_type,
+                event.state,
+                event.priority,
+                event.message,
+                record["occurred_at"],
+                record["received_at"],
+                provenance,
+                json.dumps(event.raw_payload),
+            ),
         ).fetchone()
-        if not site_exists:
-            conn.execute(
-                "INSERT INTO sites (site_id, name, region, timezone, environment, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (event.site_id, event.site_id, "Custom", "UTC", provenance, now_iso),
-            )
-
-        try:
-            conn.execute(
-                """INSERT INTO alarm_events
-                   (event_id, source_event_id, site_id, asset_id, console_id, tag_name, alarm_type,
-                    state, priority, message, occurred_at, received_at, provenance, raw_payload)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    event_id,
-                    event.source_event_id,
-                    event.site_id,
-                    event.asset_id,
-                    event.console_id,
-                    event.tag_name,
-                    event.alarm_type,
-                    event.state,
-                    event.priority,
-                    event.message,
-                    occurred_iso,
-                    now_iso,
-                    provenance,
-                    json.dumps(event.raw_payload),
-                ),
-            )
-        except sqlite3.IntegrityError:
-            existing = conn.execute(
-                "SELECT event_id FROM alarm_events WHERE site_id = ? AND source_event_id = ?",
+        if not inserted:
+            existing = db.execute(
+                "SELECT event_id FROM alarm_events WHERE site_id=:p0 AND source_event_id=:p1",
                 (event.site_id, event.source_event_id),
             ).fetchone()
             return {
                 "status": "DUPLICATE_IGNORED",
-                "event_id": existing["event_id"] if existing else None,
+                "event_id": existing["event_id"],
                 "source_event_id": event.source_event_id,
             }
-
-        record_audit(
-            conn,
-            actor=actor,
-            role_name=role_name,
-            action="INGEST_EVENT",
-            resource_type="alarm_event",
-            resource_id=event_id,
-            details={"tag_name": event.tag_name, "state": event.state, "provenance": provenance},
+        db.execute(
+            "INSERT INTO event_stream(site_id,event_id) VALUES (:p0,:p1)",
+            (event.site_id, uid),
         )
+        if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
+            notify(
+                db,
+                event.site_id,
+                "ALARM",
+                event.tag_name + " · " + event.priority,
+                event.priority,
+            )
+        if event.state == "ACTIVE":
+            from datetime import timedelta
 
-    record = {
-        "event_id": event_id,
-        "source_event_id": event.source_event_id,
-        "site_id": event.site_id,
-        "asset_id": event.asset_id,
-        "console_id": event.console_id,
-        "tag_name": event.tag_name,
-        "alarm_type": event.alarm_type,
-        "state": event.state,
-        "priority": event.priority,
-        "message": event.message,
-        "occurred_at": occurred_iso,
-        "received_at": now_iso,
-        "provenance": provenance,
-    }
-    _broadcast(record)
+            end = record["occurred_at"]
+            start = (event.occurred_at - timedelta(minutes=30)).isoformat()
+            n = db.execute(
+                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
+                (event.site_id, event.tag_name, start, end),
+            ).fetchone()["n"]
+            if n == 3:
+                notify(
+                    db,
+                    event.site_id,
+                    "CHATTERING",
+                    event.tag_name + " · Three activations in 30 minutes",
+                )
+            console = event.console_id or "UNASSIGNED"
+            policy = db.execute(
+                "SELECT entry FROM policies WHERE site_id=:p0 AND console_id IN (:p1,'*') ORDER BY CASE WHEN console_id=:p1 THEN 0 ELSE 1 END LIMIT 1",
+                (event.site_id, console),
+            ).fetchone()
+            entry = policy["entry"] if policy else 10
+            start = (event.occurred_at - timedelta(minutes=10)).isoformat()
+            n = db.execute(
+                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND COALESCE(console_id,'UNASSIGNED')=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
+                (event.site_id, console, start, end),
+            ).fetchone()["n"]
+            if n == entry:
+                notify(
+                    db,
+                    event.site_id,
+                    "FLOOD",
+                    f"{console} · {entry} activations in 10 minutes",
+                    "HIGH",
+                )
+        record_audit(
+            db,
+            actor,
+            role_name,
+            "INGEST_EVENT",
+            "alarm_event",
+            uid,
+            {"source": provenance},
+            event.site_id,
+        )
     return {"status": "INGESTED", "event": record}
+
+
+def replay(site, cursor):
+    with get_conn() as db:
+        return [
+            dict(r)
+            for r in db.execute(
+                """SELECT s.seq,e.event_id,e.site_id,e.source_event_id,e.tag_name,e.asset_id,e.console_id,e.alarm_type,e.priority,e.state,e.message,e.occurred_at,e.received_at,e.provenance
+        FROM event_stream s JOIN alarm_events e ON e.event_id=s.event_id AND e.site_id=s.site_id
+        WHERE s.site_id=:p0 AND s.seq>:p1 ORDER BY s.seq LIMIT 100""",
+                (site, cursor),
+            )
+        ]

@@ -12,7 +12,7 @@ import "@xyflow/react/dist/style.css";
 import { GitBranch, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api } from "@/services/api";
+import { api, site } from "@/services/api";
 
 const TYPE_COLORS: Record<string, string> = {
   plant: "#18D7CB",
@@ -22,28 +22,45 @@ const TYPE_COLORS: Record<string, string> = {
   incident: "#F05D70",
 };
 
+import { usePathname } from "next/navigation";
+import { Facts } from "@/components/ui/Workspace";
 export default function AssetGraphPage() {
+  const twin = usePathname() === "/twin";
   const [rawNodes, setRawNodes] = useState<Array<Record<string, unknown>>>([]);
   const [rawEdges, setRawEdges] = useState<Array<Record<string, unknown>>>([]);
-  const [selectedNode, setSelectedNode] = useState<Record<string, unknown> | null>(null);
+  const [selectedNode, setSelectedNode] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
 
   useEffect(() => {
-    api.getPlantGraph("sagd-demo-01").then((g) => {
+    api.getPlantGraph(site).then((g) => {
       setRawNodes(g.nodes);
       setRawEdges(g.edges);
     });
   }, []);
 
   const { nodes, edges } = useMemo(() => {
-    const colX: Record<string, number> = { plant: 40, unit: 280, asset: 540, tag: 820, incident: 1100 };
+    const colX: Record<string, number> = {
+      plant: 40,
+      unit: 280,
+      asset: 540,
+      tag: 820,
+      incident: 1100,
+    };
     const counts: Record<string, number> = {};
 
     const filtered = rawNodes.filter((n) => {
+      if (twin && ["tag", "incident", "plant"].includes(String(n.type)))
+        return false;
       const t = String(n.type || "asset");
       const label = String(n.label || "").toLowerCase();
-      return (typeFilter === "ALL" || t === typeFilter) && (!search || label.includes(search.toLowerCase()));
+      return (
+        (typeFilter === "ALL" || t === typeFilter) &&
+        (!search || label.includes(search.toLowerCase()))
+      );
     });
 
     const visibleIds = new Set(filtered.map((n) => String(n.id)));
@@ -69,13 +86,16 @@ export default function AssetGraphPage() {
     });
 
     const flowEdges: Edge[] = rawEdges
-      .filter((e) => visibleIds.has(String(e.source)) && visibleIds.has(String(e.target)))
+      .filter(
+        (e) =>
+          visibleIds.has(String(e.source)) && visibleIds.has(String(e.target)),
+      )
       .map((e) => ({
         id: String(e.id),
         source: String(e.source),
         target: String(e.target),
         label: String(e.label || ""),
-        animated: true,
+        animated: false,
         style: { stroke: "#18D7CB" },
         labelStyle: { fill: "#91A5B8", fontSize: 10 },
       }));
@@ -88,18 +108,29 @@ export default function AssetGraphPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <GitBranch className="w-5 h-5 text-[var(--primary)]" /> Plant Memory Graph
+            <GitBranch className="w-5 h-5 text-[var(--primary)]" />{" "}
+            {twin ? "Digital Twin" : "Plant Memory Graph"}
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Interactive topology: Plant → Process Unit → Equipment → Alarm Tags → Historical Incidents (Demo Fixture Registry)
+            Interactive topology: Plant → Process Unit → Equipment → Alarm Tags
+            → Historical Incidents · Registry links only
           </p>
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
             <Search className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search node..." className="bg-transparent focus:outline-none w-36" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search node..."
+              className="bg-transparent focus:outline-none w-36"
+            />
           </div>
-          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+          >
             <option value="ALL">All Types</option>
             <option value="plant">Plant</option>
             <option value="unit">Process Unit</option>
@@ -116,29 +147,50 @@ export default function AssetGraphPage() {
             nodes={nodes}
             edges={edges}
             fitView
-            onNodeClick={(_, node) => setSelectedNode((node.data as { raw?: Record<string, unknown> })?.raw || null)}
+            onNodeClick={(_, node) =>
+              setSelectedNode(
+                (node.data as { raw?: Record<string, unknown> })?.raw || null,
+              )
+            }
           >
             <Background color="rgba(150,190,210,0.12)" gap={20} />
             <Controls />
-            <MiniMap style={{ backgroundColor: "#07111B" }} nodeColor="#18D7CB" />
+            <MiniMap
+              style={{ backgroundColor: "#07111B" }}
+              nodeColor="#18D7CB"
+            />
           </ReactFlow>
         </AnimatedCard>
 
         <AnimatedCard className="lg:col-span-3">
-          <h2 className="text-sm font-semibold mb-3">Selected Node Inspector</h2>
+          <h2 className="text-sm font-semibold mb-3">
+            Selected Node Inspector
+          </h2>
           {selectedNode ? (
             <div className="space-y-2 text-xs">
               <div className="px-2 py-0.5 inline-block rounded bg-[rgba(24,215,203,0.14)] text-[var(--primary)] font-semibold uppercase">
                 {String(selectedNode.type)}
               </div>
-              <div className="text-base font-bold">{String(selectedNode.label)}</div>
-              <pre className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--text-secondary)]">
-                {JSON.stringify(selectedNode.data, null, 2)}
-              </pre>
+              <div className="text-base font-bold">
+                {String(selectedNode.label)}
+              </div>
+              <Facts items={selectedNode.data as Record<string, unknown>} />
+              {selectedNode.type === "asset" && (
+                <a
+                  className="text-teal-300"
+                  href={
+                    "/alarms?asset=" +
+                    encodeURIComponent(String(selectedNode.id))
+                  }
+                >
+                  Inspect alarm history
+                </a>
+              )}
             </div>
           ) : (
             <p className="text-xs text-[var(--text-secondary)]">
-              Click any node in the Plant Memory Graph to inspect its metadata, connected SOPs, and incident history.
+              Click any node in the Plant Memory Graph to inspect its metadata,
+              connected SOPs, and incident history.
             </p>
           )}
         </AnimatedCard>

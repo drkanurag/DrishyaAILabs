@@ -1,0 +1,15 @@
+{
+  "rows": 5000,
+  "unique_ids": 5000,
+  "start": "2023-01-01 00:01:00+00:00",
+  "end": "2023-12-31 22:24:00+00:00",
+  "flag_positive": 3975,
+  "flag_mismatches": 0,
+  "devices": 50,
+  "two_more_within_30m": 0,
+  "unique_dates": 365,
+  "device_prevalence_range": [
+    0.711340206185567,
+    0.9026548672566371
+  ]
+}

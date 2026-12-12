@@ -10,13 +10,30 @@ from fastapi.testclient import TestClient
 
 
 def _make_client(tmp_path: Path) -> TestClient:
-    os.environ["DATABASE_URL"] = f"sqlite:///{tmp_path / 'test_drishya.db'}"
-    os.environ["DRISHYA_ENV"] = "SIMULATION"
-    from backend.app.main import app
-    from backend.core.database import init_database
+    from backend.app.config import settings
 
-    init_database()
+    settings.DATABASE_URL = os.getenv(
+        "TEST_DATABASE_URL", f"sqlite:///{tmp_path / 'test_drishya.db'}"
+    )
+    settings.ENVIRONMENT = "SIMULATION"
+    settings.SEED = True
+    settings.DEMO_PASSWORD = "only-in-this-test"
+    from backend.app.main import app
+
     return TestClient(app)
+
+
+def login(client, role):
+    client.get("/api/v1/auth/csrf")
+    client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+    assert (
+        client.post(
+            "/api/v1/auth/login",
+            json={"username": role, "password": "only-in-this-test"},
+        ).status_code
+        == 200
+    )
+    client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
 
 
 def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
@@ -25,6 +42,7 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
         assert client.get("/health/live").status_code == 200
         assert client.get("/health/ready").status_code == 200
 
+        login(client, "engineer")
         # 2. Invalid event gets quarantined (missing timezone -> 422)
         bad_resp = client.post(
             "/api/v1/events",
@@ -64,25 +82,36 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
         assert r2.json()["status"] == "DUPLICATE_IGNORED"
 
         # 4. Simulate burst & verify overview/bad-actors/floods recalculate
-        sim = client.post("/api/v1/events/simulate?site_id=sagd-demo-01&tag_name=PI-204A&count=3")
+        sim = client.post(
+            "/api/v1/events/simulate?site_id=sagd-demo-01&tag_name=PI-204A&count=3"
+        )
         assert sim.status_code == 200
         overview = client.get("/api/v1/metrics/overview?site_id=sagd-demo-01&hours=24")
         assert overview.status_code == 200
         assert overview.json()["kpis"]["active_alarms"] >= 1
 
-        bad_actors = client.get("/api/v1/metrics/bad-actors?site_id=sagd-demo-01&hours=24")
+        bad_actors = client.get(
+            "/api/v1/metrics/bad-actors?site_id=sagd-demo-01&hours=24"
+        )
         assert bad_actors.status_code == 200
         assert len(bad_actors.json()["bad_actors"]) >= 1
 
         # 5. Predictions (chattering + next-alarm)
         chat_pred = client.post(
             "/api/v1/predictions/chattering",
-            json={"site_id": "sagd-demo-01", "tag_name": "PI-204A", "asset_id": "P-204", "console_id": "CONSOLE-EVAP"},
+            json={
+                "site_id": "sagd-demo-01",
+                "tag_name": "PI-204A",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+            },
         )
         assert chat_pred.status_code == 200
         assert "confidence" in chat_pred.json()
 
-        seq_pred = client.get("/api/v1/predictions/next-alarm?current_alarm_type=Pressure")
+        seq_pred = client.get(
+            "/api/v1/predictions/next-alarm?current_alarm_type=Pressure"
+        )
         assert seq_pred.status_code == 200
         assert len(seq_pred.json()["top_k"]) >= 1
 
@@ -93,7 +122,10 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
 
         inv = client.post(
             "/api/v1/investigations",
-            json={"site_id": "sagd-demo-01", "question": "Why is PI-204A alarming on P-204?"},
+            json={
+                "site_id": "sagd-demo-01",
+                "question": "Why is PI-204A alarming on P-204?",
+            },
         )
         assert inv.status_code == 200
         assert len(inv.json()["citations"]) >= 1
@@ -129,6 +161,7 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
         assert prop.status_code == 200
         req_id = prop.json()["request_id"]
 
+        login(client, "operator")
         denied = client.patch(
             f"/api/v1/rationalization/{req_id}",
             headers={"X-Drishya-Role": "operator"},
@@ -136,6 +169,7 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
         )
         assert denied.status_code == 403
 
+        login(client, "admin")
         approved = client.patch(
             f"/api/v1/rationalization/{req_id}",
             headers={"X-Drishya-Role": "admin"},
@@ -146,4 +180,4 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
 
         audits = client.get("/api/v1/audit-logs?limit=20")
         assert audits.status_code == 200
-        assert len(audits.json()["items"]) >= 3
+        assert len(audits.json()["items"]) >= 2

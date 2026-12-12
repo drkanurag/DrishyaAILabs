@@ -1,28 +1,68 @@
-"""Application configuration loaded from environment variables."""
-
-from __future__ import annotations
-
 import os
+import secrets
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-DEFAULT_DB_PATH = ROOT_DIR / "database" / "drishya_local.db"
 
 
 class Settings:
-    APP_NAME: str = "Drishya Plant Intelligence API"
-    VERSION: str = "2.0.0"
-    ENVIRONMENT: str = os.getenv("DRISHYA_ENV", "SIMULATION")
-    DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH}")
-    JWT_SECRET: str = os.getenv("DRISHYA_JWT_SECRET", "drishya-dev-secret-change-in-prod")
-    TOKEN_TTL_SECONDS: int = int(os.getenv("DRISHYA_TOKEN_TTL_SECONDS", "28800"))
-    MAX_REQUEST_BYTES: int = int(os.getenv("DRISHYA_MAX_REQUEST_BYTES", str(2 * 1024 * 1024)))
-    RATE_LIMIT_PER_MIN: int = int(os.getenv("DRISHYA_RATE_LIMIT_PER_MIN", "240"))
-    CORS_ORIGINS: list[str] = [
-        o.strip()
-        for o in os.getenv("DRISHYA_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
-        if o.strip()
+    APP_NAME = "Drishya Plant Intelligence API"
+    VERSION = "3.0.0"
+    ENVIRONMENT = os.getenv("DRISHYA_ENV", "DEVELOPMENT").upper()
+    DATABASE_URL = os.getenv(
+        "DATABASE_URL", "sqlite:///" + str(ROOT_DIR / "database" / "drishya_local.db")
+    )
+    AUTH_SECRET = os.getenv("AUTH_SECRET") or secrets.token_urlsafe(48)
+    REDIS_URL = os.getenv("REDIS_URL")
+    SEED = os.getenv("DRISHYA_SEED_DEMO") == "1"
+    DEMO_PASSWORD = os.getenv("DRISHYA_DEMO_PASSWORD")
+    TOKEN_TTL_SECONDS = int(os.getenv("DRISHYA_TOKEN_TTL_SECONDS", "1200"))
+    MAX_REQUEST_BYTES = int(os.getenv("DRISHYA_MAX_REQUEST_BYTES", "2097152"))
+    RATE_LIMIT_PER_MIN = int(os.getenv("DRISHYA_RATE_LIMIT_PER_MIN", "240"))
+    CORS_ORIGINS = [
+        x.strip()
+        for x in os.getenv(
+            "DRISHYA_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+        ).split(",")
+        if x.strip()
     ]
+
+    @property
+    def production(self):
+        return self.ENVIRONMENT == "PRODUCTION"
+
+    def validate(self):
+        if (
+            self.ENVIRONMENT not in {"DEVELOPMENT", "SIMULATION", "TEST", "PRODUCTION"}
+            or not 0 < self.TOKEN_TTL_SECONDS <= 3600
+        ):
+            raise RuntimeError("Invalid environment or session lifetime")
+        if self.SEED and (self.ENVIRONMENT != "SIMULATION" or not self.DEMO_PASSWORD):
+            raise RuntimeError("Explicit simulation and demo password required")
+        if not self.CORS_ORIGINS or any(
+            "*" in x
+            or not urlsplit(x).hostname
+            or urlsplit(x).path
+            or urlsplit(x).scheme not in ("https", "http")
+            for x in self.CORS_ORIGINS
+        ):
+            raise RuntimeError("Configure explicit trusted origins")
+        if self.production and (
+            not self.DATABASE_URL.startswith(
+                ("postgresql://", "postgres://", "postgresql+psycopg://")
+            )
+            or not self.REDIS_URL
+            or self.DEMO_PASSWORD
+            or not os.getenv("AUTH_SECRET")
+            or len(self.AUTH_SECRET) < 32
+            or len(set(self.AUTH_SECRET)) < 12
+            or "change" in self.AUTH_SECRET.lower()
+            or any(not x.startswith("https://") for x in self.CORS_ORIGINS)
+        ):
+            raise RuntimeError(
+                "Production requires PostgreSQL, Redis, strong AUTH_SECRET, HTTPS origins and no demo settings"
+            )
 
 
 settings = Settings()

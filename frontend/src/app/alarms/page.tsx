@@ -5,49 +5,62 @@ import { CheckCircle2, Plus, Radio, Search, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { drawerSlide } from "@/animations/variants";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api } from "@/services/api";
+import {
+  api,
+  site,
+  hours,
+  role,
+  environment,
+  request,
+  csv,
+} from "@/services/api";
 import type { AlarmEvent } from "@/types/plant";
 
 export default function LiveAlarmFeedPage() {
   const [events, setEvents] = useState<AlarmEvent[]>([]);
-  const [search, setSearch] = useState("");
+  const params = new URLSearchParams(location.search);
+  const [search, setSearch] = useState(params.get("tag") || "");
+  const [asset, setAsset] = useState(params.get("asset") || "");
+  const [order, setOrder] = useState("desc");
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [notice, setNotice] = useState("");
   const [priority, setPriority] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [selected, setSelected] = useState<AlarmEvent | null>(null);
-  const [sseConnected, setSseConnected] = useState(false);
 
   const loadEvents = useCallback(async () => {
     const res = await api.getEvents({
-      site_id: "sagd-demo-01",
+      site_id: site,
       search: search || undefined,
       priority: priority || undefined,
       state: stateFilter || undefined,
       limit: 100,
+      order,
+      offset,
+      asset_id: asset || undefined,
+      console_id: params.get("console") || undefined,
+      start: params.get("start") || undefined,
+      end: params.get("end") || undefined,
+      hours: params.has("start") ? undefined : hours,
     });
     setEvents(res.items);
-  }, [search, priority, stateFilter]);
+    setTotal(res.total);
+  }, [search, priority, stateFilter, asset, order, offset]);
 
   useEffect(() => {
-    loadEvents();
+    loadEvents().catch(() => {});
   }, [loadEvents]);
 
   useEffect(() => {
-    const es = new EventSource("/api/v1/events/stream");
-    es.addEventListener("connected", () => setSseConnected(true));
-    es.addEventListener("alarm_event", (evt) => {
-      try {
-        const parsed = JSON.parse(evt.data) as AlarmEvent;
-        setEvents((prev) => [parsed, ...prev].slice(0, 100));
-      } catch {
-        // ignore parse errors
-      }
-    });
-    es.onerror = () => setSseConnected(false);
-    return () => es.close();
-  }, []);
-
+    const refresh = () => {
+      loadEvents().catch(() => {});
+    };
+    window.addEventListener("alarm-update", refresh);
+    return () => window.removeEventListener("alarm-update", refresh);
+  }, [loadEvents]);
   const handleSimulate = async () => {
-    await api.simulateEvent("sagd-demo-01", undefined, 1);
+    await api.simulateEvent(site, undefined, 1);
     await loadEvents();
   };
 
@@ -55,7 +68,11 @@ export default function LiveAlarmFeedPage() {
     await api.acknowledgeAlarm(id);
     await loadEvents();
     if (selected?.event_id === id) {
-      setSelected({ ...selected, state: "ACKNOWLEDGED" });
+      setSelected({
+        ...selected,
+        acknowledged_by: "You",
+        acknowledged_at: new Date().toISOString(),
+      });
     }
   };
 
@@ -67,13 +84,11 @@ export default function LiveAlarmFeedPage() {
             <Radio className="w-5 h-5 text-[var(--primary)]" /> Live Alarm Feed
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Real-time SSE event stream · Stream status:{" "}
-            <span className={sseConnected ? "text-[#22C98A]" : "text-[#FFB547]"}>
-              {sseConnected ? "Connected (Simulation Stream)" : "Polling / Reconnecting"}
-            </span>
+            {total} matching records · Showing up to 100 events per page
           </p>
         </div>
         <button
+          hidden={role === "operator" || environment !== "SIMULATION"}
           onClick={handleSimulate}
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[rgba(24,215,203,0.14)] text-[var(--primary)] border border-[rgba(24,215,203,0.35)] hover:bg-[rgba(24,215,203,0.22)]"
         >
@@ -81,7 +96,59 @@ export default function LiveAlarmFeedPage() {
         </button>
       </div>
 
-      {/* Filters */}
+      <div className="flex items-center flex-wrap gap-3 text-xs">
+        <input
+          className="field"
+          placeholder="Asset ID"
+          value={asset}
+          onChange={(e) => {
+            setAsset(e.target.value);
+            setOffset(0);
+          }}
+        />
+        <button onClick={() => setOrder(order === "desc" ? "asc" : "desc")}>
+          {order === "desc" ? "Newest first" : "Oldest first"}
+        </button>
+        <button onClick={() => csv("alarms", events)}>Export page CSV</button>
+        {offset > 0 && (
+          <button onClick={() => setOffset(offset - 100)}>Previous</button>
+        )}
+        {offset + 100 < total && (
+          <button onClick={() => setOffset(offset + 100)}>Next</button>
+        )}
+        {role !== "operator" && (
+          <label>
+            Import CSV{" "}
+            <input
+              className="max-w-48"
+              type="file"
+              accept=".csv"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  const r = await request<{ items: { status: string }[] }>(
+                    "/api/v1/events/csv",
+                    {
+                      method: "POST",
+                      headers: { "Content-Type": "text/csv" },
+                      body: await file.text(),
+                    },
+                  );
+                  setNotice(
+                    r.items.length +
+                      " rows · " +
+                      r.items.filter((x) => x.status === "QUARANTINED").length +
+                      " quarantined",
+                  );
+                  await loadEvents();
+                }
+              }}
+            />
+          </label>
+        )}{" "}
+        {notice}
+      </div>
+
       <AnimatedCard className="p-4">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div className="md:col-span-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
@@ -99,6 +166,7 @@ export default function LiveAlarmFeedPage() {
             className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
           >
             <option value="">All Priorities</option>
+            <option value="CRITICAL">CRITICAL</option>
             <option value="HIGH">HIGH</option>
             <option value="MEDIUM">MEDIUM</option>
             <option value="LOW">LOW</option>
@@ -142,18 +210,31 @@ export default function LiveAlarmFeedPage() {
                   <td className="py-2.5 pr-3 tabular-nums text-[var(--text-secondary)]">
                     {new Date(ev.occurred_at).toLocaleString()}
                   </td>
-                  <td className="py-2.5 pr-3 font-semibold text-[var(--primary)]">{ev.tag_name}</td>
+                  <td className="py-2.5 pr-3 font-semibold text-[var(--primary)]">
+                    {ev.tag_name}
+                  </td>
                   <td className="py-2.5 pr-3">{ev.asset_id || "—"}</td>
                   <td className="py-2.5 pr-3">{ev.alarm_type}</td>
                   <td className="py-2.5 pr-3">{ev.priority || "MEDIUM"}</td>
                   <td className="py-2.5 pr-3">
-                    <span className={ev.state === "ACTIVE" ? "text-[#F05D70] font-semibold" : "text-[#22C98A]"}>
+                    <span
+                      className={
+                        ev.state === "ACTIVE"
+                          ? "text-[#F05D70] font-semibold"
+                          : "text-[#22C98A]"
+                      }
+                    >
                       {ev.state}
+                      {ev.acknowledged_at ? " · ACK" : ""}
                     </span>
                   </td>
-                  <td className="py-2.5 pr-3 max-w-[280px] truncate text-[var(--text-secondary)]">{ev.message}</td>
+                  <td className="py-2.5 pr-3 max-w-[280px] truncate text-[var(--text-secondary)]">
+                    {ev.message}
+                  </td>
                   <td className="py-2.5 text-right">
-                    <button className="text-[var(--primary)] hover:underline">Inspect</button>
+                    <button className="text-[var(--primary)] hover:underline">
+                      Inspect
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -182,26 +263,89 @@ export default function LiveAlarmFeedPage() {
             >
               <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
                 <div>
-                  <div className="text-xs text-[var(--primary)] font-semibold">EVENT DETAILS</div>
+                  <div className="text-xs text-[var(--primary)] font-semibold">
+                    EVENT DETAILS
+                  </div>
                   <h2 className="text-lg font-bold">{selected.tag_name}</h2>
                 </div>
-                <button onClick={() => setSelected(null)} aria-label="Close drawer">
+                <button
+                  onClick={() => setSelected(null)}
+                  aria-label="Close drawer"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
               <div className="space-y-2.5 text-xs">
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">Event ID</span><span className="font-mono">{selected.event_id.slice(0, 12)}…</span></div>
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">Asset</span><span>{selected.asset_id || "N/A"}</span></div>
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">Console</span><span>{selected.console_id || "N/A"}</span></div>
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">Category</span><span>{selected.alarm_type}</span></div>
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">State</span><span>{selected.state}</span></div>
-                <div className="flex justify-between"><span className="text-[var(--text-secondary)]">Provenance</span><span>{selected.provenance}</span></div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">Event ID</span>
+                  <span className="font-mono">
+                    {selected.event_id.slice(0, 12)}…
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">Asset</span>
+                  <span>{selected.asset_id || "N/A"}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">Console</span>
+                  <span>{selected.console_id || "N/A"}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">Category</span>
+                  <span>{selected.alarm_type}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">State</span>
+                  <span>{selected.state}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--text-secondary)]">
+                    Provenance
+                  </span>
+                  <span>{selected.provenance}</span>
+                </div>
                 <div className="pt-2">
-                  <div className="text-[var(--text-secondary)] mb-1">Message</div>
-                  <div className="p-3 rounded-lg bg-[var(--surface-elevated)]">{selected.message}</div>
+                  <div className="text-[var(--text-secondary)] mb-1">
+                    Message
+                  </div>
+                  <div className="p-3 rounded-lg bg-[var(--surface-elevated)]">
+                    {selected.message}
+                  </div>
                 </div>
               </div>
-              {selected.state === "ACTIVE" && (
+              <a
+                className="block text-teal-300"
+                href={"/alarms?tag=" + encodeURIComponent(selected.tag_name)}
+              >
+                View tag history
+              </a>
+              <a
+                className="block text-teal-300"
+                href={
+                  "/predictions?tag=" +
+                  encodeURIComponent(selected.tag_name) +
+                  "&asset=" +
+                  encodeURIComponent(selected.asset_id || "")
+                }
+              >
+                Review recurrence
+              </a>
+              <button
+                className="action"
+                onClick={async () => {
+                  await api.createIncident({
+                    title: selected.tag_name + " alarm",
+                    summary: selected.message || "",
+                    asset_id: selected.asset_id || undefined,
+                    severity: selected.priority || "MEDIUM",
+                    event_ids: [selected.event_id],
+                  });
+                  location.href = "/incidents";
+                }}
+              >
+                Create incident
+              </button>
+              {selected.state === "ACTIVE" && !selected.acknowledged_at && (
                 <button
                   onClick={() => handleAck(selected.event_id)}
                   className="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[#07111B] font-semibold text-xs inline-flex items-center justify-center gap-2"

@@ -18,13 +18,17 @@ def evaluate_future_sequence(
     """Evaluate a training-only Markov artifact on strictly future events."""
     df = future_events.copy()
     df[time_col] = pd.to_datetime(df[time_col], errors="coerce", utc=True)
-    df = df.dropna(subset=[time_col, state_col]).sort_values(time_col).reset_index(drop=True)
+    df = (
+        df.dropna(subset=[time_col, state_col])
+        .sort_values(time_col)
+        .reset_index(drop=True)
+    )
 
     if len(df) < 2:
-        return {"transitions_evaluated": 0, "warning": "Insufficient future events for evaluation."}
-
-    plant_probs = pd.DataFrame.from_dict(artifact["plant_probability_matrix"], orient="index")
-    asset_models = artifact.get("asset_models", {})
+        return {
+            "transitions_evaluated": 0,
+            "warning": "Insufficient future events for evaluation.",
+        }
 
     curr_states = df[state_col].astype(str).to_numpy()[:-1]
     next_states = df[state_col].astype(str).to_numpy()[1:]
@@ -42,16 +46,13 @@ def evaluate_future_sequence(
     confidences: list[float] = []
     brier_terms: list[float] = []
 
-    for curr, nxt, asset in zip(curr_states, next_states, assets):
-        if asset in asset_models:
-            mat = pd.DataFrame.from_dict(asset_models[asset]["probability_matrix"], orient="index")
-        else:
-            mat = plant_probs
+    from src.sequence.markov_engine import conditional_row
 
-        if curr not in mat.index:
+    for curr, nxt, asset, at in zip(curr_states, next_states, assets, df[time_col]):
+        values, _, _ = conditional_row(artifact, curr, asset, at)
+        if not values:
             continue
-
-        row = mat.loc[curr].sort_values(ascending=False)
+        row = pd.Series(values).sort_values(ascending=False)
         top1 = str(row.index[0])
         top3 = [str(s) for s in row.index[:3]]
         conf = float(row.iloc[0])

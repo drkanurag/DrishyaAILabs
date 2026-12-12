@@ -11,8 +11,6 @@ from sklearn.metrics import (
     classification_report,
     confusion_matrix,
     f1_score,
-    precision_score,
-    recall_score,
     roc_auc_score,
 )
 
@@ -24,7 +22,13 @@ def deduplicate_events(
     """Remove exact/feature duplicates prior to splitting to prevent leakage."""
     if df.empty:
         return df.copy(), 0
-    cols = subset or [c for c in ["site_id", "tag_name", "occurred_at", "alarm_type", "state"] if c in df.columns]
+    cols = subset or [
+        c
+        for c in ["site_id", "tag_name", "occurred_at", "alarm_type", "state"]
+        if c in df.columns
+    ]
+    if subset is None and "source_event_id" in df:
+        cols = [k for k in ("site_id", "source_event_id") if k in df]
     if not cols:
         cols = list(df.columns)
     before = len(df)
@@ -43,13 +47,27 @@ def chronological_split(
         return df.copy(), df.copy(), df.copy()
     ordered = df.copy()
     ordered[time_col] = pd.to_datetime(ordered[time_col], errors="coerce", utc=True)
-    ordered = ordered.dropna(subset=[time_col]).sort_values(time_col).reset_index(drop=True)
+    ordered = (
+        ordered.dropna(subset=[time_col]).sort_values(time_col).reset_index(drop=True)
+    )
 
     n = len(ordered)
     train_end = max(1, int(n * train_frac))
     val_end = max(train_end + 1, int(n * (train_frac + val_frac)))
     val_end = min(val_end, n - 1) if n >= 3 else n
 
+    for boundary in [train_end, val_end]:
+        if (
+            boundary < n
+            and ordered[time_col].iloc[boundary - 1] == ordered[time_col].iloc[boundary]
+        ):
+            first = int(
+                ordered[time_col].searchsorted(ordered[time_col].iloc[boundary])
+            )
+            if boundary == train_end:
+                train_end = first
+            else:
+                val_end = first
     train_df = ordered.iloc[:train_end].copy()
     val_df = ordered.iloc[train_end:val_end].copy()
     test_df = ordered.iloc[val_end:].copy()
@@ -59,27 +77,43 @@ def chronological_split(
 def select_threshold_on_validation(
     y_val: np.ndarray,
     y_prob_val: np.ndarray,
-    min_thr: float = 0.15,
-    max_thr: float = 0.85,
-    step: float = 0.01,
-) -> tuple[float, list[dict[str, float]]]:
-    """Select decision threshold strictly on validation predictions (never test)."""
-    y_arr = np.asarray(y_val).astype(int)
-    p_arr = np.asarray(y_prob_val).astype(float)
-    best_thr = 0.5
-    best_f1 = -1.0
-    sweep: list[dict[str, float]] = []
-
-    for thr in np.round(np.arange(min_thr, max_thr + 1e-9, step), 2):
-        preds = (p_arr >= thr).astype(int)
-        f1 = float(f1_score(y_arr, preds, zero_division=0))
-        prec = float(precision_score(y_arr, preds, zero_division=0))
-        rec = float(recall_score(y_arr, preds, zero_division=0))
-        sweep.append({"threshold": float(thr), "f1": f1, "precision": prec, "recall": rec})
-        if f1 > best_f1:
-            best_f1 = f1
-            best_thr = float(thr)
-    return best_thr, sweep
+    min_thr=0.01,
+    max_thr=0.99,
+    step=0.01,
+    minimum_specificity=0.70,
+    false_positive_cost=1.0,
+    false_negative_cost=5.0,
+):
+    y = np.asarray(y_val)
+    p = np.asarray(y_prob_val)
+    if set(y) != {0, 1} or not np.isfinite(p).all() or (p < 0).any() or (p > 1).any():
+        raise ValueError("Validation needs both classes and finite probabilities")
+    sweep = []
+    for thr in np.arange(min_thr, max_thr + 1e-9, step):
+        preds = p >= thr
+        tn, fp, fn, tp = map(int, confusion_matrix(y, preds, labels=[0, 1]).ravel())
+        specificity = tn / (tn + fp)
+        valid = bool(
+            preds.any()
+            and not preds.all()
+            and specificity >= minimum_specificity
+            and tp > 0
+        )
+        sweep.append(
+            dict(
+                threshold=float(thr),
+                specificity=specificity,
+                recall=tp / (tp + fn),
+                eligible=valid,
+                cost=fp * false_positive_cost + fn * false_negative_cost,
+            )
+        )
+    eligible = [x for x in sweep if x["eligible"]]
+    if not eligible:
+        raise ValueError("No non-degenerate threshold meets operational constraints")
+    return min(eligible, key=lambda x: (x["cost"], -x["specificity"]))[
+        "threshold"
+    ], sweep
 
 
 def compute_operator_metrics(
@@ -99,7 +133,11 @@ def compute_operator_metrics(
     report = classification_report(y_arr, y_pred, output_dict=True, zero_division=0)
 
     roc_auc = float(roc_auc_score(y_arr, p_arr)) if len(np.unique(y_arr)) > 1 else None
-    pr_auc = float(average_precision_score(y_arr, p_arr)) if len(np.unique(y_arr)) > 1 else None
+    pr_auc = (
+        float(average_precision_score(y_arr, p_arr))
+        if len(np.unique(y_arr)) > 1
+        else None
+    )
 
     false_alerts_per_op_hr: float | None = None
     if timestamps is not None and len(timestamps) >= 2:
@@ -116,11 +154,21 @@ def compute_operator_metrics(
 
     return {
         "threshold": float(threshold),
+        "specificity": float(tn / max(1, tn + fp)),
+        "recall": float(tp / max(1, tp + fn)),
+        "precision": float(tp / max(1, tp + fp)),
+        "balanced_accuracy": float((tn / max(1, tn + fp) + tp / max(1, tp + fn)) / 2),
+        "degenerate": len(set(y_pred)) < 2,
         "macro_f1": float(f1_score(y_arr, y_pred, average="macro", zero_division=0)),
         "binary_f1": float(f1_score(y_arr, y_pred, zero_division=0)),
         "roc_auc": roc_auc,
         "pr_auc": pr_auc,
-        "confusion_matrix": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
+        "confusion_matrix": {
+            "tn": int(tn),
+            "fp": int(fp),
+            "fn": int(fn),
+            "tp": int(tp),
+        },
         "per_class": {
             "0": report.get("0", {}),
             "1": report.get("1", {}),

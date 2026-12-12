@@ -15,3 +15,10 @@ jupyter>=1.0.0
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 httpx>=0.27.0
+
+SQLAlchemy>=2.0.36,<2.1
+alembic>=1.14,<2
+psycopg[binary]>=3.2,<4
+argon2-cffi>=21.3
+PyJWT>=2.10,<3
+redis>=5,<8

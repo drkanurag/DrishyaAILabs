@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from backend.core.database import get_conn
-from backend.core.security import get_current_actor, require_permission
+from backend.core.security import get_current_actor, require_permission, selected_site
 from backend.schemas.alarm import InvestigationRequest
 from backend.services.copilot_service import investigate_question
 
@@ -30,11 +30,15 @@ def create_investigation(
 
 
 @router.get("")
-def list_investigations(site_id: str = "sagd-demo-01") -> dict[str, Any]:
+def list_investigations(
+    site_id: str = Depends(selected_site),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM investigations WHERE site_id = ? ORDER BY created_at DESC LIMIT 25",
-            (site_id,),
+            "SELECT * FROM investigations WHERE site_id = :p0 ORDER BY created_at DESC LIMIT :p1 OFFSET :p2",
+            (site_id, limit, offset),
         ).fetchall()
     items = []
     for r in rows:
