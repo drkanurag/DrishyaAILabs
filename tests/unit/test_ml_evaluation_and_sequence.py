@@ -96,3 +96,43 @@ def test_deterministic_tag_registry() -> None:
     res = resolve_alarm_type("PI-204A")
     assert res["alarm_type"] == "Pressure"
     assert res["is_uncertain"] is False
+
+
+def test_operational_threshold_prevents_all_positive_collapse() -> None:
+    import pytest
+    from src.evaluation.temporal_evaluation import select_operational_threshold
+
+    y_true = np.array([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+    y_prob = np.array([0.2, 0.3, 0.4, 0.85, 0.6, 0.7, 0.75, 0.8, 0.9, 0.95])
+    best = select_operational_threshold(y_true, y_prob, minimum_specificity=0.75)
+    assert best["specificity"] >= 0.75
+    assert best["threshold"] > 0.40
+
+    # When all probabilities are >= 0.90, minimum_specificity=0.75 cannot be satisfied
+    with pytest.raises(ValueError, match="operational constraints"):
+        select_operational_threshold(y_true, np.full(10, 0.95), minimum_specificity=0.75)
+
+
+def test_flood_hysteresis_and_chattering_definition() -> None:
+    from backend.services.analytics import compute_chattering_tags, compute_flood_windows
+
+    base = pd.Timestamp("2026-01-01T23:55:00Z")
+    # 11 events on CONSOLE-A across midnight, plus 2 on CONSOLE-B
+    rows = [
+        {"tag_name": "PI-204A", "asset_id": "P-204", "console_id": "CONSOLE-A", "priority": "HIGH", "occurred_at_dt": base + pd.Timedelta(seconds=30 * i)}
+        for i in range(11)
+    ] + [
+        {"tag_name": "TI-1", "asset_id": "HX-1", "console_id": "CONSOLE-B", "priority": "LOW", "occurred_at_dt": base + pd.Timedelta(minutes=i)}
+        for i in range(2)
+    ]
+    df = pd.DataFrame(rows)
+    floods = compute_flood_windows(df, entry_threshold=10, exit_threshold=5)
+    assert len(floods) == 1
+    assert floods[0]["console_id"] == "CONSOLE-A"
+    assert floods[0]["alarm_count"] == 11
+
+    chatter = compute_chattering_tags(df, min_repeats_30m=3)
+    assert len(chatter) == 1
+    assert chatter[0]["total_events"] == 11
+    assert chatter[0]["repeated_occurrences"] == 10
+

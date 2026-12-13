@@ -1,4 +1,4 @@
-"""Canonical Pydantic schemas for alarm events, incidents, predictions, and governance."""
+"""Canonical Pydantic schemas for alarm events, auth, multi-site governance, incidents, predictions, and Copilot."""
 
 from __future__ import annotations
 
@@ -45,11 +45,14 @@ class IncidentUpdate(BaseModel):
     status: Literal["OPEN", "INVESTIGATING", "MITIGATED", "CLOSED"] | None = None
     assigned_to: str | None = None
     summary: str | None = None
+    root_cause_status: Literal["HYPOTHESIS", "CONFIRMED", "RULED_OUT"] | None = None
+    confirmed_root_cause: str | None = None
 
 
 class InvestigationRequest(BaseModel):
     site_id: str = "sagd-demo-01"
     question: str = Field(..., min_length=3, max_length=1000)
+    incident_id: str | None = None
 
 
 class FeedbackCreate(BaseModel):
@@ -94,9 +97,57 @@ class WhatIfSimulationRequest(BaseModel):
     suppress_chattering_window_minutes: int = Field(default=5, ge=0, le=60)
     min_on_delay_seconds: int = Field(default=10, ge=0, le=300)
     exclude_tags: list[str] = Field(default_factory=list)
+    group_by_asset: bool = False
+    response_strategy: Literal["STANDARD", "SUPPRESS_LOW", "ESCALATE_CRITICAL"] = "STANDARD"
     hours: int = Field(default=24, ge=1, le=720)
 
 
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=128)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=128)
+    reset_token: str = Field(..., min_length=8, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=256)
+
+
+class UserCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    role_name: Literal["operator", "engineer", "admin"] = "operator"
+    password: str = Field(..., min_length=8, max_length=256)
+    site_ids: list[str] = Field(default_factory=lambda: ["sagd-demo-01"])
+
+
+class UserUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=255)
+    role_name: Literal["operator", "engineer", "admin"] | None = None
+    is_active: bool | None = None
+    site_ids: list[str] | None = None
+    revoke_sessions: bool = False
+
+
+class SiteConfigUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=255)
+    flood_entry_threshold: int | None = Field(default=None, ge=3, le=100)
+    flood_exit_threshold: int | None = Field(default=None, ge=1, le=50)
+    chattering_min_repeats_30m: int | None = Field(default=None, ge=2, le=50)
+
+
+class ShiftHandoverApproveRequest(BaseModel):
+    report_id: str | None = None
+    shift_name: str = "Day Shift (06:00-14:00)"
+    hours: int = Field(default=8, ge=1, le=24)
+    approval_note: str | None = None

@@ -3,10 +3,12 @@
 import { Cpu, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 import type { ChatteringPrediction, NextAlarmPrediction } from "@/types/plant";
 
 export default function PredictiveIntelligencePage() {
+  const { activeSiteId } = useAuthSite();
   const [tagName, setTagName] = useState("PI-204A");
   const [assetId, setAssetId] = useState("P-204");
   const [chatteringRes, setChatteringRes] = useState<ChatteringPrediction | null>(null);
@@ -16,7 +18,7 @@ export default function PredictiveIntelligencePage() {
   const [fbMsg, setFbMsg] = useState("");
 
   const runChattering = async () => {
-    const res = await api.predictChattering(tagName, assetId, "CONSOLE-EVAP");
+    const res = await api.predictChattering(activeSiteId, tagName, assetId, "CONSOLE-EVAP");
     setChatteringRes(res);
   };
 
@@ -26,7 +28,7 @@ export default function PredictiveIntelligencePage() {
   };
 
   const sendFeedback = async (targetId: string, category: string) => {
-    await api.submitFeedback({
+    await api.submitFeedback(activeSiteId, {
       target_type: "PREDICTION",
       target_id: targetId,
       feedback_category: category,
@@ -126,7 +128,7 @@ export default function PredictiveIntelligencePage() {
           {seqRes && (
             <div className="mt-4 pt-4 border-t border-[var(--border)] space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <span>Most Likely Next: <strong className="text-sm text-[var(--primary)]">{seqRes.predicted_next_alarm_type}</strong></span>
+                <span>Most Likely Next: <strong className="text-sm text-[var(--primary)]">{seqRes.top_k[0]?.alarm_type ?? "N/A"}</strong></span>
                 <span className="text-[var(--text-secondary)]">Scope: {seqRes.scope_used}</span>
               </div>
               <div className="space-y-1.5">

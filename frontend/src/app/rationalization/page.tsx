@@ -3,9 +3,11 @@
 import { Check, ShieldAlert, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 
 export default function RationalizationPage() {
+  const { activeSiteId } = useAuthSite();
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
   const [tag, setTag] = useState("PI-204A");
   const [currPrio, setCurrPrio] = useState("HIGH");
@@ -13,16 +15,16 @@ export default function RationalizationPage() {
   const [justification, setJustification] = useState("");
   const [error, setError] = useState("");
 
-  const load = () => api.getRationalization().then((r) => setItems(r.items));
+  const load = () => api.getRationalization(activeSiteId).then((r) => setItems(r.items)).catch(() => setItems([]));
   useEffect(() => {
-    load();
-  }, []);
+    void load();
+  }, [activeSiteId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     try {
-      await api.proposeRationalization({
+      await api.proposeRationalization(activeSiteId, {
         tag_name: tag,
         current_priority: currPrio,
         proposed_priority: propPrio,

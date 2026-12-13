@@ -5,15 +5,17 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Bar, ComposedChart, Line, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 import type { BadActor } from "@/types/plant";
 
 export default function BadActorsPage() {
+  const { activeSiteId } = useAuthSite();
   const [actors, setActors] = useState<BadActor[]>([]);
 
   useEffect(() => {
-    api.getBadActors("sagd-demo-01", 24).then((r) => setActors(r.bad_actors));
-  }, []);
+    api.getBadActors(activeSiteId, 24).then((r) => setActors(r.bad_actors)).catch(() => setActors([]));
+  }, [activeSiteId]);
 
   return (
     <div className="space-y-6">
@@ -64,10 +66,10 @@ export default function BadActorsPage() {
                   <td className="py-2.5 pr-3">{a.asset_id || "—"}</td>
                   <td className="py-2.5 pr-3 tabular-nums">{a.occurrences}</td>
                   <td className="py-2.5 pr-3 tabular-nums">{a.volume_pct}%</td>
-                  <td className="py-2.5 pr-3 tabular-nums">{a.avg_recurrence_interval_min}</td>
+                  <td className="py-2.5 pr-3 tabular-nums">{a.avg_interval_minutes}</td>
                   <td className="py-2.5 pr-3">
-                    {a.flood_contributor ? (
-                      <span className="px-2 py-0.5 rounded bg-[rgba(240,93,112,0.14)] text-[#F05D70]">Yes</span>
+                    {a.repeat_ratio >= 0.5 ? (
+                      <span className="px-2 py-0.5 rounded bg-[rgba(240,93,112,0.14)] text-[#F05D70]">Yes ({(a.repeat_ratio * 100).toFixed(0)}%)</span>
                     ) : (
                       <span className="text-[var(--text-secondary)]">No</span>
                     )}

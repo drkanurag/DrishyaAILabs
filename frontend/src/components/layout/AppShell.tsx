@@ -3,17 +3,20 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Activity,
-  AlertTriangle,
   BarChart3,
+  Bell,
   Bot,
+  Boxes,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Cpu,
   FileText,
-  FlaskConical,
   GitBranch,
   History,
   LayoutDashboard,
+  LogIn,
+  LogOut,
   Menu,
   Radio,
   Search,
@@ -26,19 +29,24 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import { EnvironmentBadge } from "@/components/ui/StateComponents";
+import { useAuthSite } from "@/context/AuthSiteContext";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/alarms", label: "Live Alarm Feed", icon: Radio },
+  { href: "/alarms", label: "Live Alarms", icon: Radio },
   { href: "/floods", label: "Alarm Floods", icon: Activity },
   { href: "/bad-actors", label: "Bad Actors", icon: BarChart3 },
   { href: "/predictions", label: "Predictive Intelligence", icon: Cpu },
+  { href: "/digital-twin", label: "Digital Twin", icon: Boxes },
   { href: "/asset-graph", label: "Asset Graph", icon: GitBranch },
   { href: "/replay", label: "Incident Replay", icon: History },
   { href: "/copilot", label: "AI Copilot", icon: Bot },
-  { href: "/reports", label: "Shift Reports", icon: FileText },
+  { href: "/handover", label: "Shift Handover", icon: ClipboardCheck },
+  { href: "/reports", label: "Reports", icon: FileText },
   { href: "/rationalization", label: "Alarm Rationalization", icon: SlidersHorizontal },
   { href: "/models", label: "Model Performance", icon: ShieldCheck },
+  { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -46,16 +54,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const reduceMotion = useReducedMotion();
+  const { user, sites, activeSiteId, setActiveSiteId, unreadNotifications, logout } = useAuthSite();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
-  const [role, setRole] = useState("engineer");
-
-  useEffect(() => {
-    const saved = localStorage.getItem("drishya_role");
-    if (saved) setRole(saved);
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -70,14 +73,17 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const handleRoleChange = (nextRole: string) => {
-    setRole(nextRole);
-    localStorage.setItem("drishya_role", nextRole);
-  };
+  if (pathname === "/login") {
+    return <div className="min-h-screen bg-[var(--background)] text-[var(--text-primary)] ambient-bg">{children}</div>;
+  }
 
-  const filteredNav = NAV_ITEMS.filter((item) =>
-    item.label.toLowerCase().includes(cmdQuery.toLowerCase())
-  );
+  const activeSite = sites.find((s) => s.site_id === activeSiteId);
+  const filteredNav = NAV_ITEMS.filter((item) => item.label.toLowerCase().includes(cmdQuery.toLowerCase()));
+
+  const handleLogout = async () => {
+    await logout();
+    router.push("/login");
+  };
 
   return (
     <div className="min-h-screen flex bg-[var(--background)] text-[var(--text-primary)] ambient-bg">
@@ -116,28 +122,30 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
                   active
-                    ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] border border-[rgba(24,215,203,0.3)] font-medium"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)]/60"
+                    ? "bg-[var(--primary)]/15 text-[var(--primary)] border border-[var(--primary)]/30 font-medium"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)]"
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {!collapsed && item.href === "/notifications" && unreadNotifications > 0 ? (
+                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-rose-500/20 text-rose-300 font-semibold">
+                    {unreadNotifications}
+                  </span>
+                ) : null}
               </Link>
             );
           })}
         </nav>
 
         {!collapsed && (
-          <div className="p-3 m-3 rounded-xl border border-[rgba(255,181,71,0.3)] bg-[rgba(255,181,71,0.08)]">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--warning)]">
-              <FlaskConical className="w-3.5 h-3.5" />
-              SIMULATION ENVIRONMENT
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-              Demonstrating synthetic &amp; replay plant data. Not connected to live DCS/PLC.
-            </p>
+          <div className="p-3 border-t border-[var(--border)] text-[11px] text-[var(--text-secondary)] space-y-1">
+            <div className="font-semibold text-[var(--text-primary)]">Drishya Platform v3.0</div>
+            <div>SQLAlchemy + RBAC + Grounded RAG</div>
           </div>
         )}
       </motion.aside>
@@ -149,16 +157,23 @@ export function AppShell({ children }: { children: ReactNode }) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/70 lg:hidden flex"
+            className="fixed inset-0 z-50 lg:hidden bg-black/60 backdrop-blur-sm"
+            onClick={() => setMobileOpen(false)}
           >
-            <div className="w-72 bg-[#08131F] h-full border-r border-[var(--border)] p-4 flex flex-col">
-              <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
-                <span className="text-sm font-bold text-[var(--primary)]">DRISHYA PLANT INTELLIGENCE</span>
-                <button onClick={() => setMobileOpen(false)} aria-label="Close navigation">
+            <motion.aside
+              initial={{ x: -260 }}
+              animate={{ x: 0 }}
+              exit={{ x: -260 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-64 h-full bg-[#08131F] border-r border-[var(--border)] p-4 flex flex-col"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <span className="text-sm font-bold text-[var(--primary)]">DRISHYA AI LABS</span>
+                <button onClick={() => setMobileOpen(false)} aria-label="Close drawer">
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav className="flex-1 overflow-y-auto py-3 space-y-1">
+              <nav className="flex-1 overflow-y-auto space-y-1">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const active = pathname === item.href;
@@ -167,10 +182,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                       key={item.href}
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm ${
-                        active
-                          ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] font-medium"
-                          : "text-[var(--text-secondary)]"
+                      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${
+                        active ? "bg-[var(--primary)]/15 text-[var(--primary)]" : "text-[var(--text-secondary)]"
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -179,14 +192,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   );
                 })}
               </nav>
-            </div>
+            </motion.aside>
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar */}
         <header className="h-16 border-b border-[var(--border)] bg-[#08131F]/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -196,41 +208,77 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs font-medium">
-              <span className="w-2 h-2 rounded-full bg-[var(--primary)]" />
-              <span>SAGD Demo Plant</span>
-            </div>
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[rgba(240,93,112,0.12)] border border-[rgba(240,93,112,0.35)] text-[11px] font-semibold text-[#F05D70]">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>SIMULATION DATA</span>
-            </div>
+
+            <select
+              aria-label="Select plant site"
+              value={activeSiteId}
+              onChange={(e) => setActiveSiteId(e.target.value)}
+              className="bg-[var(--surface-elevated)] border border-[var(--border)] rounded-lg px-3 py-1.5 text-xs font-medium max-w-[240px]"
+            >
+              {sites.length ? (
+                sites.map((s) => (
+                  <option key={s.site_id} value={s.site_id}>
+                    {s.name} ({s.site_id})
+                  </option>
+                ))
+              ) : (
+                <option value="sagd-demo-01">SAGD Demo Plant (sagd-demo-01)</option>
+              )}
+            </select>
+
+            <EnvironmentBadge environment={activeSite?.environment || "SIMULATION"} />
           </div>
 
           <div className="flex items-center gap-2.5">
             <button
               onClick={() => setCmdOpen(true)}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Search className="w-3.5 h-3.5" />
-              <span>Search or jump to module...</span>
-              <kbd className="px-1.5 py-0.5 text-[10px] rounded bg-[var(--surface-elevated)] border border-[var(--border)]">
-                Ctrl K
-              </kbd>
+              <span>Command</span>
+              <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-black/30">Ctrl+K</kbd>
             </button>
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
-              <User className="w-3.5 h-3.5 text-[var(--primary)]" />
-              <select
-                aria-label="Active role"
-                value={role}
-                onChange={(e) => handleRoleChange(e.target.value)}
-                className="bg-transparent text-xs text-[var(--text-primary)] focus:outline-none cursor-pointer"
+            <Link
+              href="/notifications"
+              className="relative p-2 rounded-lg hover:bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
+              aria-label="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifications > 0 ? (
+                <span className="absolute -top-0.5 -right-0.5 h-4 min-w-[16px] px-1 rounded-full bg-rose-500 text-white text-[10px] flex items-center justify-center font-bold">
+                  {unreadNotifications}
+                </span>
+              ) : null}
+            </Link>
+
+            {user ? (
+              <div className="flex items-center gap-2 pl-2 border-l border-[var(--border)]">
+                <div className="hidden md:flex items-center gap-1.5 text-xs">
+                  <User className="w-3.5 h-3.5 text-[var(--primary)]" />
+                  <span className="font-medium">{user.username}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] uppercase font-semibold">
+                    {user.role}
+                  </span>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs hover:bg-[var(--surface-elevated)]"
+                  title="Sign out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Logout</span>
+                </button>
+              </div>
+            ) : (
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[#07111B] text-xs font-semibold hover:opacity-90"
               >
-                <option value="operator" className="bg-[#0D1B28]">Operator</option>
-                <option value="engineer" className="bg-[#0D1B28]">Engineer</option>
-                <option value="admin" className="bg-[#0D1B28]">Admin</option>
-              </select>
-            </div>
+                <LogIn className="w-3.5 h-3.5" />
+                Sign In
+              </Link>
+            )}
           </div>
         </header>
 
@@ -244,28 +292,25 @@ export function AppShell({ children }: { children: ReactNode }) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-start justify-center pt-24 px-4"
             onClick={() => setCmdOpen(false)}
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-24 px-4"
           >
             <motion.div
-              initial={reduceMotion ? false : { opacity: 0, scale: 0.97, y: -8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97 }}
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.96, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg glass-card rounded-2xl overflow-hidden"
+              className="w-full max-w-lg glass-card rounded-xl overflow-hidden"
             >
-              <div className="flex items-center gap-3 px-4 py-3 border-b border-[var(--border)]">
-                <Search className="w-4 h-4 text-[var(--primary)]" />
+              <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--border)]">
+                <Search className="w-4 h-4 text-[var(--text-secondary)]" />
                 <input
                   autoFocus
                   value={cmdQuery}
                   onChange={(e) => setCmdQuery(e.target.value)}
-                  placeholder="Jump to module (e.g., Copilot, Floods, Graph, Replay)..."
-                  className="w-full bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
+                  placeholder="Jump to module..."
+                  className="w-full bg-transparent text-sm outline-none"
                 />
-                <button onClick={() => setCmdOpen(false)} className="text-xs text-[var(--text-secondary)]">
-                  ESC
-                </button>
               </div>
               <div className="max-h-72 overflow-y-auto p-2 space-y-1">
                 {filteredNav.map((item) => {
@@ -278,7 +323,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         setCmdOpen(false);
                         setCmdQuery("");
                       }}
-                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left hover:bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-left hover:bg-[var(--surface-elevated)]"
                     >
                       <Icon className="w-4 h-4 text-[var(--primary)]" />
                       <span>{item.label}</span>

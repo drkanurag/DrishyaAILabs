@@ -3,10 +3,12 @@
 import { FlaskConical, History, Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 import type { AlarmEvent } from "@/types/plant";
 
 export default function IncidentReplayPage() {
+  const { activeSiteId } = useAuthSite();
   const [events, setEvents] = useState<AlarmEvent[]>([]);
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -18,12 +20,12 @@ export default function IncidentReplayPage() {
   const [whatIfResult, setWhatIfResult] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
-    api.getEvents({ site_id: "sagd-demo-01", limit: 60 }).then((r) => {
+    api.getEvents({ site_id: activeSiteId, limit: 60 }).then((r) => {
       const chronological = [...r.items].reverse();
       setEvents(chronological);
       setCursor(Math.min(5, chronological.length));
-    });
-  }, []);
+    }).catch(() => {});
+  }, [activeSiteId]);
 
   useEffect(() => {
     if (!playing || cursor >= events.length) return;
@@ -34,7 +36,7 @@ export default function IncidentReplayPage() {
   }, [playing, cursor, events.length, speedMs]);
 
   const runSimulation = async () => {
-    const res = await api.runWhatIf({
+    const res = await api.runWhatIf(activeSiteId, {
       suppress_chattering_window_minutes: windowMin,
       min_on_delay_seconds: onDelaySec,
       exclude_tags: [],
