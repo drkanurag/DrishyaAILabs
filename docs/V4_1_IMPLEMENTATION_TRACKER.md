@@ -13,7 +13,7 @@
 | Diagnose and fix 390 px horizontal overflow | Complete | The overview's alarm table is 620 px wide. Its table container scrolls horizontally. Constrained the shell flex children and clipped root-level overflow. |
 | Add responsive regression coverage and useful overflow diagnostics | Complete | The existing browser journey now reports viewport, root and offending elements on failure. A fresh 390 px Chrome journey passed. |
 | Main branch protection | Blocked pending repository permissions | Inspect available repository settings before claiming protection. |
-| Point in time receipt-time filtering | In progress | Prediction lookup currently filters by occurred_at but does not yet bound received_at for historical cutoffs. |
+| Point in time receipt-time filtering | Complete for chattering history | Prediction lookup now excludes records received after its historical cutoff and uses stable timestamp and event ordering. A regression with 10:00 occurrence, 10:20 receipt and 10:10 cutoff passed. Other model training and evaluation ingestion paths still need a full point in time audit. |
 
 ## Reliability and product scope
 
@@ -27,6 +27,13 @@
 | Data quality, evidence, episodes and incident fingerprinting | Not started | Only report source-backed fields. Similarity must not be presented as risk probability or cause. |
 | Calendars, replay, graph, Twin, workload and business value | Not started | Mark observed, scenario and verified outcomes separately. |
 | Accessibility, OpenAPI, SSE, performance and observability | Not started | Verify claims with executed checks and representative fixtures. |
+
+## Engineering coordination and references
+
+- `AGENTS.md` records the reviewed, minimal Karpathy-inspired coding and review rules for agents working in the repository.
+- `docs/ENGINEERING_REFERENCES.md` records the exact shallow-clone revisions and decisions for free-for-dev, Karpathy skills and Paperclip.
+- Paperclip remains uninstalled because no approved isolated agent runtime, permission boundary or spend budget is configured. No external agent execution was started.
+- Pull request 5 is the review vehicle for the mobile fix. The initial CI run passed all three jobs. Subsequent commits for the point in time correction and references require a fresh run before merge.
 
 ## Completion evidence
 
