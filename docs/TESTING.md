@@ -1,6 +1,12 @@
 # Verification record
 
-## Evidence
+## Verification branch
+
+On Windows with Python 3.13 and the local licensed workbook, 40 tests passed with 59% statement coverage across backend and src. One Starlette TestClient deprecation warning remained. The first run of the new support checks failed two sequence tests because Pressure had zero observations. The API now maps that legacy input to Pressure_Alarm and rejects unsupported categories. A missing JSX delimiter was corrected before the production build. TypeScript, ESLint, four Vitest cases and the production npm audit passed. The earlier PostCSS audit findings cleared after dependency resolution was pinned.
+
+Docker Desktop built both application images, started all four services and retained 32 records from Alembic 0001 to 0002. A second PostgreSQL database passed the legacy upgrade rehearsal. A transaction attempting an empty audit update was rejected. Redis returned PONG. Authenticated stream replay delivered three inserted records in order. Installed Chrome passed the extended Playwright journey including version selection, rollback and global search. The bundled Windows headless shell could not launch. Use DRISHYA_BROWSER=chrome for the installed browser. The hosted workflow uses bundled Chromium. The deployment job captures the simulation without exporting credentials. A stricter capture check then exposed proxy compression delaying events. The stream now requests identity encoding and forbids transformation. The browser must receive the connected event on each route.
+
+## Previous branch evidence
 
 The [integrated run at 2798231](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49030148516) passed all three jobs. Later branch revisions also check independent proposal review, historical citations and additional browser routes. Check the [branch runs](https://github.com/drkanurag/DrishyaAILabs/actions/workflows/ci.yml?query=branch%3Afeat%2Fdrishya-intelligence-transformation) for the result tied to the exact revision.
 
@@ -19,8 +25,8 @@ The [integrated run at 2798231](https://github.com/drkanurag/DrishyaAILabs/actio
 
 1. Follow [deployment](DEPLOYMENT.md) and install pytest and pytest-cov. Use an isolated environment without a configured operational test database. Run `python -m pytest --cov=backend --cov=src tests/test_temporal_features.py tests/unit tests/integration -v`.
 2. With the licensed workbook available locally in `data/IM009B-XLS-ENG.xlsx`, run `python -m pytest -q`. CI excludes the eight tests in `tests/test_sagd_pipeline.py` because the workbook is private. Local checks cover dimensions, case counts, leakage, saved models, Markov reconciliation and orientation, charts and notebook outputs.
-3. Inside `frontend`, run `npm ci`, `npm install --no-save eslint@10 @typescript-eslint/parser@8`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. The extra lint tools are installed explicitly by CI.
-4. Use a new local simulation with the demo password exported in the test process environment. In `frontend` run `npm install --no-save @playwright/test@1`, `npx playwright install chromium` and `npm run e2e`. This changes simulation records, creates QA-EMPTY and writes PNGs under `frontend/screens`. Run only against an isolated, freshly seeded instance at 127.0.0.1:3000.
+3. Inside `frontend`, run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
+4. Use a new local simulation with the demo password exported in the test process environment. In `frontend` run `npx playwright install chromium` and `npm run e2e`. This changes simulation records, creates QA-EMPTY and writes PNGs under `frontend/screens`. Run only against an isolated, freshly seeded instance at 127.0.0.1:3000.
 5. The [workflow](../.github/workflows/ci.yml) shows the two container-only checks. The legacy upgrade test requires its own second database. The stream test creates three additional events.
 
 ## Performance measurements
@@ -29,8 +35,8 @@ Run `python -m tests.benchmark_api` where the local tests directory resolves as 
 
 | Request | Median | p95 | Requested target |
 | --- | ---: | ---: | ---: |
-| 24-hour overview | 15.12 ms | 17.94 ms | 500 ms |
-| Events, limit 50 | 3.97 ms | 4.80 ms | 1,000 ms |
+| 24-hour overview | 13.26 ms | 18.06 ms | 500 ms |
+| Events, limit 50 | 3.86 ms | 5.25 ms | 1,000 ms |
 
 Both samples fall below the targets on this small fixture. Production latency and capacity remain unverified.
 
@@ -38,4 +44,4 @@ Both samples fall below the targets on this small fixture. Production latency an
 
 - The first hosted frontend lint failed on an obsolete suppression in AnimatedCounter. Replacing stateful animation bookkeeping with a ref cleared it. The initial browser run matched Next's route announcer as an application alert. A subsequent run found a hidden chart tooltip. Both assertions were scoped to the intended visible content. [First run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49028648082) and [second run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49029156087).
 - A 401 on the signed-out profile request and the deliberate one-request 503 in the browser test are expected. The latter checks retry behavior.
-- Local Docker and loopback browser access were unavailable during this work. Hosted Compose and Chromium supplied the integration evidence. No end-to-end industrial adapter, remote RAG service, real plant data, long-duration failover, several concurrent workers, visual comparison in multiple browsers or production restore was tested. Screenshots are automated captures. No manual pixel review is claimed.
+- Hosted and local simulation tests exercise the Docker network. No end-to-end industrial adapter, remote RAG service, real plant data, long-duration failover, several concurrent workers, visual comparison in multiple browsers or production restore was tested. Screenshots are automated captures. The desktop and mobile overview and Twin were reviewed locally.

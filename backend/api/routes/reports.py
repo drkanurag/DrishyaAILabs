@@ -183,7 +183,7 @@ def review_rationalization_request(
                 status_code=404, detail="Rationalization request not found"
             )
         if row["engineer"] == actor["username"]:
-            raise HTTPException(409, "Another administrator must review this proposal")
+            raise HTTPException(409, "An independent reviewer is required")
         if review.status not in {
             "PENDING_REVIEW": {"APPROVED", "REJECTED"},
             "APPROVED": {"IMPLEMENTED_MANUALLY"},

@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
-import os
+import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 
+TEST_PASSWORD = secrets.token_urlsafe(24)
+
+
 def _make_client(tmp_path: Path) -> TestClient:
     from backend.app.config import settings
 
-    settings.DATABASE_URL = os.getenv(
-        "TEST_DATABASE_URL", f"sqlite:///{tmp_path / 'test_drishya.db'}"
-    )
+    settings.DATABASE_URL = f"sqlite:///{tmp_path / 'test_drishya.db'}"
+    settings.REDIS_URL = None
     settings.ENVIRONMENT = "SIMULATION"
     settings.SEED = True
-    settings.DEMO_PASSWORD = "only-in-this-test"
+    settings.DEMO_PASSWORD = TEST_PASSWORD
     from backend.app.main import app
 
     return TestClient(app)
@@ -29,7 +31,7 @@ def login(client, role):
     assert (
         client.post(
             "/api/v1/auth/login",
-            json={"username": role, "password": "only-in-this-test"},
+            json={"username": role, "password": TEST_PASSWORD},
         ).status_code
         == 200
     )

@@ -11,8 +11,9 @@ import pandas as pd
 from backend.core.database import get_conn
 
 
-def _load_events_df(site_id: str, hours: int = 24) -> pd.DataFrame:
-    cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
+    end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = (end - timedelta(hours=hours)).isoformat()
     with get_conn() as conn:
         rows = conn.execute(
             """SELECT event_id, source_event_id, site_id, asset_id, console_id, tag_name,
@@ -21,7 +22,7 @@ def _load_events_df(site_id: str, hours: int = 24) -> pd.DataFrame:
                FROM alarm_events
                WHERE site_id = :p0 AND occurred_at >= :p1 AND occurred_at <= :p2
                ORDER BY occurred_at ASC, received_at ASC, event_id ASC""",
-            (site_id, cutoff, datetime.now(timezone.utc).isoformat()),
+            (site_id, cutoff, end.isoformat()),
         ).fetchall()
     if not rows:
         return pd.DataFrame()
@@ -315,6 +316,19 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
                 ),
             )
         }
+        changes = {}
+        import json
+
+        for r in db.execute(
+            "SELECT tag_name,revision_history FROM rationalization_requests WHERE site_id=:p0 AND status='IMPLEMENTED_MANUALLY'",
+            (site_id,),
+        ):
+            for revision in json.loads(r["revision_history"] or "[]"):
+                if revision.get("action") == "IMPLEMENTED_MANUALLY":
+                    timestamp = pd.to_datetime(revision["timestamp"], utc=True)
+                    changes[r["tag_name"]] = max(
+                        timestamp, changes.get(r["tag_name"], timestamp)
+                    )
     observed = {}
     for name, g in df.groupby("tag_name"):
         start = None
@@ -363,6 +377,9 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
                 "flood_contributor": tag in flood_tags,
                 "previous": previous.get(tag, 0),
                 "closed_minutes": observed[tag],
+                "since_implementation": int((g.occurred_at_dt > changes[tag]).sum())
+                if tag in changes
+                else None,
                 "high_priority_count": int(
                     g["priority"]
                     .fillna("")
@@ -386,8 +403,13 @@ def simulate_what_if(
     min_on_delay_seconds: int,
     exclude_tags: list[str],
     hours: int,
+    group_seconds=0,
+    baseline_seconds=None,
+    proposed_seconds=None,
+    end=None,
 ) -> dict[str, Any]:
-    df = _load_events_df(site_id, hours=hours)
+    end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    df = _load_events_df(site_id, hours=hours, end=end)
     if df.empty:
         return {
             "is_simulation": True,
@@ -418,6 +440,26 @@ def simulate_what_if(
                 last_seen[tag] = ts
         sim_df = sim_df.loc[kept_indices]
 
+    before_group = len(sim_df)
+    if group_seconds:
+        # Preserve priority boundaries and unassigned assets. Count the first annunciation of each group.
+        group_starts = {}
+        keep = []
+        for r in sim_df.itertuples():
+            key = (r.console_id, r.asset_id, r.priority)
+            if (
+                not r.asset_id
+                or not r.console_id
+                or key not in group_starts
+                or (r.occurred_at_dt - group_starts[key]).total_seconds()
+                >= group_seconds
+            ):
+                keep.append(r.Index)
+                group_starts[key] = r.occurred_at_dt
+        sim_df = sim_df.loc[keep]
+    config = policies(site_id)
+    before = compute_flood_windows(df, configuration=config, as_of=end)
+    after = compute_flood_windows(sim_df, configuration=config, as_of=end)
     sim_count = int(len(sim_df))
     reduction = round(
         ((baseline_count - sim_count) / max(baseline_count, 1)) * 100.0, 1
@@ -428,6 +470,14 @@ def simulate_what_if(
         "baseline_events": baseline_count,
         "simulated_events": sim_count,
         "events_suppressed": baseline_count - sim_count,
+        "grouped": before_group - sim_count,
+        "handling_minutes_before": round(baseline_count * baseline_seconds / 60, 2)
+        if baseline_seconds
+        else None,
+        "handling_minutes_after": round(sim_count * proposed_seconds / 60, 2)
+        if proposed_seconds
+        else None,
+        "period_end": end.isoformat(),
         "reduction_pct": reduction,
         "priorities_before": dict(Counter(df.priority)),
         "priorities_after": dict(Counter(sim_df.priority)),
@@ -435,12 +485,10 @@ def simulate_what_if(
         - df.tag_name.nunique()
         - sim_count
         + sim_df.tag_name.nunique(),
-        "minutes_before": sum(f["duration_minutes"] for f in site_floods(df, site_id)),
-        "minutes_after": sum(
-            f["duration_minutes"] for f in site_floods(sim_df, site_id)
-        ),
-        "baseline_floods": len(site_floods(df, site_id)),
-        "simulated_floods": len(site_floods(sim_df, site_id)),
+        "minutes_before": sum(f["duration_minutes"] for f in before),
+        "minutes_after": sum(f["duration_minutes"] for f in after),
+        "baseline_floods": len(before),
+        "simulated_floods": len(after),
     }
 
 

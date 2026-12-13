@@ -223,3 +223,81 @@ def manage(req: Account, actor=Depends(permission("write:all"))):
             {"reset": bool(req.password), "active": req.active, "role": req.role},
         )
     return {"status": "saved"}
+
+
+class ReviewPolicy(BaseModel):
+    engineer_review: bool
+
+
+@router.post("/review-policy")
+def set_review_policy(req: ReviewPolicy, actor=Depends(permission("write:all"))):
+    with get_conn() as db:
+        db.execute(
+            """INSERT INTO site_controls(site_id,engineer_review) VALUES(:p0,:p1)
+            ON CONFLICT(site_id) DO UPDATE SET engineer_review=excluded.engineer_review""",
+            (actor["site_id"], int(req.engineer_review)),
+        )
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "REVIEW_POLICY",
+            "site",
+            actor["site_id"],
+            req.model_dump(),
+        )
+    return req
+
+
+class Access(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    target_site: str = Field(min_length=1, max_length=64)
+    role: Literal["operator", "engineer", "admin", "revoke"]
+
+
+@router.post("/membership")
+def membership(req: Access, actor=Depends(permission("write:all"))):
+    """Admins may delegate only between two sites they administer."""
+    source = actor["site_id"]
+    if req.target_site == source or req.username == actor["username"]:
+        raise HTTPException(409, "Choose a different site and another account")
+    with get_conn() as db:
+        target = db.execute(
+            "SELECT 1 FROM memberships WHERE user_id=:p0 AND site_id=:p1 AND role_name='admin'",
+            (actor["user_id"], req.target_site),
+        ).fetchone()
+        user = db.execute(
+            "SELECT u.user_id FROM users u JOIN memberships m ON u.user_id=m.user_id WHERE m.site_id=:p0 AND u.username=:p1",
+            (source, req.username),
+        ).fetchone()
+        if not target or not user:
+            raise HTTPException(
+                403, "Both site administration and source membership required"
+            )
+        uid = user["user_id"]
+        if req.role == "revoke":
+            db.execute(
+                "DELETE FROM memberships WHERE site_id=:p0 AND user_id=:p1",
+                (req.target_site, uid),
+            )
+        else:
+            db.execute(
+                """INSERT INTO memberships(user_id,site_id,role_name) VALUES (:p0,:p1,:p2)
+                ON CONFLICT(user_id,site_id) DO UPDATE SET role_name=excluded.role_name""",
+                (uid, req.target_site, req.role),
+            )
+        db.execute(
+            "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0", (uid,)
+        )
+        for site in (source, req.target_site):
+            record_audit(
+                db,
+                actor["username"],
+                actor["role"],
+                "MEMBERSHIP_CHANGED",
+                "user",
+                uid,
+                {"role": req.role, "target_site": req.target_site},
+                site,
+            )
+    return {"status": "saved"}

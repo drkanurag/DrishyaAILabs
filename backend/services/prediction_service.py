@@ -31,6 +31,27 @@ def get_model_registry() -> dict[str, Any]:
                 else path.read_bytes()
             ).hexdigest() == m.get("artifact_sha256")
             m["dataset_available"] = (ROOT_DIR / m["training_dataset"]).is_file()
+            m["dataset_verified"] = m["dataset_available"] and hashlib.sha256(
+                (ROOT_DIR / m["training_dataset"]).read_text(encoding="utf8").encode()
+            ).hexdigest() == m.get("dataset_sha256")
+            if (
+                m["model_name"] == "next_alarm_markov_sequence"
+                and m["artifact_verified"]
+            ):
+                try:
+                    obj = json.loads(path.read_text())
+                    m["artifact_verified"] = (
+                        m["feature_schema"] == ["alarm_type", "asset_id", "occurred_at"]
+                        and obj["model_version"] == m["model_version"]
+                        and all(
+                            set(row) == set(obj["states"])
+                            and all(0 <= p <= 1 for p in row.values())
+                            and abs(sum(row.values()) - 1) < 1e-6
+                            for row in obj["plant_probability_matrix"].values()
+                        )
+                    )
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    m["artifact_verified"] = False
             m["operational"] = False
         return data
     return {
@@ -147,25 +168,65 @@ def predict_chattering_for_tag(
     }
 
 
+def sequence_history(site):
+    with get_conn() as db:
+        return [
+            dict(r)
+            for r in db.execute(
+                """SELECT c.id,c.actor,c.reason,c.created_at,m.version FROM model_choices c
+        LEFT JOIN model_registry m ON m.model_id=c.model_id AND m.site_id=c.site_id
+        WHERE c.site_id=:p0 ORDER BY c.id DESC LIMIT 50""",
+                (site,),
+            )
+        ]
+
+
+def selected_version(site):
+    from backend.app.config import settings
+
+    if settings.ENVIRONMENT != "SIMULATION":
+        return None
+    history = sequence_history(site)
+    return history[0]["version"] if history else "2.0.0"
+
+
 def predict_next_alarm(
     current_alarm_type: str, asset_id: str | None = None, top_k: int = 3
 ) -> dict[str, Any]:
     from fastapi import HTTPException
 
+    from backend.core.database import current_site
+
+    version = selected_version(current_site.get())
+    if not version:
+        raise HTTPException(
+            409, "Experimental sequence estimates disabled for this site"
+        )
     record = next(
         (
             m
             for m in get_model_registry()["models"]
             if m["model_name"] == "next_alarm_markov_sequence"
+            and m["model_version"] == version
+            and m["deployment_status"] == "EXPERIMENTAL"
         ),
         None,
     )
-    if not record or not record["artifact_verified"]:
+    if not record or not record["artifact_verified"] or not record["dataset_verified"]:
         raise HTTPException(503, "Sequence artifact unavailable or unverified")
     svc = SequenceModelService(ROOT_DIR / record["artifact_path"])
-    return svc.predict_next(
-        current_alarm_type=current_alarm_type, asset_id=asset_id, top_k=top_k
+    # Legacy pressure category maps directly to the dataset's Pressure_Alarm label.
+    category = (
+        "Pressure_Alarm" if current_alarm_type == "Pressure" else current_alarm_type
     )
+    result = svc.predict_next(
+        current_alarm_type=category, asset_id=asset_id, top_k=top_k
+    )
+
+    result["requested_alarm_type"] = current_alarm_type
+    if not result["support_sufficient"]:
+        raise ValueError("Insufficient transition support")
+    return result
 
 
 def get_drift_status(site_id: str) -> dict[str, Any]:

@@ -118,7 +118,7 @@ def resolve_actor(token, site=None):
         sites = [
             dict(r)
             for r in db.execute(
-                "SELECT s.site_id,s.name,s.environment,m.role_name AS role FROM memberships m JOIN sites s ON s.site_id=m.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
+                "SELECT s.site_id,s.name,s.environment,m.role_name AS role,COALESCE(c.engineer_review,0) AS engineer_review FROM memberships m JOIN sites s ON s.site_id=m.site_id LEFT JOIN site_controls c ON c.site_id=s.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
                 (user["user_id"],),
             )
         ]
@@ -132,6 +132,7 @@ def resolve_actor(token, site=None):
         role=selected["role"],
         site_id=selected["site_id"],
         sites=sites,
+        engineer_review=bool(selected["engineer_review"]),
         expires=payload["exp"],
     )
 
@@ -145,6 +146,12 @@ def selected_site(actor=Depends(get_current_actor)):
 
 
 def require_permission(actor, permission):
+    if (
+        permission == "approve:rationalization"
+        and actor["role"] == "engineer"
+        and actor.get("engineer_review")
+    ):
+        return
     allowed = ROLE_PERMISSIONS.get(actor["role"], set())
     if permission not in allowed and "write:all" not in allowed:
         raise HTTPException(403, "Insufficient permissions")

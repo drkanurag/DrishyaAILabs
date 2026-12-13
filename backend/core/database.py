@@ -14,7 +14,8 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import StaticPool
 
 from backend.app.config import ROOT_DIR, settings
-from database.schema_v1 import upgrade_schema
+from alembic import command
+from alembic.config import Config
 
 current_site = ContextVar("site", default=None)
 
@@ -71,21 +72,15 @@ def get_conn():
 def init_database():
     settings.validate()
     engine = database_engine(settings.DATABASE_URL)
-    if engine.dialect.name == "sqlite":
-        with engine.begin() as conn:
-            upgrade_schema(conn)
-    else:
-        from alembic import command
-        from alembic.config import Config
-
-        config = Config()
-        config.set_main_option(
-            "script_location", str(ROOT_DIR / "database" / "alembic")
-        )
-        with engine.begin() as conn:
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "database" / "alembic"))
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
             conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))
-            config.attributes["connection"] = conn
-            command.upgrade(config, "head")
+        else:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
     if settings.SEED:
         with get_conn() as conn:
             if engine.dialect.name == "postgresql":

@@ -37,7 +37,7 @@ import type { AlarmEvent, BadActor, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
   CRITICAL: "#F05D70",
-  HIGH: "#F05D70",
+  HIGH: "#FF875F",
   MEDIUM: "#FFB547",
   LOW: "#18D7CB",
 };
@@ -69,6 +69,10 @@ export default function OverviewPage() {
 
   useEffect(() => {
     loadData();
+    const refresh=()=>{void loadData()};
+    window.addEventListener("alarm-update",refresh);
+    const timer=setInterval(refresh,60000);
+    return ()=>{clearInterval(timer);window.removeEventListener("alarm-update",refresh)};
   }, [loadData]);
 
   const handleSimulateBurst = async () => {
@@ -279,14 +283,14 @@ export default function OverviewPage() {
                     fontSize: 12,
                   }}
                 />
-                <Area
+                <Area isAnimationActive={!reduceMotion} animationDuration={350}
                   type="monotone"
                   dataKey="total"
                   stroke="#18D7CB"
                   fill="url(#gradLow)"
                   strokeWidth={2}
                 />
-                <Area
+                <Area isAnimationActive={!reduceMotion} animationDuration={350}
                   type="monotone"
                   dataKey="high"
                   stroke="#F05D70"
@@ -308,7 +312,7 @@ export default function OverviewPage() {
           <div className="h-44">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie
+                <Pie isAnimationActive={!reduceMotion} animationDuration={350}
                   data={pieData}
                   dataKey="value"
                   nameKey="name"
@@ -485,7 +489,7 @@ export default function OverviewPage() {
               <div className="flex items-center gap-2">
                 <Bot className="w-4 h-4 text-[var(--primary)]" />
                 <h2 className="text-sm font-semibold">
-                  AI Investigation Summary
+                  Recurring alarm summary
                 </h2>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[#36A9F5]">

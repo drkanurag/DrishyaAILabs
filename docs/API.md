@@ -50,3 +50,14 @@ with httpx.Client(base_url="http://127.0.0.1:3000/api/v1/", timeout=15) as clien
 Use the [event dictionary](DATA_DICTIONARY.md). Send the same site in the body and query. Duplicate source IDs return DUPLICATE_IGNORED with the original ID. An invalid event can return 422 with a quarantine ID. Rejected payloads store validation metadata and source. CSV imports are per-row transactions, so repeat a partial upload with the same source IDs.
 
 401 requires sign-in. For 403 check CSRF, origin, role and membership. A 404 can indicate an out-of-scope object. Reload on 409 before making a new decision. Split large requests on 413. Inspect 422 validation details. Back off on 429 and check readiness on 503. Do not blindly retry writes. Use the X-Request-ID response header when reporting errors.
+
+## Additional routes under /api/v1
+
+| Method and route | Contract |
+| --- | --- |
+| GET search?q=... | Match authorized asset names, incident titles and tags. Requires 2 to 80 characters and returns up to 12 rows. |
+| POST auth/review-policy | Site admin sets the boolean engineer_review. Self-review is always prohibited. |
+| POST auth/membership | Provide username, target_site and role. Use revoke for removal. The caller must administer both sites. |
+| GET incidents?incident_id=... | Load the selected case within the authorized site. |
+| POST models/sequence | Simulation administrator supplies version and reason. A null version disables estimates. Reselect a verified prior version to roll back. GET models/registry includes history for administrators. |
+| POST simulations/what-if | Optional end with UTC offset, group_seconds, baseline_seconds and proposed_seconds. Historical results include priority counts, grouping and handling minutes. |

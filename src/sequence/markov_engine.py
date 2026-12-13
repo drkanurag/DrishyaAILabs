@@ -34,7 +34,7 @@ def build_transition_matrix(
     df[time_col] = pd.to_datetime(df[time_col], errors="coerce", utc=True)
     df = (
         df.dropna(subset=[time_col, state_col])
-        .sort_values(time_col)
+        .sort_values(time_col, kind="stable")
         .reset_index(drop=True)
     )
 
@@ -84,7 +84,7 @@ def fit_hierarchical_markov_artifact(
     df[time_col] = pd.to_datetime(df[time_col], errors="coerce", utc=True)
     df = (
         df.dropna(subset=[time_col, state_col])
-        .sort_values(time_col)
+        .sort_values(time_col, kind="stable")
         .reset_index(drop=True)
     )
 

@@ -3,7 +3,7 @@
 import { Lock, Plug, Settings as SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api, site, role, post, request } from "@/services/api";
+import { api, site, role, profile, post, request } from "@/services/api";
 
 import { Facts } from "@/components/ui/Workspace";
 function Management() {
@@ -35,7 +35,13 @@ function Management() {
         if (!data.password) delete data.password;
       }
       if (!confirm("Save these changes?")) return;
-      await post(path, data);
+      if (path === "auth/review-policy") data.engineer_review = data.engineer_review === "yes";
+      try {
+        await post(path, data);
+      } catch (error) {
+        setMessage((error as Error).message);
+        return;
+      }
       f.reset();
       setMessage("Saved");
       if (path !== "documents") location.reload();
@@ -75,6 +81,32 @@ function Management() {
       {role === "admin" && (
         <section className="panel space-y-4">
           <h2>Site administration</h2>
+          <details>
+            <summary>Independent proposal review</summary>
+            <form className="flex gap-3 flex-wrap" onSubmit={submit("auth/review-policy")}>
+              <select aria-label="Eligible reviewers" className="field" name="engineer_review" defaultValue={profile.engineer_review ? "yes" : "no"}>
+                <option value="no">Administrators only</option>
+                <option value="yes">Engineers and administrators</option>
+              </select>
+              <button className="action">Save review policy</button>
+            </form>
+          </details>
+          {profile.sites.some(s=>s.role==="admin" && s.site_id!==site) && <details>
+            <summary>Manage access to another plant</summary>
+            <p>Choose a member of this plant. Changing access signs the member out of all sessions.</p>
+            <form className="flex gap-3 flex-wrap" onSubmit={submit("auth/membership")}>
+              <select required className="field" aria-label="Member" name="username">
+                {users.filter(u=>u.username!==profile.username).map(u=><option key={u.username}>{u.username}</option>)}
+              </select>
+              <select required className="field" aria-label="Target plant" name="target_site">
+                {profile.sites.filter(s=>s.site_id!==site && s.role==="admin").map(s=><option value={s.site_id} key={s.site_id}>{s.name}</option>)}
+              </select>
+              <select className="field" aria-label="Target role" name="role">
+                {["operator","engineer","admin","revoke"].map(r=><option key={r}>{r}</option>)}
+              </select>
+              <button className="action">Update access</button>
+            </form>
+          </details>}
           <details>
             <summary>Accounts and password resets</summary>
             {users.map((u) => (
@@ -172,6 +204,7 @@ function Management() {
                 placeholder="Title and version"
                 required
               />
+              <input className="field" name="asset_id" placeholder="Registered asset ID (optional)" />
               <textarea
                 className="field grow"
                 name="content"

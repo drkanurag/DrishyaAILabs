@@ -29,6 +29,10 @@ services:
       DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
       DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
       REDIS_URL: redis://redis:6379/0
+      DRISHYA_RAG_URL: ${DRISHYA_RAG_URL:-}
+      DRISHYA_RAG_KEY: ${DRISHYA_RAG_KEY:-}
+      DRISHYA_EMBED_URL: ${DRISHYA_EMBED_URL:-}
+      DRISHYA_EMBED_KEY: ${DRISHYA_EMBED_KEY:-}
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
       DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
     depends_on:
@@ -44,7 +48,7 @@ services:
       dockerfile: docker/Dockerfile.frontend
     environment:
       HOSTNAME: 0.0.0.0
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:${DRISHYA_PORT:-3000}:3000"]
     depends_on:
       backend:
         condition: service_healthy

@@ -33,6 +33,7 @@ export default function AssetGraphPage() {
     unknown
   > | null>(null);
   const [search, setSearch] = useState("");
+  const [relation,setRelation]=useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function AssetGraphPage() {
       if (twin && ["tag", "incident", "plant"].includes(String(n.type)))
         return false;
       const t = String(n.type || "asset");
-      const label = String(n.label || "").toLowerCase();
+      const label = (String(n.id)+" "+String(n.label || "")).toLowerCase();
       return (
         (typeFilter === "ALL" || t === typeFilter) &&
         (!search || label.includes(search.toLowerCase()))
@@ -88,7 +89,7 @@ export default function AssetGraphPage() {
     const flowEdges: Edge[] = rawEdges
       .filter(
         (e) =>
-          visibleIds.has(String(e.source)) && visibleIds.has(String(e.target)),
+          (!relation || e.label===relation) && visibleIds.has(String(e.source)) && visibleIds.has(String(e.target)),
       )
       .map((e) => ({
         id: String(e.id),
@@ -101,7 +102,7 @@ export default function AssetGraphPage() {
       }));
 
     return { nodes: flowNodes, edges: flowEdges };
-  }, [rawNodes, rawEdges, search, typeFilter]);
+  }, [rawNodes, rawEdges, search, typeFilter,relation,twin]);
 
   return (
     <div className="space-y-4">
@@ -116,7 +117,11 @@ export default function AssetGraphPage() {
             → Historical Incidents · Registry links only
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Relationship" className="field" value={relation} onChange={e=>setRelation(e.target.value)}>
+            <option value="">All relationships</option>
+            {[...new Set(rawEdges.filter(e=>!twin || e.provenance || e.label==="HOUSES").map(e=>String(e.label)))].map(r=><option key={r}>{r}</option>)}
+          </select>
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
             <Search className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <input
@@ -144,6 +149,8 @@ export default function AssetGraphPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <AnimatedCard className="lg:col-span-9 p-0 overflow-hidden h-[560px]">
           <ReactFlow
+            nodesDraggable={false}
+            nodesConnectable={false}
             nodes={nodes}
             edges={edges}
             fitView
@@ -155,10 +162,10 @@ export default function AssetGraphPage() {
           >
             <Background color="rgba(150,190,210,0.12)" gap={20} />
             <Controls />
-            <MiniMap
+            {!twin && <MiniMap
               style={{ backgroundColor: "#07111B" }}
               nodeColor="#18D7CB"
-            />
+            />}
           </ReactFlow>
         </AnimatedCard>
 
@@ -166,6 +173,10 @@ export default function AssetGraphPage() {
           <h2 className="text-sm font-semibold mb-3">
             Selected Node Inspector
           </h2>
+          <select className="field w-full mb-3" aria-label="Inspect equipment" value={selectedNode?.type==="asset"?String(selectedNode.id):""} onChange={e=>setSelectedNode(rawNodes.find(n=>n.id===e.target.value)||null)}>
+            <option value="">Choose equipment</option>
+            {rawNodes.filter(n=>n.type==="asset").map(n=><option value={String(n.id)} key={String(n.id)}>{String(n.id)}</option>)}
+          </select>
           {selectedNode ? (
             <div className="space-y-2 text-xs">
               <div className="px-2 py-0.5 inline-block rounded bg-[rgba(24,215,203,0.14)] text-[var(--primary)] font-semibold uppercase">
@@ -175,6 +186,11 @@ export default function AssetGraphPage() {
                 {String(selectedNode.label)}
               </div>
               <Facts items={selectedNode.data as Record<string, unknown>} />
+              {selectedNode.type==="asset" && <div className="space-y-2">
+                <a className="text-teal-300 block" href={"/predictions?asset="+encodeURIComponent(String(selectedNode.id))}>Review recurrence</a>
+                <a className="text-teal-300 block" href={"/copilot?asset="+encodeURIComponent(String(selectedNode.id))}>Investigate dependencies</a>
+                <p>Registry paths show possible connections. Timing alone cannot establish propagation.</p>
+              </div>}
               {selectedNode.type === "asset" && (
                 <a
                   className="text-teal-300"

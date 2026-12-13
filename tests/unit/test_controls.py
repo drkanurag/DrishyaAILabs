@@ -64,3 +64,24 @@ def test_registry_and_environment():
     assert not any(m["operational"] for m in data)
     assert all(m["artifact_verified"] for m in data[:2])
     assert data[-1]["deployment_status"] == "RETIRED"
+
+
+def test_missing_or_wrong_sequence_schema(monkeypatch, tmp_path):
+    from backend.services import prediction_service as service
+    import json
+
+    registry = service.get_model_registry()
+    entries = [
+        m for m in registry["models"] if m["model_name"] == "next_alarm_markov_sequence"
+    ]
+    assert len(entries) >= 2 and all(
+        m["artifact_verified"] and m["dataset_verified"] for m in entries
+    )
+    entries[0]["artifact_path"] = "missing.json"
+    entries[1]["feature_schema"] = ["wrong"]
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps({"models": entries}))
+    monkeypatch.setattr(service, "REGISTRY_PATH", path)
+    assert not any(
+        m["artifact_verified"] for m in service.get_model_registry()["models"]
+    )

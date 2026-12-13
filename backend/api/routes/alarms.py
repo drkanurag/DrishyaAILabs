@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/v1", tags=["alarms"])
 def list_alarms(
     site_id: str = Depends(selected_site),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute(
@@ -34,9 +35,9 @@ def list_alarms(
                       (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
-               ORDER BY ae.occurred_at DESC
-               LIMIT :p1""",
-            (site_id, limit),
+               ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC
+               LIMIT :p1 OFFSET :p2""",
+            (site_id, limit, offset),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
 

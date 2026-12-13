@@ -48,7 +48,9 @@ def chronological_split(
     ordered = df.copy()
     ordered[time_col] = pd.to_datetime(ordered[time_col], errors="coerce", utc=True)
     ordered = (
-        ordered.dropna(subset=[time_col]).sort_values(time_col).reset_index(drop=True)
+        ordered.dropna(subset=[time_col])
+        .sort_values(time_col, kind="stable")
+        .reset_index(drop=True)
     )
 
     n = len(ordered)

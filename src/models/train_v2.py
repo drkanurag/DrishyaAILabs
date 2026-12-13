@@ -71,12 +71,14 @@ def load_canonical_training_frame(csv_path: Path = DATA_PATH) -> pd.DataFrame:
     )
     return (
         df.dropna(subset=["occurred_at"])
-        .sort_values("occurred_at")
+        .sort_values("occurred_at", kind="stable")
         .reset_index(drop=True)
     )
 
 
-def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
+def run_v2_training(
+    csv_path: Path = DATA_PATH, *, register_sequence=None, threshold_options=None
+) -> dict[str, Any]:
     events, _ = deduplicate_events(load_canonical_training_frame(csv_path))
     pit_features = build_point_in_time_matrix(events)
     modeling_df = pd.concat([events, pit_features], axis=1)
@@ -119,6 +121,7 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
         time_col="occurred_at",
         output_dir=EVAL_DIR,
         calibrate=True,
+        threshold_options=threshold_options,
     )
 
     # Evaluate the requested future outcome separately. Never substitute the synthetic flag.
@@ -156,13 +159,22 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
         asset_col="asset_id",
         time_col="occurred_at",
         min_asset_transitions=20,
-        model_version="2.0.0",
+        model_version=register_sequence or "research",
     )
     markov_eval = evaluate_future_sequence(test_df, markov_artifact)
     (EVAL_DIR / "markov_evaluation_report.json").write_text(
         json.dumps(markov_eval, indent=2)
     )
-    # Keep deployed artifacts immutable. No publish step for this synthetic label.
+    if register_sequence:
+        if csv_path != DATA_PATH:
+            raise ValueError(
+                "Only the built-in research dataset can be registered here"
+            )
+        validation = evaluate_future_sequence(
+            val_df, fit_hierarchical_markov_artifact(train_df, min_asset_transitions=20)
+        )
+        register_experiment(markov_artifact, validation, markov_eval)
+    # No publish step for the synthetic repeat flag.
     return {
         "comparison": comparison["report"],
         "markov_eval": markov_eval,
@@ -170,8 +182,78 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
     }
 
 
+def register_experiment(artifact, validation, test):
+    import hashlib, platform, re
+    from importlib.metadata import version
+    from datetime import datetime, timezone
+
+    v = artifact["model_version"]
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v):
+        raise ValueError("Use a numeric major.minor.patch version")
+    path = REGISTRY_DIR / f"markov_{v}.json"
+    registry = REGISTRY_DIR / "registry.json"
+    data = json.loads(registry.read_text())
+    name = "next_alarm_markov_sequence"
+    if path.exists() or any(
+        m["model_name"] == name and m["model_version"] == v for m in data["models"]
+    ):
+        raise ValueError("Version already registered")
+    content = json.dumps(artifact, allow_nan=False, sort_keys=True)
+    now = datetime.now(timezone.utc).isoformat()
+    data["models"].insert(
+        -1,
+        dict(
+            model_name=name,
+            model_version=v,
+            algorithm="Asset, UTC shift and plant Markov transitions",
+            artifact_path=path.relative_to(ROOT).as_posix(),
+            artifact_sha256=hashlib.sha256(content.encode()).hexdigest(),
+            training_dataset=DATA_PATH.relative_to(ROOT).as_posix(),
+            dataset_sha256=hashlib.sha256(DATA_PATH.read_text().encode()).hexdigest(),
+            trained_at=artifact["trained_at"],
+            training_environment=dict(
+                python=platform.python_version(),
+                libraries={
+                    pkg: version(pkg) for pkg in ("pandas", "numpy", "scikit-learn")
+                },
+            ),
+            feature_schema=["alarm_type", "asset_id", "occurred_at"],
+            threshold=None,
+            validation_metrics=validation,
+            test_metrics=test,
+            calibration={"top1_brier": test.get("top1_calibration_brier")},
+            deployment_status="EXPERIMENTAL",
+            operational=False,
+            limitations="Synthetic sequence only. Adjacent events can share timestamps. No prospective plant validation.",
+            model_card="docs/ML_MODEL_CARD.md",
+            last_evaluation_date=now,
+        ),
+    )
+    data["updated_at"] = now
+    with path.open("x", encoding="utf8") as f:
+        f.write(content)
+    temp = registry.with_suffix(".tmp")
+    temp.write_text(json.dumps(data, indent=2, allow_nan=False))
+    temp.replace(registry)
+
+
 if __name__ == "__main__":
-    result = run_v2_training()
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--register-sequence")
+    parser.add_argument("--minimum-specificity", type=float, default=0.70)
+    parser.add_argument("--fp-cost", type=float, default=1.0)
+    parser.add_argument("--fn-cost", type=float, default=5.0)
+    args = parser.parse_args()
+    result = run_v2_training(
+        register_sequence=args.register_sequence,
+        threshold_options=dict(
+            minimum_specificity=args.minimum_specificity,
+            false_positive_cost=args.fp_cost,
+            false_negative_cost=args.fn_cost,
+        ),
+    )
     print("Winning chattering model:", result["comparison"]["winning_model"])
     print(
         "Markov top-1 vs persistence:",

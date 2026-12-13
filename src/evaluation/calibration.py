@@ -35,13 +35,15 @@ def compute_calibration_metrics(
         avg_conf = float(p_arr[mask].mean())
         emp_acc = float(y_arr[mask].mean())
         ece += (count / n) * abs(emp_acc - avg_conf)
-        reliability_bins.append({
-            "bin_lower": float(round(lo, 2)),
-            "bin_upper": float(round(hi, 2)),
-            "count": count,
-            "mean_predicted_prob": avg_conf,
-            "empirical_positive_rate": emp_acc,
-        })
+        reliability_bins.append(
+            {
+                "bin_lower": float(round(lo, 2)),
+                "bin_upper": float(round(hi, 2)),
+                "count": count,
+                "mean_predicted_prob": avg_conf,
+                "empirical_positive_rate": emp_acc,
+            }
+        )
 
     return {
         "brier_score": brier,
@@ -63,11 +65,15 @@ def apply_abstention(
         best_idx = int(np.argmax(row))
         confidence = float(row[best_idx])
         abstained = confidence < min_confidence
-        results.append({
-            "predicted_label": "ABSTAIN_REVIEW_REQUIRED" if abstained else class_labels[best_idx],
-            "top_candidate": class_labels[best_idx],
-            "confidence": confidence,
-            "abstained": abstained,
-            "abstention_threshold": min_confidence,
-        })
+        results.append(
+            {
+                "predicted_label": "ABSTAIN_REVIEW_REQUIRED"
+                if abstained
+                else class_labels[best_idx],
+                "top_candidate": class_labels[best_idx],
+                "confidence": confidence,
+                "abstained": abstained,
+                "abstention_threshold": min_confidence,
+            }
+        )
     return results

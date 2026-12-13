@@ -4,7 +4,7 @@ import { Cpu, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { useData, Empty } from "@/components/ui/Workspace";
-import { api, hours } from "@/services/api";
+import { api, hours, environment } from "@/services/api";
 import type { ChatteringPrediction, NextAlarmPrediction } from "@/types/plant";
 
 function EquipmentWatch() {
@@ -59,7 +59,8 @@ export default function PredictiveIntelligencePage() {
   const [chatteringRes, setChatteringRes] =
     useState<ChatteringPrediction | null>(null);
 
-  const [alarmType, setAlarmType] = useState("Pressure");
+  const {data:registry}=useData<{selected_version:string|null}>("models/registry");
+  const [alarmType, setAlarmType] = useState("Pressure_Alarm");
   const [seqRes, setSeqRes] = useState<NextAlarmPrediction | null>(null);
   const [fbMsg, setFbMsg] = useState("");
 
@@ -213,7 +214,7 @@ export default function PredictiveIntelligencePage() {
         {/* Next Alarm Markov */}
         <AnimatedCard>
           <h2 className="text-sm font-semibold mb-1">
-            Next-Alarm Category Transition (Markov v2)
+            Next-alarm sequence {registry?.selected_version || "disabled"}
           </h2>
           <p className="text-xs text-[var(--text-secondary)] mb-4">
             Hierarchical per-asset + plant-level transition probabilities (no
@@ -225,11 +226,7 @@ export default function PredictiveIntelligencePage() {
               onChange={(e) => setAlarmType(e.target.value)}
               className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
             >
-              <option value="Pressure">Pressure</option>
-              <option value="Level">Level</option>
-              <option value="Flow">Flow</option>
-              <option value="Temperature">Temperature</option>
-              <option value="Others">Others</option>
+              {["Pressure_Alarm","Flow_Deviation","Motor_Overheat","Temperature_High","Network_Outage","Power_Failure","Safety_Interlock","Valve_Open"].map(category=><option key={category} value={category}>{category.replaceAll("_"," ")}</option>)}
             </select>
             <input
               value={assetId}
@@ -239,6 +236,7 @@ export default function PredictiveIntelligencePage() {
             />
           </div>
           <button
+            disabled={environment!=="SIMULATION" || !registry?.selected_version}
             onClick={runSequence}
             className="w-full py-2.5 rounded-lg bg-[#36A9F5] text-[#07111B] font-semibold text-xs"
           >

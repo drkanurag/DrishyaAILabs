@@ -26,6 +26,8 @@ In a second terminal, run `cd frontend`, `npm ci` and `npm run dev`. Use [the fr
 | DRISHYA_MAX_REQUEST_BYTES / DRISHYA_RATE_LIMIT_PER_MIN | 2097152 and 240 by default. Size for the shared proxy address when applicable. |
 | DRISHYA_SEED_DEMO / DRISHYA_DEMO_PASSWORD | Seeding requires 1, SIMULATION and an explicit password. Leave disabled elsewhere. |
 | DRISHYA_RAG_URL / DRISHYA_RAG_KEY | Optional HTTPS evidence selector and bearer credential. Review outbound data before enabling. |
+| DRISHYA_EMBED_URL / DRISHYA_EMBED_KEY | Optional HTTPS reranker. The JSON input array holds the question followed by retrieved excerpts. The response must include an embeddings array in the same order. Failure retains lexical ranking. |
+| DRISHYA_PORT | Host loopback port for Compose. Defaults to 3000. Include the actual origin in DRISHYA_CORS_ORIGINS. |
 | RISK_* | Integer weights described in the [dictionary](DATA_DICTIONARY.md). |
 
 For variables absent from the Compose environment block, pass them explicitly to the backend via a private override. Never commit secrets. The [quick start](../README.md#run-the-application) runs four services with only the web port bound to loopback.

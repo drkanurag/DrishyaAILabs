@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import time
@@ -23,7 +24,7 @@ from backend.api.routes import (
     workspace,
 )
 from backend.app.config import settings
-from backend.core.database import current_site, get_conn, init_database
+from backend.core.database import current_site, get_conn, init_database, database_engine
 from backend.core.security import permission, resolve_actor, validate_csrf
 
 stats = Counter()
@@ -41,12 +42,25 @@ async def lifespan(app):
 
         redis = Redis.from_url(settings.REDIS_URL, socket_timeout=2)
         await redis.ping()
+
+    async def sweep():
+        while True:
+            await asyncio.sleep(10)
+            try:
+                await run_in_threadpool(workspace.recover_reports)
+            except Exception:
+                logger.error(json.dumps({"event": "handover_recovery_unavailable"}))
+
+    task = asyncio.create_task(sweep())
     try:
         yield
     finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         if redis:
             await redis.aclose()
         redis = None
+        await run_in_threadpool(database_engine(settings.DATABASE_URL).dispose)
 
 
 app = FastAPI(
@@ -90,7 +104,8 @@ async def authorize(request):
     origin = request.headers.get("origin")
     if origin and origin not in settings.CORS_ORIGINS:
         raise HTTPException(403, "Untrusted origin")
-    await limit(request.client.host if request.client else "local")
+    if path in public:
+        await limit(request.client.host if request.client else "local")
     write = request.method not in ("GET", "HEAD", "OPTIONS")
     token = request.cookies.get("drishya_session", "")
     if path not in public and not token:
@@ -116,6 +131,7 @@ async def authorize(request):
     if sites and any(not isinstance(x, str) or x != sites[0] for x in sites):
         raise HTTPException(403, "Inconsistent site")
     actor = await run_in_threadpool(resolve_actor, token, sites[0] if sites else None)
+    await limit("actor:" + actor["user_id"])
     request.state.actor = actor
     current_site.set(actor["site_id"])
     if write and path.startswith("/api/v1/events"):
@@ -140,6 +156,9 @@ async def middleware(request: Request, call_next):
     except HTTPException as e:
         response = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
     elapsed = round((time.perf_counter() - started) * 1000, 2)
+    if request.url.path.startswith("/api/v1/predictions/"):
+        stats["prediction_ms_total"] += elapsed
+        stats["prediction_requests"] += 1
     stats["requests"] += 1
     stats["latency_ms_total"] += elapsed
     stats["errors"] += int(response.status_code >= 400)
@@ -159,7 +178,9 @@ async def middleware(request: Request, call_next):
             "X-Correlation-ID": rid,
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
-            "Cache-Control": "no-store",
+            "Cache-Control": "no-store, no-transform"
+            if response.headers.get("content-type", "").startswith("text/event-stream")
+            else "no-store",
         }
     )
     return response
@@ -235,6 +256,12 @@ async def metrics(actor=Depends(permission("audit"))):
         "sse_subscribers": events.subscribers,
         "environment": settings.ENVIRONMENT,
         "scope": "worker",
+        "mean_prediction_ms": round(
+            stats["prediction_ms_total"] / stats["prediction_requests"], 2
+        )
+        if stats["prediction_requests"]
+        else None,
+        "cadence_rule": "observed-cadence-v1",
     }
 
 

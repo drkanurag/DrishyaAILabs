@@ -31,6 +31,8 @@ class SequenceModelService:
     def _load(self) -> dict[str, Any]:
         if self.artifact_path.exists():
             return json.loads(self.artifact_path.read_text(encoding="utf-8"))
+        if self.artifact_path != DEFAULT_ARTIFACT_PATH:
+            raise FileNotFoundError("Selected sequence artifact is missing")
         if LEGACY_ARTIFACT_PATH.exists():
             legacy = json.loads(LEGACY_ARTIFACT_PATH.read_text(encoding="utf-8"))
             probs = legacy.get("probability_matrix", {})

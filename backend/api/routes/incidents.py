@@ -23,13 +23,14 @@ router = APIRouter(prefix="/api/v1", tags=["incidents"])
 @router.get("/incidents")
 def list_incidents(
     site_id: str = Depends(selected_site),
+    incident_id: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM incidents WHERE site_id = :p0 ORDER BY created_at DESC LIMIT :p1 OFFSET :p2",
-            (site_id, limit, offset),
+            "SELECT * FROM incidents WHERE site_id = :p0 AND (incident_id=:p3 OR :p3='') ORDER BY created_at DESC,incident_id LIMIT :p1 OFFSET :p2",
+            (site_id, limit, offset, incident_id or ""),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
 
@@ -138,4 +139,8 @@ def run_what_if(req: WhatIfSimulationRequest) -> dict[str, Any]:
         min_on_delay_seconds=req.min_on_delay_seconds,
         exclude_tags=req.exclude_tags,
         hours=req.hours,
+        group_seconds=req.group_seconds,
+        baseline_seconds=req.baseline_seconds,
+        proposed_seconds=req.proposed_seconds,
+        end=req.end,
     )

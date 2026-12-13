@@ -12,7 +12,7 @@ The training adapter uses device as asset, department as console and device plus
 
 Run `python -m src.models.train_v2` from the project root with the research requirements. This regenerates research reports and leaves deployed artifacts untouched. Results can vary across library versions. The [comparison report](../reports/model_evaluation/chattering_comparison_report.json) includes class metrics, ROC and precision-recall points, permutation importance and grouped checks.
 
-The feature pass uses strictly earlier observations, holding equal-time rows out of one another's histories. Features include tag counts at 1, 5, 10, 30 and 60 minutes, recurrence intervals, observed prior burst history, asset and console workload, tag diversity and UTC hour. The model excludes the generated count, target flag and unsupported clear durations. Time-ordered data split into 3,250 training rows, 750 validation rows and 1,000 final test rows. Calibration uses three forward splits and sigmoid calibration. Grouped training checks measure tag transfer separately.
+The feature pass uses strictly earlier observations, holding equal-time rows out of one another's histories. Features include tag counts at 1, 5, 10, 30 and 60 minutes, recurrence intervals, observed prior burst history, asset and console workload, tag diversity and UTC hour. The model excludes the generated count, target flag and unsupported clear durations. Time-ordered data split into 3,250 training rows, 750 validation rows and 1,000 final test rows. Calibration uses three forward splits and sigmoid calibration. Grouped training checks use earlier rows from different groups for fitting and later rows for evaluation. The winning estimator reached ROC-AUC 0.5015 on the held-out device folds within training. Stable input order breaks timestamp ties for sequence modeling. Ties remain together at data split boundaries.
 
 For each candidate, choose a nonconstant validation decision with specificity at least 0.70. Cost weights are one per false positive and five per false negative. These are research assumptions. Rank eligible candidates by validation PR-AUC. The test set plays no role in choosing the threshold.
 
@@ -20,9 +20,9 @@ For each candidate, choose a nonconstant validation decision with specificity at
 | --- | ---: | ---: | ---: |
 | Gradient boosting | 0.7934 | 0.8957 | 0.81 |
 | Decision tree | 0.7921 | 0.8589 | 0.80 |
-| Random forest | 0.7837 | 0.9080 | 0.80 |
+| Random forest | 0.7890 | 0.8957 | 0.80 |
 | Scaled logistic regression | 0.7788 | 0.9939 | 0.80 |
-| XGBoost | 0.7686 | 0.7791 | 0.80 |
+| XGBoost | 0.7663 | 0.7853 | 0.80 |
 
 ## Holdout results
 
@@ -45,6 +45,8 @@ The diagnostic missed 630 of 798 positives. Brier score was 0.16135 and expected
 
 ## Next alarm and artifact policy
 
-The [sequence experiment](../reports/model_evaluation/markov_evaluation_report.json) fits the first 4,000 rows. It conditions the next plant event on current asset, UTC shift and plant context with support checks. The final 1,000 rows yield 999 adjacent transitions, excluding wraparound. Top-1 was 146/999 (14.61%) versus 145/999 (14.51%) for persistence. Top-3 was 40.94%. Switch-only accuracy was 17.80% over 854 changes. Top-1 Brier score was 0.1524. A single additional correct transition cannot justify deployment.
+The [sequence experiment](../reports/model_evaluation/markov_evaluation_report.json) fits the first 4,000 rows. It conditions the next plant event on current asset, UTC shift and plant context with support checks. The final 1,000 rows yield 999 adjacent transitions, excluding wraparound. Top-1 and persistence each achieved 144/999 (14.41%). Top-3 reached 40.74%. Switch-only accuracy was 17.31% over 855 changes. Top-1 Brier score was 0.15148. The model failed to beat persistence.
 
-The API serves the existing experimental sequence artifact separately from this research rerun. It verifies the file hash and rejects an unavailable or changed sequence file. The [registry](../models/registry/registry.json) distinguishes file presence, training data availability and operational status. Text digests use normalized line endings. The retired classifier is checked for compatibility in CI only. The older severity artifact lacks its distributed training source. Never use the historical metrics to infer present plant performance.
+Version 2.1.0 is an experimental artifact with recorded runtime versions, calibration and independent validation and test results. Validation uses a fit on training only. The final fit includes validation rows. Use `python -m src.models.train_v2 --register-sequence MAJOR.MINOR.PATCH` with a new numeric version to register another simulation candidate. The CLI accepts --minimum-specificity, --fp-cost and --fn-cost. Routine training updates research reports without selecting a model.
+
+The default simulation comparison retains 2.0.0. Its original test report is historical. Use Model Performance to select 2.1.0, disable or restore an experiment with an audit reason. The service checks normalized text hashes, manifest schema and support. The legacy Pressure request maps to Pressure_Alarm. Unsupported categories have no estimate. Historical artifacts lack verified training environments and the severity classifier has no distributed training source. Production promotion is disabled for all three tasks.

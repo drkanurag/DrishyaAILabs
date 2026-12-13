@@ -5,6 +5,7 @@ export type Profile = {
   role: string;
   site_id: string;
   expires: number;
+  engineer_review?: boolean;
   sites: { site_id: string; name: string; role: string; environment: string }[];
 };
 export class ApiError extends Error {
@@ -16,11 +17,13 @@ export class ApiError extends Error {
   }
 }
 export let site = "";
+export let profile: Profile;
 export let hours = 24;
 export let role = "";
 export let username = "";
 export let environment = "";
 export function activate(user: Profile, range = hours) {
+  profile = user;
   site = user.site_id;
   role = user.role;
   username = user.username;
@@ -205,6 +208,10 @@ export const api = {
     suppress_chattering_window_minutes: number;
     min_on_delay_seconds: number;
     exclude_tags: string[];
+    group_seconds:number;
+    baseline_seconds?:number;
+    proposed_seconds?:number;
+    end?:string;
     hours: number;
   }) =>
     request<Record<string, unknown>>("/api/v1/simulations/what-if", {

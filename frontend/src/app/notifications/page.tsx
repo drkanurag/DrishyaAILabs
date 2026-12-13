@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { post } from "@/services/api";
 import { Empty, useData } from "@/components/ui/Workspace";
 type Alert = {
@@ -10,8 +11,9 @@ type Alert = {
   seen: string | null;
 };
 export default function Notifications() {
+  const [offset,setOffset]=useState(0);
   const { data, refresh } = useData<{ items: Alert[]; muted: string[] }>(
-    "notifications",
+    "notifications?limit=25&offset="+offset,
   );
   return (
     <div className="space-y-4">
@@ -48,6 +50,10 @@ export default function Notifications() {
             </label>
           ))}
       </section>
+      <div className="flex gap-3 text-sm">
+        <button disabled={!offset} onClick={()=>setOffset(offset-25)}>Previous</button>
+        <button disabled={!data || data.items.length<25} onClick={()=>setOffset(offset+25)}>Next</button>
+      </div>
       {!data?.items.length && <Empty loaded={!!data} />}
       {data?.items.map((n) => (
         <article className="panel" key={n.notification_id}>

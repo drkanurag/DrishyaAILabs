@@ -32,6 +32,7 @@ def compare_and_select_model(
     time_col: str = "occurred_at",
     output_dir: Path | str | None = None,
     calibrate: bool = True,
+    threshold_options=None,
 ) -> dict[str, Any]:
     """Train candidates, select winner & threshold on validation ONLY, then evaluate once on test."""
     deduped, removed_dupes = deduplicate_events(events)
@@ -56,7 +57,16 @@ def compare_and_select_model(
             model = CalibratedClassifierCV(
                 base_est,
                 method="sigmoid",
-                cv=TimeSeriesSplit(n_splits=3),
+                cv=[
+                    (
+                        tr[
+                            train_df[time_col].iloc[tr].to_numpy()
+                            < train_df[time_col].iloc[va[0]]
+                        ],
+                        va,
+                    )
+                    for tr, va in TimeSeriesSplit(n_splits=3).split(X_train)
+                ],
                 ensemble=True,
             )
         else:
@@ -66,7 +76,9 @@ def compare_and_select_model(
 
         val_probs = model.predict_proba(X_val)[:, 1]
         try:
-            thr, _ = select_threshold_on_validation(y_val, val_probs)
+            thr, _ = select_threshold_on_validation(
+                y_val, val_probs, **(threshold_options or {})
+            )
         except ValueError as exc:
             candidate_reports[name] = {"rejected": str(exc)}
             continue
@@ -78,7 +90,13 @@ def compare_and_select_model(
         )
         val_cal = compute_calibration_metrics(y_val, val_probs)
         group_cv = (
-            evaluate_grouped_cv(clone(estimator), X_train, y_train, train_df[group_col])
+            evaluate_grouped_cv(
+                clone(estimator),
+                X_train,
+                y_train,
+                train_df[group_col],
+                timestamps=train_df[time_col],
+            )
             if group_col in train_df.columns
             else {}
         )
@@ -157,6 +175,16 @@ def compare_and_select_model(
             "test_rows": int(len(test_df)),
         },
         "winning_model": best_name,
+        "equipment_holdout": evaluate_grouped_cv(
+            clone(candidates[best_name]),
+            X_train,
+            y_train,
+            train_df["asset_id"],
+            timestamps=train_df[time_col],
+        )
+        if "asset_id" in train_df
+        else {},
+        "threshold_options": threshold_options or {},
         "majority_baseline": compute_operator_metrics(
             y_test, np.full(len(y_test), float(y_train.mean() >= 0.5)), 0.5
         ),

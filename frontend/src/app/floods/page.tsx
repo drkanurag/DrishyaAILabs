@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, Flame } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import {
   Bar,
@@ -16,6 +17,7 @@ import { api, site, hours } from "@/services/api";
 import type { FloodWindow, OverviewMetrics } from "@/types/plant";
 
 export default function AlarmFloodsPage() {
+  const reduceMotion=useReducedMotion();
   const [floods, setFloods] = useState<FloodWindow[]>([]);
   const [threshold, setThreshold] = useState(10);
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
@@ -65,7 +67,7 @@ export default function AlarmFloodsPage() {
                     fontSize: 12,
                   }}
                 />
-                <Bar
+                <Bar isAnimationActive={!reduceMotion} animationDuration={350}
                   dataKey="alarms_per_hour"
                   fill="#FFB547"
                   radius={[6, 6, 0, 0]}

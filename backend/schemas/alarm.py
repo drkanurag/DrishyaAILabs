@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 
 class AlarmEventInput(BaseModel):
@@ -72,7 +72,7 @@ class ChatteringPredictionRequest(BaseModel):
     tag_name: str = Field(..., min_length=1, max_length=128)
     asset_id: str = Field(..., min_length=1, max_length=64)
     console_id: str | None = None
-    cutoff: datetime | None = None
+    cutoff: AwareDatetime | None = None
 
 
 class RationalizationCreate(BaseModel):
@@ -93,7 +93,11 @@ class WhatIfSimulationRequest(BaseModel):
     site_id: str
     suppress_chattering_window_minutes: int = Field(default=5, ge=0, le=60)
     min_on_delay_seconds: int = Field(default=10, ge=0, le=300)
-    exclude_tags: list[str] = Field(default_factory=list)
+    exclude_tags: list[str] = Field(default_factory=list, max_length=500)
+    group_seconds: int = Field(default=0, ge=0, le=600)
+    baseline_seconds: int | None = Field(default=None, ge=1, le=3600)
+    proposed_seconds: int | None = Field(default=None, ge=1, le=3600)
+    end: AwareDatetime | None = None
     hours: int = Field(default=24, ge=1, le=720)
 
 

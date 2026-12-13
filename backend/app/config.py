@@ -35,6 +35,7 @@ class Settings:
     def validate(self):
         if (
             self.ENVIRONMENT not in {"DEVELOPMENT", "SIMULATION", "TEST", "PRODUCTION"}
+            or min(self.MAX_REQUEST_BYTES, self.RATE_LIMIT_PER_MIN) < 1
             or not 0 < self.TOKEN_TTL_SECONDS <= 3600
         ):
             raise RuntimeError("Invalid environment or session lifetime")
@@ -42,6 +43,9 @@ class Settings:
             raise RuntimeError("Explicit simulation and demo password required")
         if not self.CORS_ORIGINS or any(
             "*" in x
+            or urlsplit(x).username is not None
+            or urlsplit(x).query
+            or urlsplit(x).fragment
             or not urlsplit(x).hostname
             or urlsplit(x).path
             or urlsplit(x).scheme not in ("https", "http")

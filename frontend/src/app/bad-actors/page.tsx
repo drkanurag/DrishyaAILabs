@@ -2,6 +2,7 @@
 
 import { BarChart3 } from "lucide-react";
 import Link from "next/link";
+import { useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import {
   Bar,
@@ -18,6 +19,7 @@ import { api, site, hours, csv } from "@/services/api";
 import type { BadActor } from "@/types/plant";
 
 export default function BadActorsPage() {
+  const reduceMotion=useReducedMotion();
   const [actors, setActors] = useState<BadActor[]>([]);
 
   useEffect(() => {
@@ -64,13 +66,13 @@ export default function BadActorsPage() {
                   fontSize: 12,
                 }}
               />
-              <Bar
+              <Bar isAnimationActive={!reduceMotion} animationDuration={350}
                 yAxisId="left"
                 dataKey="occurrences"
                 fill="#18D7CB"
                 radius={[6, 6, 0, 0]}
               />
-              <Line
+              <Line isAnimationActive={!reduceMotion} animationDuration={350}
                 yAxisId="right"
                 type="monotone"
                 dataKey="cumulative_pct"
@@ -94,7 +96,7 @@ export default function BadActorsPage() {
                 <th className="py-2 pr-3">Asset</th>
                 <th className="py-2 pr-3">Current / prior</th>
                 <th>Repeats</th>
-                <th>Closed minutes</th>
+                <th>Closed minutes</th><th>After manual change</th>
                 <th className="py-2 pr-3">% Volume</th>
                 <th className="py-2 pr-3">Avg Interval (min)</th>
                 <th className="py-2 pr-3">Flood Contributor</th>
@@ -114,7 +116,7 @@ export default function BadActorsPage() {
                   <td>
                     {a.repeats} · {Math.round(a.repeat_ratio * 100)}%
                   </td>
-                  <td>{a.closed_minutes ?? "Unavailable"}</td>
+                  <td>{a.closed_minutes ?? "Unavailable"}</td><td>{a.since_implementation ?? "No record"}</td>
                   <td className="py-2.5 pr-3 tabular-nums">{a.volume_pct}%</td>
                   <td className="py-2.5 pr-3 tabular-nums">
                     {a.avg_recurrence_interval_min}

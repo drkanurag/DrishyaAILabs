@@ -1,5 +1,7 @@
 import json
 import uuid
+import time
+from backend.core.database import current_site
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
@@ -30,18 +32,20 @@ def notifications(
                 "SELECT muted FROM users WHERE user_id=:p0", (actor["user_id"],)
             ).fetchone()["muted"]
         )
+        placeholders = ",".join(f":p{i + 4}" for i in range(len(muted)))
+        filter_muted = (
+            f" AND (n.priority='CRITICAL' OR n.category NOT IN ({placeholders}))"
+            if muted
+            else ""
+        )
         rows = db.execute(
-            """SELECT n.*,r.user_id AS seen FROM notifications n LEFT JOIN notification_reads r ON n.notification_id=r.notification_id AND r.user_id=:p0
-        WHERE n.site_id=:p1 ORDER BY n.created_at DESC LIMIT :p2 OFFSET :p3""",
-            (actor["user_id"], actor["site_id"], limit, offset),
+            f"""SELECT n.*,r.user_id AS seen FROM notifications n LEFT JOIN notification_reads r ON n.notification_id=r.notification_id AND r.user_id=:p0
+        WHERE n.site_id=:p1 {filter_muted} ORDER BY n.created_at DESC,n.notification_id LIMIT :p2 OFFSET :p3""",
+            (actor["user_id"], actor["site_id"], limit, offset, *muted),
         )
         return {
             "muted": muted,
-            "items": [
-                dict(r)
-                for r in rows
-                if r["priority"] == "CRITICAL" or r["category"] not in muted
-            ],
+            "items": [dict(r) for r in rows],
         }
 
 
@@ -109,6 +113,14 @@ class Document(BaseModel):
 def add_document(req: Document, actor=Depends(permission("write:all"))):
     uid = str(uuid.uuid4())
     with get_conn() as db:
+        if (
+            req.asset_id
+            and not db.execute(
+                "SELECT 1 FROM assets WHERE site_id=:p0 AND asset_id=:p1",
+                (actor["site_id"], req.asset_id),
+            ).fetchone()
+        ):
+            raise HTTPException(404, "Asset unavailable")
         db.execute(
             "INSERT INTO document_sources VALUES (:p0,:p1,:p2,:p3,:p4,:p5)",
             (
@@ -190,11 +202,17 @@ def queue_report(
     uid = str(uuid.uuid4())
     with get_conn() as db:
         db.execute(
-            "INSERT INTO refresh_jobs(job_id,site_id,status,created_at) VALUES(:p0,:p1,'QUEUED',:p2)",
-            (uid, actor["site_id"], datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO refresh_jobs(job_id,site_id,status,created_at,user_id,hours) VALUES(:p0,:p1,'QUEUED',:p2,:p3,:p4)",
+            (
+                uid,
+                actor["site_id"],
+                datetime.now(timezone.utc).isoformat(),
+                actor["user_id"],
+                hours,
+            ),
         )
         audit(db, actor, "QUEUE_HANDOVER", uid)
-    tasks.add_task(run_report, actor, hours, uid)
+    tasks.add_task(run_report, uid)
     return {"job_id": uid}
 
 
@@ -210,32 +228,68 @@ def job_status(uid: str, actor=Depends(get_current_actor)):
         return dict(row)
 
 
-def run_report(actor, hours, uid):
+def recover_reports():
+    """Each ASGI worker can recover jobs abandoned by other workers."""
     with get_conn() as db:
-        claimed = db.execute(
-            "UPDATE refresh_jobs SET status='RUNNING' WHERE site_id=:p0 AND job_id=:p1 AND status='QUEUED'",
-            (actor["site_id"], uid),
-        )
-        if not claimed.rowcount:
+        jobs = db.execute(
+            """SELECT job_id FROM refresh_jobs WHERE status='QUEUED' OR
+            (status='RUNNING' AND lease_until<=:p0) ORDER BY created_at LIMIT 5""",
+            (int(time.time()),),
+        ).fetchall()
+    for job in jobs:
+        run_report(job["job_id"])
+
+
+def run_report(uid):
+    claim = str(uuid.uuid4())
+    now = int(time.time())
+    with get_conn() as db:
+        job = db.execute(
+            """UPDATE refresh_jobs SET status='RUNNING',lease_until=:p0,claim=:p1,attempts=attempts+1
+            WHERE job_id=:p2 AND (status='QUEUED' OR (status='RUNNING' AND lease_until<=:p3))
+            RETURNING user_id,site_id,hours,attempts""",
+            (now + 300, claim, uid, now),
+        ).fetchone()
+        if not job:
             return
+        site = job["site_id"]
+        user = db.execute(
+            """SELECT u.username,m.role_name AS role FROM users u JOIN memberships m ON u.user_id=m.user_id
+            WHERE u.user_id=:p0 AND m.site_id=:p1 AND u.is_active=1""",
+            (job["user_id"], site),
+        ).fetchone()
+    actor = dict(user or {"username": "system", "role": "system"}, site_id=site)
+    token = current_site.set(site)
     try:
-        persist_report(actor, hours, uid, background=True)
+        if not user or job["attempts"] > 3:
+            raise RuntimeError("Expired job or membership")
+        persist_report(actor, job["hours"], uid, claim)
     except Exception:
         import logging
 
         logging.getLogger(__name__).error("Report generation failed for job %s", uid)
         with get_conn() as db:
-            db.execute(
-                "UPDATE refresh_jobs SET status='FAILED' WHERE site_id=:p0 AND job_id=:p1",
-                (actor["site_id"], uid),
+            failed = db.execute(
+                "UPDATE refresh_jobs SET status='FAILED' WHERE job_id=:p0 AND claim=:p1 AND status='RUNNING'",
+                (uid, claim),
             )
-            audit(db, actor, "HANDOVER_FAILED", uid)
+            if failed.rowcount:
+                audit(db, actor, "HANDOVER_FAILED", uid)
+    finally:
+        current_site.reset(token)
 
 
-def persist_report(actor, hours, uid, background=False):
+def persist_report(actor, hours, uid, claim=None):
     site = actor["site_id"]
     report = build_shift_report(site, f"Last {hours} hours", hours)
     with get_conn() as db:
+        if claim:
+            updated = db.execute(
+                """UPDATE refresh_jobs SET status='COMPLETED' WHERE job_id=:p0 AND site_id=:p1 AND claim=:p2 AND status='RUNNING'""",
+                (uid, site, claim),
+            )
+            if not updated.rowcount:
+                return
         report["pending_approvals"] = [
             dict(r)
             for r in db.execute(
@@ -257,11 +311,6 @@ def persist_report(actor, hours, uid, background=False):
             ),
         )
         notify(db, site, "HANDOVER", "Handover awaiting review · " + actor["username"])
-        if background:
-            db.execute(
-                "UPDATE refresh_jobs SET status='COMPLETED' WHERE job_id=:p0 AND site_id=:p1",
-                (uid, site),
-            )
         audit(db, actor, "SAVE_HANDOVER", uid)
     return {"report_id": uid}
 
@@ -284,3 +333,25 @@ def approve(uid: str, actor=Depends(permission("review"))):
             )
         audit(db, actor, "APPROVE_HANDOVER", uid)
     return {"status": "approved"}
+
+
+@router.get("/search")
+def search(
+    q: str = Query(min_length=2, max_length=80), actor=Depends(get_current_actor)
+):
+    term = q.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    if len(term) < 2:
+        return {"items": []}
+    with get_conn() as db:
+        rows = db.execute(
+            """SELECT * FROM (
+            SELECT 'equipment' AS kind, asset_id AS key_value, name AS label FROM assets
+            WHERE site_id=:p0 AND lower(asset_id || ' ' || name) LIKE :p1 ESCAPE '!'
+            UNION ALL
+            SELECT 'incident',incident_id,title FROM incidents WHERE site_id=:p0 AND lower(title) LIKE :p1 ESCAPE '!'
+            UNION ALL
+            SELECT DISTINCT 'tag',tag_name,tag_name FROM alarm_events WHERE site_id=:p0 AND lower(tag_name) LIKE :p1 ESCAPE '!'
+            ) results ORDER BY label LIMIT 12""",
+            (actor["site_id"], "%" + term + "%"),
+        )
+        return {"items": [dict(r) for r in rows]}

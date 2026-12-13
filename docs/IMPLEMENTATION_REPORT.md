@@ -1,6 +1,6 @@
 # Drishya Plant Intelligence implementation report
 
-**Release recommendation** | Review in an isolated simulation. Keep live plant use and learned chattering forecasts disabled. The work is on `feat/drishya-intelligence-transformation` based on [main at inspection](https://github.com/drkanurag/DrishyaAILabs/commit/e039ee6f8232e0c1ee829964fad6d3bba9a24f02). The main branch was left untouched.
+**Release recommendation** | Review in an isolated simulation. Keep live plant use and learned chattering forecasts disabled. The work is on `feat/drishya-intelligence-verification` based on [main at inspection](https://github.com/drkanurag/DrishyaAILabs/commit/e039ee6f8232e0c1ee829964fad6d3bba9a24f02). The main branch was left untouched.
 
 ## What changed for the operator
 
@@ -21,6 +21,19 @@ The operator can select an authorized plant, inspect a recurring tag, acknowledg
 | Requests could leave an indefinite wait or stale plant state. | Shared timeout and error handling, remount on plant changes, retry, session expiry and route boundary. | Browser outage/retry, mobile navigation and authentication tests. |
 | What-if could treat time between alarms as a clear. | Require an observed clear before applying a short on-delay. Use activation counts and console windows for comparison. | Analytical code review and simulation API exercise. |
 | Expensive handovers blocked the initiating request. | Queue a background task with persisted job status and independent approval. | Completed, failed and out-of-site job tests plus a browser-created report. |
+
+## Additional checks on the verification branch
+
+| Failure or limitation | Change | Verification |
+| --- | --- | --- |
+| SQLite startup bypassed Alembic | Both dialects now run versioned migrations under a write lock | Repeated SQLite and PostgreSQL upgrades |
+| Site administrators could not delegate to another plant | Grant and revoke site roles only across plants the caller administers | Dual-role, revocation and independent review tests |
+| An interrupted handover lost execution context | Persist the requester, reporting window and expiring ownership claim | Abandoned and duplicate claim tests |
+| The category picker offered unsupported states | Offer observed categories, handle the pressure alias and reject weak support | Integration and browser checks |
+| Candidate evaluation and active artifact were easy to confuse | Distinguish research reports from selected experiments and record version history | Artifact integrity, missing file, invalid schema, disable and rollback tests |
+| The site switch and model pages could expose a stale selection | Resolve permissions and experiment history from the selected site's records | Browser switch to an empty plant and API isolation tests |
+| A slow transition could produce an empty capture and narrow tables wrapped vertically | Wait for data and use horizontally scrollable tables | Playwright and screenshot review |
+| The web proxy delayed small SSE frames with gzip | Send identity encoding and no-transform for event streams | Compare compressed and uncompressed requests, then check browser connection on each page |
 
 ## Technical records
 
@@ -46,8 +59,8 @@ Reviewed the deployed API boundary, site filters, production guards, data source
 
 ## What remains
 
-- No commissioned OPC UA, MQTT, historian or live external evidence provider. Connectivity requires an authorized read-only bridge and commissioning tests. Copilot uses bounded lexical retrieval by default and an optional extractive selector. No validated cause ranking is available.
-- The Twin shows registered relationships and observed states. It has no process physics. Equipment trends cannot establish degradation. No reliable failure, warning-time or remaining-life labels exist. Automatic model promotion, rollback and predictive notifications remain disabled or unimplemented.
-- Handover jobs run in-process. A worker crash can leave an incomplete job. Shift names are labels over rolling hours. A durable scheduler, production retention, aggregate caching and enterprise identity management remain open.
-- Replay shows up to 500 recent events. What-if covers tag exclusions, delay and repeated-message suppression. Alternative operator strategies, grouped scenario optimization, full report customization and all-plant comparisons remain open.
+- No commissioned OPC UA, MQTT, historian or live external evidence provider. Connectivity requires an authorized read-only bridge and commissioning tests. Copilot uses bounded lexical retrieval by default with optional embedding reranking and an extractive selector. No validated cause ranking is available.
+- The Twin shows registered relationships and observed states. It has no process physics. Equipment trends cannot establish degradation. No reliable failure, warning-time or remaining-life labels exist. Manual experiment rollback is available in simulation. Production promotion and predictive notifications remain disabled.
+- Handover jobs run in-process. Claims can be recovered after five minutes. Long-running or repeatedly interrupted tasks still need monitoring. Shift names are labels over rolling hours. A durable scheduler, production retention, aggregate caching and enterprise identity management remain open.
+- Replay shows up to 500 recent events. What-if covers tag exclusions, historical end time, delay, debounce, grouping and optional handling-time assumptions. Queueing strategies, optimization, roster-based reports and all-plant comparisons remain open.
 - Database and browser tests used small fixtures. No real production database, industrial workload, complete visual accessibility audit or cross-browser certification was available. See the [roadmap](PRODUCT_ROADMAP.md) for acceptance evidence.

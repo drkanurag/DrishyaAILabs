@@ -3,7 +3,7 @@
 import { Check, ShieldAlert, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api, role, username } from "@/services/api";
+import { api, role, username, profile } from "@/services/api";
 
 export default function RationalizationPage() {
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
@@ -54,7 +54,7 @@ export default function RationalizationPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Admin role required to approve/reject.",
+          : "Independent review permission required.",
       );
     }
   };
@@ -186,9 +186,10 @@ export default function RationalizationPage() {
                   <span className="text-[11px] text-[var(--text-secondary)]">
                     Engineer: {String(item.engineer)}
                   </span>
+                  {item.status==="APPROVED" && item.engineer!==username && (role==="admin" || (role==="engineer" && profile.engineer_review)) && <button className="action" onClick={()=>{if(confirm("Record a completed manual implementation? This does not change plant equipment."))void handleReview(String(item.request_id),"IMPLEMENTED_MANUALLY")}}>Record manual implementation</button>}
                   <div
                     hidden={
-                      role !== "admin" ||
+                      (role !== "admin" && !(role==="engineer" && profile.engineer_review)) ||
                       item.engineer === username ||
                       item.status !== "PENDING_REVIEW"
                     }

@@ -4,11 +4,13 @@ import { api, request } from "@/services/api";
 import { Empty, useData } from "@/components/ui/Workspace";
 import type { IncidentRecord, InvestigationRecord } from "@/types/plant";
 export default function Investigations() {
-  const { data, refresh } = useData<{ items: IncidentRecord[] }>("incidents");
+  const incidentId=new URLSearchParams(location.search).get("id");
+  const { data, refresh } = useData<{ items: IncidentRecord[] }>(incidentId?"incidents?incident_id="+encodeURIComponent(incidentId):"incidents");
   const [result, set] = useState<InvestigationRecord>();
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">Incident investigations</h1>
+      {incidentId && <a className="text-teal-300" href="/incidents">All investigations</a>}
       <form
         className="panel flex flex-wrap gap-3"
         onSubmit={async (e) => {

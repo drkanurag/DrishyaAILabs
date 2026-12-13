@@ -101,3 +101,13 @@ Compared with main at e039ee6. The inventory includes this report. No deletions.
 | Updated | [tests/integration/test_backend_api_and_e2e.py](../tests/integration/test_backend_api_and_e2e.py) | Authenticate the existing integration workflow |
 | Added | [tests/integration/test_platform.py](../tests/integration/test_platform.py) | Test site isolation, lifecycle, migrations, evidence and jobs |
 | Added | [tests/unit/test_controls.py](../tests/unit/test_controls.py) | Test analytics boundaries, registry guards and threshold constraints |
+
+## Additional files in the verification branch
+
+| Status | File | Purpose |
+| --- | --- | --- |
+| Added | [database/alembic/versions/0002_site_controls.py](../database/alembic/versions/0002_site_controls.py) | Preserve site settings, model selections and job recovery state |
+| Updated | [frontend/package-lock.json](../frontend/package-lock.json) | Lock linting, browser testing and patched CSS dependencies |
+| Added | [models/registry/markov_2.1.0.json](../models/registry/markov_2.1.0.json) | Experimental asset and shift-conditioned sequence artifact |
+| Updated | [src/evaluation/calibration.py](../src/evaluation/calibration.py) | Apply consistent formatting to the calibration module |
+| Updated | [src/evaluation/group_evaluation.py](../src/evaluation/group_evaluation.py) | Use only earlier training observations for grouped validation |

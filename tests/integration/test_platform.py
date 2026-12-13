@@ -2,6 +2,7 @@ import base64
 import hashlib
 import time
 
+import secrets
 import jwt
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,7 @@ from backend.core.security import verify_password
 from backend.services.ingestion import replay
 
 SITE = "sagd-demo-01"
-PASSWORD = "isolated-test-123"
+PASSWORD = secrets.token_urlsafe(24)
 
 
 def login(c, name="admin", password=PASSWORD):
@@ -80,7 +81,7 @@ def test_lockout_and_reset(client):
     assert login(client).status_code == 200
     body = {
         "username": "operator",
-        "password": "new-password-for-test",
+        "password": secrets.token_urlsafe(24),
         "role": "operator",
     }
     assert client.post("/api/v1/auth/users", json=body).is_success
@@ -256,6 +257,7 @@ def test_upgrade_and_rehash(tmp_path, monkeypatch):
 
 def test_limit(client, monkeypatch):
     login(client)
+    client.get("/api/v1/events").raise_for_status()
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MIN", 1)
     assert client.get("/api/v1/events").status_code == 429
 
@@ -375,3 +377,171 @@ def test_report_jobs(client, monkeypatch):
         "/api/v1/sites", json={"name": "Other site", "code": "OTHER"}
     ).raise_for_status()
     assert client.get(url + "/" + job + "?site_id=OTHER").status_code == 404
+
+
+def test_site_roles_and_review(client):
+    c = client
+    login(c)
+    c.post("/api/v1/sites", json={"code": "west", "name": "West"}).raise_for_status()
+    access = {"username": "operator", "target_site": "west", "role": "engineer"}
+    path = "/api/v1/auth/membership"
+    c.post(path, json=access).raise_for_status()
+    c.post(
+        "/api/v1/auth/review-policy?site_id=west", json={"engineer_review": True}
+    ).raise_for_status()
+    proposal = c.post(
+        "/api/v1/rationalization?site_id=west",
+        json={
+            "site_id": "west",
+            "tag_name": "ABC",
+            "current_priority": "HIGH",
+            "proposed_priority": "LOW",
+            "justification": "Review workload",
+        },
+    ).json()
+    login(c, "operator")
+    assert c.get("/api/v1/auth/me").json()["role"] == "operator"
+    west = c.get("/api/v1/auth/me?site_id=west").json()
+    assert west["role"] == "engineer" and west["engineer_review"]
+    assert c.post(path, json=access).status_code == 403
+    c.patch(
+        "/api/v1/rationalization/" + proposal["request_id"] + "?site_id=west",
+        json={"status": "APPROVED"},
+    ).raise_for_status()
+    login(c)
+    c.post(path, json=dict(access, role="revoke")).raise_for_status()
+    login(c, "operator")
+    assert c.get("/api/v1/auth/me?site_id=west").status_code == 403
+    init_database()
+    with get_conn() as db:
+        assert (
+            db.execute("SELECT version_num FROM alembic_version").fetchone()[
+                "version_num"
+            ]
+            == "0002_site_controls"
+        )
+
+
+def test_recover_expired_claim_once(client):
+    from backend.api.routes.workspace import recover_reports, run_report
+
+    user = login(client).json()["user"]
+    with get_conn() as db:
+        db.execute(
+            "INSERT INTO refresh_jobs(job_id,site_id,status,hours,user_id,lease_until,claim,created_at) VALUES('abandoned',:p0,'RUNNING',8,:p1,1,'expired','2026-01-01')",
+            (SITE, user["user_id"]),
+        )
+    recover_reports()
+    run_report("abandoned")
+    assert (
+        client.get("/api/v1/handovers/jobs/abandoned").json()["status"] == "COMPLETED"
+    )
+    assert len(client.get("/api/v1/handovers").json()["items"]) == 1
+
+
+def test_select_and_restore_experiment(client):
+    path = "/api/v1/models/sequence"
+
+    def choose(v):
+        return client.post(
+            path, json={"version": v, "reason": "Compare historical versions"}
+        )
+
+    login(client, "operator")
+    assert choose("2.1.0").status_code == 403
+    login(client)
+    assert choose("99").status_code == 422
+    for v in ("2.1.0", None, "2.0.0"):
+        assert choose(v).json() == {"version": v, "operational": False}
+        result = client.get(
+            "/api/v1/predictions/next-alarm?current_alarm_type=Pressure"
+        )
+        if v:
+            assert result.json()["model_version"] == v
+        else:
+            assert result.status_code == 409
+    assert len(client.get("/api/v1/models/registry").json()["history"]) == 3
+
+
+def test_provider_cannot_add_sources(client, monkeypatch):
+    from backend.services import copilot_service as service
+
+    login(client)
+    monkeypatch.setenv("DRISHYA_RAG_URL", "https://test.invalid")
+    monkeypatch.setenv("DRISHYA_RAG_KEY", "test-only")
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"citation_ids": ["INCIDENT:made-up"]}
+
+    monkeypatch.setattr(service.httpx, "post", lambda *args, **kwargs: Response())
+    answer = client.post(
+        "/api/v1/investigations", json={"site_id": SITE, "question": "Why PI-204A?"}
+    ).json()
+    assert answer["status"] == "LLM_UNAVAILABLE" and answer["citations"]
+    assert all("made-up" not in item["source_id"] for item in answer["citations"])
+    wrong = client.post(
+        "/api/v1/investigations",
+        json={"site_id": SITE, "question": "Why repeated ZZ-9999?"},
+    ).json()
+    assert wrong["status"] == "INSUFFICIENT_EVIDENCE" and not wrong["citations"]
+
+
+def test_grouping_and_search_are_scoped(client):
+    login(client)
+    assert client.get("/api/v1/search?q=PI-204").json()["items"]
+    client.post(
+        "/api/v1/sites", json={"code": "GROUP", "name": "Grouping lab"}
+    ).raise_for_status()
+    assert not client.get("/api/v1/search?q=PI-204&site_id=GROUP").json()["items"]
+    for i, priority in enumerate(("LOW", "LOW", "HIGH")):
+        client.post(
+            "/api/v1/events",
+            json=dict(
+                site_id="GROUP",
+                source_event_id=str(i),
+                tag_name="T" + str(i),
+                asset_id="A",
+                console_id="C",
+                alarm_type="Test",
+                priority=priority,
+                state="ACTIVE",
+                occurred_at=f"2023-05-01T12:00:0{i}Z",
+            ),
+        ).raise_for_status()
+    scenario = client.post(
+        "/api/v1/simulations/what-if",
+        json=dict(
+            site_id="GROUP",
+            group_seconds=10,
+            baseline_seconds=60,
+            proposed_seconds=30,
+            end="2023-05-01T12:03:00Z",
+        ),
+    ).json()
+    assert scenario["grouped"] == 1
+    assert scenario["priorities_after"] == {"LOW": 1, "HIGH": 1}
+    assert (
+        scenario["handling_minutes_before"],
+        scenario["handling_minutes_after"],
+    ) == (3, 1)
+    assert client.get("/api/v1/events?site_id=GROUP").json()["total"] == 3
+
+
+def test_muted_notifications_and_unsupported_category(client):
+    login(client)
+    client.post("/api/v1/preferences", json=["ALARM"]).raise_for_status()
+    client.post("/api/v1/events/simulate?tag_name=PI-204A").raise_for_status()
+    assert all(
+        n["category"] != "ALARM" or n["priority"] == "CRITICAL"
+        for n in client.get("/api/v1/notifications").json()["items"]
+    )
+    assert (
+        client.get(
+            "/api/v1/predictions/next-alarm?current_alarm_type=Others"
+        ).status_code
+        == 400
+    )

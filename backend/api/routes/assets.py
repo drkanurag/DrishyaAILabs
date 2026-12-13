@@ -52,7 +52,7 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
             (site_id,),
         ).fetchall()
         incidents = conn.execute(
-            "SELECT incident_id, title, severity, status, asset_id FROM incidents WHERE site_id = :p0 LIMIT 10",
+            "SELECT incident_id, title, severity, status, asset_id FROM incidents WHERE site_id = :p0 ORDER BY created_at DESC LIMIT 50",
             (site_id,),
         ).fetchall()
 
@@ -94,6 +94,11 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
                 "data": dict(
                     a,
                     alarms=alarms,
+                    priority_alarms=sum(
+                        e["priority"] in {"HIGH", "CRITICAL"} for e in alarms
+                    ),
+                    related_cases=[dict(r) for r in incidents if r["asset_id"] == aid],
+                    maintenance="No maintenance source configured",
                     tags=[t["tag_name"] for t in tags if t["asset_id"] == aid],
                     incidents=[r["title"] for r in incidents if r["asset_id"] == aid],
                     relationships=[

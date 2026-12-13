@@ -162,7 +162,9 @@ async def stream(
             subscribers -= 1
 
     return StreamingResponse(
-        generate(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+        generate(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Content-Encoding": "identity"},
     )
 
 

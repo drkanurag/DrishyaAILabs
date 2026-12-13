@@ -10,7 +10,7 @@ FastAPI middleware checks the request size, origin, rate and session before rout
 | Engineer | Operator privileges plus ingestion, simulation in simulation mode, proposals, handover review, diagnostics, research evaluation and own site audit entries. |
 | Admin | All site privileges including account management, site creation, policy and document updates, rationalization decisions and site audit history. |
 
-Single-site account administration refuses to edit the current admin or a user with other memberships. New sites grant the creating admin access. Independent handover review is enforced by the database update predicate. Rationalization approval requires a different administrator from the proposer. No approval controls equipment.
+Single-site account administration refuses to edit the current admin or a user with other memberships. New sites grant the creating admin access. Independent handover review is enforced by the database update predicate. Rationalization approval requires an independent administrator or an independent engineer when enabled for that site. Administrators may grant, change or revoke another member's role across two plants they administer. This invalidates the member's sessions. Password resets are administrator-assisted for single-site users. Multi-site passwords require central administration. No approval controls equipment.
 
 ## Session lifecycle
 
@@ -24,4 +24,4 @@ Single-site account administration refuses to edit the current admin or a user w
 
 Application-level isolation depends on scoped queries. There is no PostgreSQL row-level security. Database owners can change triggers. Separate DDL and runtime privileges, forward records to independent storage, and review all site assignments before deployment. Compose is private to a local host and lacks production TLS, external secret rotation, MFA and centralized identity. Configure trusted client addressing before relying on per-IP limits behind a proxy.
 
-Review document contents and provider agreements before sending excerpts outside a plant. The HTTPS provider is optional. Approved documents and user text are evidence, never executable instructions. Only load trusted serialized joblib artifacts. The file hashes detect changes relative to the repository manifest and do not establish signer identity. CI audit results are advisory and do not replace a security review.
+Review document contents and provider agreements before sending excerpts outside a plant. The HTTPS provider is optional. Approved documents and user text are evidence, never executable instructions. Only load trusted serialized joblib artifacts. The file hashes detect changes relative to the repository manifest and do not establish signer identity. The CI Python dependency audit is advisory and do not replace a security review.

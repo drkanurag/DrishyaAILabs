@@ -14,7 +14,10 @@ const QUICK_PROMPTS = [
 ];
 
 export default function CopilotPage() {
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(()=>{
+    const asset=new URLSearchParams(location.search).get("asset");
+    return asset?"Investigate related alarms for "+asset:"";
+  });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<InvestigationRecord | null>(null);
   const [history, setHistory] = useState<InvestigationRecord[]>([]);
