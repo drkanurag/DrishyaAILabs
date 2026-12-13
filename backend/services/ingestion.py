@@ -7,6 +7,13 @@ from pydantic import ValidationError
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.schemas.alarm import AlarmEventInput
+from backend.services.alarm_policy import (
+    CHATTERING_MINIMUM_ACTIVATIONS,
+    CHATTERING_WINDOW_MINUTES,
+    FLOOD_ENTRY_ACTIVATIONS,
+    FLOOD_WINDOW_MINUTES,
+    crossed_threshold,
+)
 
 
 def notify(db, site, category, message, priority="MEDIUM"):
@@ -120,35 +127,43 @@ def ingest_validated_event(
             from datetime import timedelta
 
             end = record["occurred_at"]
-            start = (event.occurred_at - timedelta(minutes=30)).isoformat()
+            start = (
+                event.occurred_at - timedelta(minutes=CHATTERING_WINDOW_MINUTES)
+            ).isoformat()
             n = db.execute(
                 "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
                 (event.site_id, event.tag_name, start, end),
             ).fetchone()["n"]
-            if n == 3:
+            # Alert only on the transition from below to at/above the threshold,
+            # so backfills and repeat calculations do not duplicate notices.
+            if crossed_threshold(n - 1, n, CHATTERING_MINIMUM_ACTIVATIONS):
                 notify(
                     db,
                     event.site_id,
                     "CHATTERING",
-                    event.tag_name + " · Three activations in 30 minutes",
+                    event.tag_name
+                    + f" · {CHATTERING_MINIMUM_ACTIVATIONS} activations in "
+                    f"{CHATTERING_WINDOW_MINUTES} minutes",
                 )
             console = event.console_id or "UNASSIGNED"
             policy = db.execute(
                 "SELECT entry FROM policies WHERE site_id=:p0 AND console_id IN (:p1,'*') ORDER BY CASE WHEN console_id=:p1 THEN 0 ELSE 1 END LIMIT 1",
                 (event.site_id, console),
             ).fetchone()
-            entry = policy["entry"] if policy else 10
-            start = (event.occurred_at - timedelta(minutes=10)).isoformat()
+            entry = max(1, int(policy["entry"] if policy else FLOOD_ENTRY_ACTIVATIONS))
+            start = (
+                event.occurred_at - timedelta(minutes=FLOOD_WINDOW_MINUTES)
+            ).isoformat()
             n = db.execute(
                 "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND COALESCE(console_id,'UNASSIGNED')=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
                 (event.site_id, console, start, end),
             ).fetchone()["n"]
-            if n == entry:
+            if crossed_threshold(n - 1, n, entry):
                 notify(
                     db,
                     event.site_id,
                     "FLOOD",
-                    f"{console} · {entry} activations in 10 minutes",
+                    f"{console} · {entry} activations in {FLOOD_WINDOW_MINUTES} minutes",
                     "HIGH",
                 )
         record_audit(

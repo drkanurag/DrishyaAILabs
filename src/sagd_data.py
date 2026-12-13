@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,10 +39,14 @@ class SAGDDatasetBundle:
 
 def resolve_workbook_path(root: Path | None = None, explicit_path: str | Path | None = None) -> Path:
     """Resolve the supplied IM009B Excel workbook path from explicit or standard workspace locations."""
-    if explicit_path is not None:
-        candidate = Path(explicit_path)
-        if not candidate.exists():
-            raise FileNotFoundError(f"Workbook not found: {candidate}")
+    if explicit_path is None:
+        explicit_path = os.environ.get("DRISHYA_SAGD_DATASET_PATH")
+    if explicit_path:
+        candidate = Path(explicit_path).expanduser()
+        if not candidate.is_file():
+            raise FileNotFoundError(
+                "Authorized SAGD workbook not found at the configured path"
+            )
         return candidate
 
     base = root or Path(__file__).resolve().parents[1]

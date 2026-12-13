@@ -1,0 +1,78 @@
+{
+  "dataset_version": "SAGD-IM009B-5db25e4f4b62",
+  "source": "IM009B-XLS-ENG.xlsx (authorized local workbook)",
+  "workbook_sha256": "5db25e4f4b62bc9e3cf1233582c6fe51bbb7baadf1effab32a26acd520cbf921",
+  "sheets": {
+    "training": "Training Data 20000",
+    "testing": "Test Data for LR and DT",
+    "visualization": "Data for Visualization"
+  },
+  "feature_columns": [
+    "ATD",
+    "M",
+    "Flow",
+    "Level",
+    "Pressure",
+    "Temperature",
+    "Others",
+    "Hour:0-6",
+    "Hour:7-12",
+    "Hour:13-18",
+    "Hour:19-24",
+    "1st Week",
+    "2nd week",
+    "3rd week",
+    "4th week"
+  ],
+  "excluded_columns": [
+    "SO",
+    "CHB",
+    "Z",
+    "Exp(Z)",
+    "P(Y=1)",
+    "S NO"
+  ],
+  "target_definition": "CHB: chattering behaviour label supplied by the workbook",
+  "training_rows": 20000,
+  "testing_rows": 2000,
+  "training_rows_after_cleaning": 13548,
+  "testing_rows_after_cleaning": 1127,
+  "duplicate_handling": {
+    "policy": "Drop exact repeats and feature vectors with conflicting labels; keep repeated valid events.",
+    "training": {
+      "rows_before": 20000,
+      "rows_with_missing_fields": 0,
+      "rows_with_conflicting_labels": 3526,
+      "exact_duplicate_rows_removed": 2926,
+      "rows_after": 13548
+    },
+    "testing": {
+      "rows_before": 2000,
+      "rows_with_missing_fields": 0,
+      "rows_with_conflicting_labels": 331,
+      "exact_duplicate_rows_removed": 542,
+      "rows_after": 1127
+    }
+  },
+  "duplicate_findings": {
+    "train_exact_duplicates": 4049,
+    "train_feature_duplicates": 5930,
+    "test_feature_overlap_with_train_rows": 1485
+  },
+  "label_counts": {
+    "training": {
+      "0": 12288,
+      "1": 1260
+    },
+    "testing": {
+      "0": 994,
+      "1": 133
+    }
+  },
+  "time_coverage": "None. The labelled sheets have no event timestamps.",
+  "known_limitations": [
+    "Tag overlap between the training and test sheets is high.",
+    "Chronological validation is impossible on the labelled sheets.",
+    "The label is a workbook classification label, not a future forecast."
+  ]
+}
