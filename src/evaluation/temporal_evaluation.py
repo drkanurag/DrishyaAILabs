@@ -118,6 +118,19 @@ def select_threshold_on_validation(
     ], sweep
 
 
+def select_operational_threshold(
+    y_true: np.ndarray,
+    y_probability: np.ndarray,
+    minimum_specificity: float = 0.70,
+) -> dict[str, float]:
+    threshold, sweep = select_threshold_on_validation(
+        y_true,
+        y_probability,
+        minimum_specificity=minimum_specificity,
+    )
+    return next(candidate for candidate in sweep if candidate["threshold"] == threshold)
+
+
 def compute_operator_metrics(
     y_true: np.ndarray,
     y_prob: np.ndarray,

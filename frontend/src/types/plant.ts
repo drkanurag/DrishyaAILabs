@@ -1,88 +1,13 @@
-export interface OverviewMetrics {
-  activations: number;
-  previous_activations: number;
-  risk_contributions?: Record<string, number>;
-  site_id: string;
-  environment: string;
-  last_updated: string;
-  kpis: {
-    critical_alarms?: number;
-    active_alarms: number;
-    flood_windows: number;
-    chattering_tags: number;
-    open_incidents: number;
-  };
-  priority_distribution: Record<string, { count: number; pct: number }>;
-  timeline: Array<{
-    time: string;
-    total: number;
-    high: number;
-    medium: number;
-    low: number;
-  }>;
-  console_workload: Array<{
-    console_id: string;
-    total_alarms: number;
-    alarms_per_hour: number;
-    isa18_status: string;
-  }>;
-  plant_risk_score: number;
-  risk_explanation?: string;
-  plant_risk_level: string;
-  is_simulation?: boolean;
-}
+import type { components } from "./generated-api";
 
-export interface AlarmEvent {
-  event_id: string;
-  source_event_id: string;
-  site_id: string;
-  asset_id: string | null;
-  console_id: string | null;
-  tag_name: string;
-  alarm_type: string;
-  state: "ACTIVE" | "CLEARED" | "ACKNOWLEDGED";
-  priority: string | null;
-  message: string | null;
-  acknowledged_by: string | null;
-  acknowledged_at: string | null;
-  occurred_at: string;
-  received_at: string;
-  provenance: string;
-}
-
-export interface BadActor {
-  previous: number;
-  repeats: number;
-  repeat_ratio: number;
-  since_implementation: number | null;
-  closed_minutes: number | null;
-  tag_name: string;
-  asset_id: string | null;
-  console_id: string | null;
-  alarm_type: string;
-  occurrences: number;
-  volume_pct: number;
-  cumulative_pct: number;
-  recurrence_rate_per_hour: number;
-  avg_recurrence_interval_min: number;
-  flood_contributor: boolean;
-  high_priority_count: number;
-}
-
-export interface FloodWindow {
-  active: boolean;
-  window_start: string;
-  episode: number;
-  priorities: Record<string, number>;
-  console_id: string;
-  start_time: string;
-  end_time: string;
-  duration_minutes: number;
-  alarm_count: number;
-  peak_10m_rate: number;
-  affected_assets: string[];
-  repeated_alarm_contribution_pct: number;
-}
+export type OverviewMetrics = components["schemas"]["OverviewResponse"];
+export type AlarmEvent = components["schemas"]["AlarmEventResponse"];
+export type EventPage = components["schemas"]["EventPage"];
+export type BadActor = components["schemas"]["BadActor"];
+export type BadActorsResponse = components["schemas"]["BadActorsResponse"];
+export type FloodWindow = components["schemas"]["FloodWindow"];
+export type FloodsResponse = components["schemas"]["FloodsResponse"];
+export type ChatteringResponse = components["schemas"]["ChatteringResponse"];
 
 export interface ChatteringPrediction {
   tag_name: string;

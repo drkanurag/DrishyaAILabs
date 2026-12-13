@@ -431,9 +431,22 @@ def upgrade_schema(conn):
                 f"INSERT INTO {t.name} ({','.join(fields)}) SELECT {','.join(values)} FROM drishya_legacy_v1.{t.name}"
             )
         if t.name == "roles":
-            conn.exec_driver_sql(
-                "INSERT INTO roles(role_name) VALUES ('operator'),('engineer'),('admin') ON CONFLICT DO NOTHING"
-            )
+            role_columns = {
+                column["name"] for column in inspect(conn).get_columns("roles")
+            }
+            if "role_id" in role_columns:
+                conn.exec_driver_sql(
+                    """INSERT INTO roles(role_id,role_name,description,permissions)
+                    VALUES ('operator','operator',NULL,'[]'),
+                           ('engineer','engineer',NULL,'[]'),
+                           ('admin','admin',NULL,'[]')
+                    ON CONFLICT(role_name) DO NOTHING"""
+                )
+            else:
+                conn.exec_driver_sql(
+                    "INSERT INTO roles(role_name) VALUES "
+                    "('operator'),('engineer'),('admin') ON CONFLICT DO NOTHING"
+                )
     if "memberships" not in existing and ("users" in existing or archived):
         # Only unambiguous single-site installations inherit the old global role.
         conn.exec_driver_sql(

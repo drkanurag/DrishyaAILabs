@@ -59,9 +59,17 @@ def rolling(times, minutes):
 
 
 def compute_flood_windows(
-    df, threshold_per_10m=10, exit_threshold=None, configuration=None, as_of=None
+    df,
+    threshold_per_10m=10,
+    exit_threshold=None,
+    configuration=None,
+    as_of=None,
+    *,
+    entry_threshold=None,
 ):
     """Closed trailing interval. Exit when count falls below exit_count even during silence."""
+    if entry_threshold is not None:
+        threshold_per_10m = entry_threshold
     work = activations(df)
     if work.empty:
         return []
@@ -150,6 +158,7 @@ def compute_chattering_tags(
                     else None,
                     "total_events": int(len(g)),
                     "peak_30m_repeats": int(max_30m),
+                    "repeated_occurrences": int(max_30m),
                     "avg_interval_minutes": round(float(intervals.mean()), 2)
                     if not intervals.empty
                     else 0.0,

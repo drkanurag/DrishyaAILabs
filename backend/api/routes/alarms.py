@@ -9,6 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.core.security import get_current_actor, require_permission, selected_site
+from backend.schemas.analytics import (
+    BadActorsResponse,
+    ChatteringResponse,
+    FloodsResponse,
+    OverviewResponse,
+)
 from backend.services.analytics import (
     _load_events_df,
     compute_chattering_tags,
@@ -107,14 +113,14 @@ def acknowledge_alarm(
     }
 
 
-@router.get("/metrics/overview")
+@router.get("/metrics/overview", response_model=OverviewResponse)
 def metrics_overview(
     site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
     return get_overview_metrics(site_id=site_id, hours=hours)
 
 
-@router.get("/metrics/floods")
+@router.get("/metrics/floods", response_model=FloodsResponse)
 def metrics_floods(
     site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
@@ -130,7 +136,7 @@ def metrics_floods(
     }
 
 
-@router.get("/metrics/chattering")
+@router.get("/metrics/chattering", response_model=ChatteringResponse)
 def metrics_chattering(
     site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
@@ -139,7 +145,7 @@ def metrics_chattering(
     return {"site_id": site_id, "chattering_tags": tags, "count": len(tags)}
 
 
-@router.get("/metrics/bad-actors")
+@router.get("/metrics/bad-actors", response_model=BadActorsResponse)
 def metrics_bad_actors(
     site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:

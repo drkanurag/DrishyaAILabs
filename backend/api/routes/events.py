@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.config import settings
 from backend.core.database import get_conn
 from backend.core.security import permission, resolve_actor, selected_site
+from backend.schemas.events import AlarmEventResponse, EventPage
 from backend.integrations.adapters import MQTTAdapter, OPCUAAdapter, SimulationAdapter
 from backend.services.ingestion import (
     ingest_raw_payload,
@@ -168,7 +169,7 @@ async def stream(
     )
 
 
-@router.get("")
+@router.get("", response_model=EventPage)
 def list_events(
     site_id: str = Depends(selected_site),
     tag_name: str | None = None,
@@ -234,7 +235,7 @@ def list_events(
         return dict(total=n, limit=limit, offset=offset, items=[dict(r) for r in rows])
 
 
-@router.get("/{event_id}")
+@router.get("/{event_id}", response_model=AlarmEventResponse)
 def get_event(event_id: str, site_id: str = Depends(selected_site)):
     with get_conn() as db:
         row = db.execute(

@@ -10,7 +10,7 @@ python -m backend.bootstrap
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-In a second terminal, run `cd frontend`, `npm ci` and `npm run dev`. Use [the frontend](http://127.0.0.1:3000) for browser sessions. Next rewrites `/api` and `/health` to the backend. The build-time `NEXT_PUBLIC_API_URL` defaults to the local API. The frontend container uses the internal service address. Keep credentials out of all public variables.
+In a second terminal, run `cd frontend`, `npm ci` and `npm run dev`. Use [the frontend](http://127.0.0.1:3000) for browser sessions. Next rewrites the same-origin `/api` and `/health` paths to the backend. The build-time `INTERNAL_API_URL` defaults to the local API and is used only by the Next.js server-side proxy; browser code does not receive a Docker service address.
 
 ## Configuration
 

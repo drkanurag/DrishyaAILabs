@@ -124,10 +124,9 @@ export const api = {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "") qs.set(k, String(v));
     });
-    return request<{
-      total: number;
-      items: import("@/types/plant").AlarmEvent[];
-    }>(`/api/v1/events?${qs.toString()}`);
+    return request<import("@/types/plant").EventPage>(
+      `/api/v1/events?${qs.toString()}`,
+    );
   },
   simulateEvent: (siteId = site, tagName?: string, count = 1) => {
     const qs = new URLSearchParams({ site_id: siteId, count: String(count) });
@@ -146,17 +145,15 @@ export const api = {
       method: "POST",
     }),
   getFloods: (siteId = site, hours = 24) =>
-    request<{
-      isa18_threshold_per_10m: number;
-      flood_windows: import("@/types/plant").FloodWindow[];
-      total_floods: number;
-    }>(`/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`),
+    request<import("@/types/plant").FloodsResponse>(
+      `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
+    ),
   getBadActors: (siteId = site, hours = 24) =>
-    request<{ bad_actors: import("@/types/plant").BadActor[] }>(
+    request<import("@/types/plant").BadActorsResponse>(
       `/api/v1/metrics/bad-actors?site_id=${siteId}&hours=${hours}`,
     ),
   getChatteringTags: (siteId = site, hours = 24) =>
-    request<{ chattering_tags: Array<Record<string, unknown>>; count: number }>(
+    request<import("@/types/plant").ChatteringResponse>(
       `/api/v1/metrics/chattering?site_id=${siteId}&hours=${hours}`,
     ),
   predictChattering: (

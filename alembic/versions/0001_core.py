@@ -4,6 +4,8 @@ from database.schema_v1 import upgrade_schema
 
 revision = "0001_core"
 down_revision = None
+branch_labels = None
+depends_on = None
 
 
 def upgrade():

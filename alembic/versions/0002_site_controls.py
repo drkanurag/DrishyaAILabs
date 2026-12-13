@@ -1,10 +1,12 @@
 """Per-site governance, immutable model choices and recoverable handover jobs."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0002_site_controls"
 down_revision = "0001_core"
+branch_labels = None
+depends_on = None
 
 
 def upgrade():
@@ -34,7 +36,6 @@ def upgrade():
         "refresh_jobs",
         sa.Column("attempts", sa.Integer, nullable=False, server_default="0"),
     )
-    # Older jobs did not persist enough information to reproduce the request.
     op.execute(
         "UPDATE refresh_jobs SET status='FAILED' WHERE status IN ('QUEUED','RUNNING')"
     )

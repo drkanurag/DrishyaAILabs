@@ -2,6 +2,22 @@
 
 Use the same origin as the web app. Most endpoints are under `/api/v1`. In development, [interactive OpenAPI](http://127.0.0.1:8000/docs) is available on the directly started API. Browser traffic uses Next's rewrites. Production disables the generated docs.
 
+## Generated contracts
+
+The analytics and event list/detail response models in FastAPI are the source
+for their generated frontend types. Regenerate the committed schema and
+TypeScript definitions after changing those models:
+
+```powershell
+python scripts/export_openapi.py
+cd frontend
+npm run api:types
+```
+
+CI checks that both generated files are current. Other endpoints still need
+explicit response models before their frontend types can be generated from a
+fully authoritative contract.
+
 ## Authenticate and read
 
 The example uses an existing local account. The session cookie stays in memory. For nonlocal deployments use HTTPS.

@@ -7,6 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U drishya -d drishya"]
       interval: 5s
@@ -14,11 +15,15 @@ services:
       retries: 15
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 15
+    restart: unless-stopped
   backend:
     build:
       context: .
@@ -46,8 +51,11 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
+      args:
+        INTERNAL_API_URL: http://backend:8000
     environment:
       HOSTNAME: 0.0.0.0
+      INTERNAL_API_URL: http://backend:8000
     ports: ["127.0.0.1:${DRISHYA_PORT:-3000}:3000"]
     depends_on:
       backend:
@@ -57,6 +65,8 @@ services:
       interval: 8s
       timeout: 5s
       retries: 15
+    restart: unless-stopped
 
 volumes:
   pg_data:
+  redis_data:

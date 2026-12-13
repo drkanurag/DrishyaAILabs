@@ -1,5 +1,10 @@
+import nextPlugin from "@next/eslint-plugin-next";
 import ts from "@typescript-eslint/parser";
 export default [
+  {
+    plugins: { "@next/next": nextPlugin },
+    rules: { ...nextPlugin.configs.recommended.rules },
+  },
   {
     files: ["**/*.tsx", "**/*.ts"],
     languageOptions: {

@@ -73,7 +73,7 @@ def init_database():
     settings.validate()
     engine = database_engine(settings.DATABASE_URL)
     config = Config()
-    config.set_main_option("script_location", str(ROOT_DIR / "database" / "alembic"))
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
     with engine.begin() as conn:
         if engine.dialect.name == "postgresql":
             conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))

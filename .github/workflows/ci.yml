@@ -44,6 +44,11 @@ jobs:
           ruff check backend database --select F,E9
           bandit -r backend -lll
 
+      - name: Verify generated OpenAPI schema
+        run: |
+          python scripts/export_openapi.py
+          git diff --exit-code -- frontend/openapi.json
+
       - name: Verify installed dependencies
         run: python -m pip check
 
@@ -176,6 +181,11 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Verify generated TypeScript API types
+        run: |
+          npm run api:types
+          git diff --exit-code -- openapi.json src/types/generated-api.ts
 
       - run: npm audit --audit-level=high
       - run: npm run lint

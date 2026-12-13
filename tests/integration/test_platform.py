@@ -418,7 +418,7 @@ def test_site_roles_and_review(client):
             db.execute("SELECT version_num FROM alembic_version").fetchone()[
                 "version_num"
             ]
-            == "0002_site_controls"
+            == "0003_merge_histories"
         )
 
 
