@@ -29,6 +29,7 @@ data/external_alarm_events.csv
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/*.tsbuildinfo
 database/*.db
 
 .env
