@@ -48,7 +48,7 @@ Reviewed the deployed API boundary, site filters, production guards, data source
 
 ## Screenshots
 
-[Download the 17 PNG files from the first verification run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353/artifacts/16673229136). These are Chromium captures against the running Docker stack, with synthetic records and a disposable admin. GitHub may require repository sign-in. Each deployment job publishes an archive for that revision. Use the latest successful run for the activation-order panel.
+[Download the 17 PNG files including the activation-order panel](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49109326925/artifacts/16674815479). These are Chromium captures against the running Docker stack, with synthetic records and a disposable admin. GitHub may require repository sign-in. Each deployment job publishes an archive for that revision.
 
 | Workflow | Files |
 | --- | --- |

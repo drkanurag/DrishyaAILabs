@@ -82,7 +82,7 @@ Compared with main at e039ee6. The inventory includes this report. No deletions.
 | Added | [frontend/src/components/ui/Workspace.tsx](../frontend/src/components/ui/Workspace.tsx) | Share loading, empty and nested record views |
 | Updated | [frontend/src/services/api.ts](../frontend/src/services/api.ts) | Centralize requests, credentials, timeouts, CSV and site selection |
 | Updated | [frontend/src/types/plant.ts](../frontend/src/types/plant.ts) | Represent revised API payloads |
-| Updated | [frontend/vitest.config.ts](../frontend/vitest.config.ts) | Separate component tests from browser tests |
+| Updated | [frontend/vitest.config.ts](../frontend/vitest.config.ts) | Separate component tests from browser tests and transform JSX with Oxc |
 | Updated | [models/registry/registry.json](../models/registry/registry.json) | Record experiment status, provenance and artifact hashes |
 | Updated | [reports/model_evaluation/chattering_comparison_report.json](../reports/model_evaluation/chattering_comparison_report.json) | Store validation and final test diagnostics |
 | Added | [reports/model_evaluation/label_audit.json](../reports/model_evaluation/label_audit.json) | Measure generated labels and actual burst support |
@@ -107,7 +107,7 @@ Compared with main at e039ee6. The inventory includes this report. No deletions.
 | Status | File | Purpose |
 | --- | --- | --- |
 | Added | [database/alembic/versions/0002_site_controls.py](../database/alembic/versions/0002_site_controls.py) | Preserve site settings, model selections and job recovery state |
-| Updated | [frontend/package-lock.json](../frontend/package-lock.json) | Lock linting, browser testing and patched CSS dependencies |
+| Updated | [frontend/package-lock.json](../frontend/package-lock.json) | Lock linting, browser testing, patched Vitest and CSS dependencies |
 | Added | [models/registry/markov_2.1.0.json](../models/registry/markov_2.1.0.json) | Experimental asset and shift-conditioned sequence artifact |
 | Updated | [src/evaluation/calibration.py](../src/evaluation/calibration.py) | Apply consistent formatting to the calibration module |
 | Updated | [src/evaluation/group_evaluation.py](../src/evaluation/group_evaluation.py) | Use only earlier training observations for grouped validation |

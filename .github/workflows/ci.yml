@@ -177,7 +177,7 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - name: Run frontend tests
