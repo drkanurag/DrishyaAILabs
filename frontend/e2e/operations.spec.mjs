@@ -69,8 +69,21 @@ test("simulation operations and review", async ({ page }) => {
   ]);
   await expect(page.locator("tbody tr").first()).toContainText("PI-204A");
   await capture("alarms");
-  await page.getByText("Inspect", { exact: true }).first().click();
-  await page.getByText("Acknowledge Alarm", { exact: true }).click();
+  // Pick the newest row that is still open; older rows can already be
+  // acknowledged when this test runs twice on the same database.
+  let acknowledged = false;
+  const inspect = page.getByText("Inspect", { exact: true });
+  for (let index = 0; index < 5 && !acknowledged; index += 1) {
+    await inspect.nth(index).click();
+    const button = page.getByText("Acknowledge Alarm", { exact: true });
+    if (await button.isVisible().catch(() => false)) {
+      await button.click();
+      acknowledged = true;
+      break;
+    }
+    await page.getByLabel("Close drawer").click();
+  }
+  expect(acknowledged, "no open alarm to acknowledge").toBe(true);
   await expect(
     page.getByText("Acknowledge Alarm", { exact: true }),
   ).toHaveCount(0);
@@ -250,7 +263,9 @@ test("simulation operations and review", async ({ page }) => {
   await page.getByLabel("Open menu").click();
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Operations overview" }),
+  ).toBeVisible();
   await capture("mobile-overview");
   await page.getByText("Sign out", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
