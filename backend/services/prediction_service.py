@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -18,22 +20,49 @@ REGISTRY_PATH = ROOT_DIR / "models" / "registry" / "registry.json"
 CHATTERING_MODEL_PATH = ROOT_DIR / "models" / "registry" / "chattering_pit_v2.joblib"
 
 
+@lru_cache(maxsize=128)
+def _cached_digest(path_str: str, size: int, mtime_ns: int, as_text: bool) -> str:
+    """Hash a file once per (path, size, mtime) so registry checks stay cheap."""
+    digest = hashlib.sha256()
+    if as_text:
+        digest.update(Path(path_str).read_text(encoding="utf8").encode())
+    else:
+        with Path(path_str).open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def file_digest(path: Path, *, as_text: bool | None = None) -> str:
+    """Return a cached SHA-256 digest; JSON artifacts keep the text convention."""
+    stat = path.stat()
+    if as_text is None:
+        as_text = path.suffix == ".json"
+    return _cached_digest(str(path.resolve()), stat.st_size, stat.st_mtime_ns, as_text)
+
+
+def _digest_matches(
+    path: Path, expected: str | None, *, as_text: bool | None = None
+) -> bool:
+    try:
+        return file_digest(path, as_text=as_text) == expected
+    except OSError:
+        return False
+
+
 def get_model_registry() -> dict[str, Any]:
     if REGISTRY_PATH.exists():
-        import hashlib
-
         data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         for m in data["models"]:
             path = ROOT_DIR / m["artifact_path"]
-            m["artifact_verified"] = path.is_file() and hashlib.sha256(
-                path.read_text(encoding="utf8").encode()
-                if path.suffix == ".json"
-                else path.read_bytes()
-            ).hexdigest() == m.get("artifact_sha256")
-            m["dataset_available"] = (ROOT_DIR / m["training_dataset"]).is_file()
-            m["dataset_verified"] = m["dataset_available"] and hashlib.sha256(
-                (ROOT_DIR / m["training_dataset"]).read_text(encoding="utf8").encode()
-            ).hexdigest() == m.get("dataset_sha256")
+            m["artifact_verified"] = path.is_file() and _digest_matches(
+                path, m.get("artifact_sha256")
+            )
+            dataset_path = ROOT_DIR / m["training_dataset"]
+            m["dataset_available"] = dataset_path.is_file()
+            m["dataset_verified"] = m["dataset_available"] and _digest_matches(
+                dataset_path, m.get("dataset_sha256"), as_text=True
+            )
             if (
                 m["model_name"] == "next_alarm_markov_sequence"
                 and m["artifact_verified"]
@@ -112,17 +141,21 @@ def predict_chattering_for_tag(
         console_id=console_id,
     )
 
-    # Data freshness
+    # Data freshness is measured against the analysis cutoff and the selected
+    # tag scope, never against wall-clock time.
     freshness_minutes: float | None = None
-    if not events_df.empty:
+    scoped = events_df[events_df["tag_name"] == tag_name]
+    if scoped.empty:
+        scoped = events_df
+    if not scoped.empty:
         latest_ts = pd.to_datetime(
-            events_df["occurred_at"], errors="coerce", utc=True, format="mixed"
+            scoped["occurred_at"], errors="coerce", utc=True, format="mixed"
         ).max()
         if pd.notna(latest_ts):
             freshness_minutes = round(
                 max(
                     (
-                        datetime.now(timezone.utc) - latest_ts.to_pydatetime()
+                        cutoff_ts.to_pydatetime() - latest_ts.to_pydatetime()
                     ).total_seconds()
                     / 60.0,
                     0.0,
@@ -232,8 +265,31 @@ def predict_next_alarm(
     return result
 
 
+MINIMUM_VERIFIED_OUTCOMES = 5
+
+
+def model_status(
+    *,
+    enabled: bool,
+    available: bool,
+    verified_samples: int,
+    minimum_samples: int,
+    degradation: bool | None,
+) -> str:
+    """Classify model health from verified outcomes, not raw operator feedback."""
+    if not enabled:
+        return "MODEL_DISABLED"
+    if not available:
+        return "MODEL_UNAVAILABLE"
+    if verified_samples < minimum_samples:
+        return "INSUFFICIENT_VERIFIED_DATA"
+    if degradation is None:
+        return "NOT_EVALUATED"
+    return "PERFORMANCE_DEGRADATION" if degradation else "NO_MEASURED_DEGRADATION"
+
+
 def get_drift_status(site_id: str) -> dict[str, Any]:
-    """Compute basic prediction/data freshness & feedback-based drift indicators."""
+    """Report model health. Unverified operator feedback is not drift evidence."""
     with get_conn() as conn:
         fb_rows = conn.execute(
             "SELECT feedback_category, COUNT(*) as cnt FROM operator_feedback WHERE site_id = :p0 AND target_type='PREDICTION' GROUP BY feedback_category",
@@ -243,21 +299,32 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
             "SELECT MAX(occurred_at) as max_ts, COUNT(*) as cnt FROM alarm_events WHERE site_id = :p0",
             (site_id,),
         ).fetchone()
+        verified = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM operator_feedback WHERE site_id = :p0 AND target_type='PREDICTION' AND verified_outcome",
+            (site_id,),
+        ).fetchone()
 
     fb_counts = {r["feedback_category"]: int(r["cnt"]) for r in fb_rows}
     total_fb = sum(fb_counts.values())
     neg_fb = fb_counts.get("PREDICTION_INCORRECT", 0) + fb_counts.get("FALSE_ALERT", 0)
     false_alert_ratio = round(neg_fb / total_fb, 3) if total_fb > 0 else None
+    verified_samples = int(verified["cnt"]) if verified else 0
 
-    drift_alert = total_fb >= 5 and false_alert_ratio > 0.35
     return {
         "site_id": site_id,
         "latest_event_at": latest_ev["max_ts"] if latest_ev else None,
         "total_events_stored": int(latest_ev["cnt"]) if latest_ev else 0,
         "operator_feedback_counts": fb_counts,
         "false_alert_feedback_ratio": false_alert_ratio,
-        "drift_status": "DEGRADATION_WARNING"
-        if drift_alert
-        else ("INSUFFICIENT_FEEDBACK" if total_fb < 5 else "NO_FEEDBACK_WARNING"),
+        "feedback_is_drift_evidence": False,
+        "verified_outcome_samples": verified_samples,
+        "minimum_verified_samples": MINIMUM_VERIFIED_OUTCOMES,
+        "drift_status": model_status(
+            enabled=True,
+            available=CHATTERING_MODEL_PATH.is_file(),
+            verified_samples=verified_samples,
+            minimum_samples=MINIMUM_VERIFIED_OUTCOMES,
+            degradation=None,
+        ),
         "retraining_policy": "Automatic retraining on unverified feedback is disabled; requires verified outcome review.",
     }

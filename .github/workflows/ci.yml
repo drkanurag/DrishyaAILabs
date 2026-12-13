@@ -154,8 +154,8 @@ jobs:
             tests/unit \
             tests/integration \
             -v
-      - run: pip-audit --local
-        continue-on-error: true
+      - name: Audit installed Python dependencies
+        run: pip-audit --local
 
   # ==========================================
   # FRONTEND TESTS AND BUILD

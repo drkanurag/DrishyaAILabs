@@ -162,7 +162,7 @@ function Shell({
   );
 
   return (
-    <div className="min-h-screen flex bg-[var(--background)] text-[var(--text-primary)] ambient-bg">
+    <div className="min-h-screen min-w-0 flex bg-[var(--background)] text-[var(--text-primary)] ambient-bg">
       {/* Desktop Sidebar */}
       <motion.aside
         animate={{ width: collapsed ? 76 : 256 }}
@@ -368,7 +368,7 @@ function Shell({
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main className="min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           {error ? (
             <section role="alert" className="panel">
               <h2>Data unavailable</h2>
