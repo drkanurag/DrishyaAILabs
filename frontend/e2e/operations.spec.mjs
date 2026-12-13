@@ -75,13 +75,16 @@ test("simulation operations and review", async ({ page }) => {
   const inspect = page.getByText("Inspect", { exact: true });
   for (let index = 0; index < 5 && !acknowledged; index += 1) {
     await inspect.nth(index).click();
+    // The drawer fills when the activation request returns.
+    await expect(page.getByText("Activation", { exact: true })).toBeVisible();
     const button = page.getByText("Acknowledge Alarm", { exact: true });
-    if (await button.isVisible().catch(() => false)) {
-      await button.click();
+    if (await button.count()) {
+      await button.first().click();
       acknowledged = true;
       break;
     }
     await page.getByLabel("Close drawer").click();
+    await expect(page.getByText("Activation", { exact: true })).toHaveCount(0);
   }
   expect(acknowledged, "no open alarm to acknowledge").toBe(true);
   await expect(
