@@ -1,8 +1,8 @@
 """Site-isolation row-level security tests with real restricted roles.
 
-Set ``DRISHYA_TEST_POSTGRES_URL`` to run them, for example:
-
-    postgresql+psycopg://postgres:test@127.0.0.1:5432/drishya_test
+Set ``DRISHYA_TEST_POSTGRES_URL`` to a PostgreSQL URL that points at a throwaway
+test database, for example the local address ``127.0.0.1:5432`` with database
+``drishya_test``.
 
 The module drops and recreates the ``public`` schema in that database. Never
 point it at a database that holds records you want to keep.

@@ -39,7 +39,7 @@ def main(scan_path: str, baseline_path: str) -> int:
         if _key(finding) not in allowed
     ]
     if not new:
-        print("No new secrets found.")
+        print("No new findings.")
         return 0
     print(f"New secret findings: {len(new)}")
     for finding in new:

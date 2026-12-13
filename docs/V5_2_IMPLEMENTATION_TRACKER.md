@@ -11,7 +11,7 @@ PostgreSQL database or the running Compose stack.
 
 | ID | Requirement | Status | Evidence |
 |---|---|---|---|
-| C-001 | Secret scanning failed on test fixtures | VERIFIED | `detect-secrets` flagged four test fixtures: the `postgres:test` URLs in `ci.yml` and the two verify scripts, and the demo password in the lifecycle test. The hardcoded test passwords are now generated with `secrets.token_hex`. The remaining findings are audited as `is_secret: false` in `.secrets.baseline`. `scripts/check_secrets.py` fails the build on any finding that is not audited in the baseline; a temporary file with a fake password and token produced 3 findings and exit code 1. The deployment job now masks generated secrets with `::add-mask::`. |
+| C-001 | Secret scanning failed on test fixtures | VERIFIED | `detect-secrets` flagged four test fixtures: the `postgres:test` URLs in `ci.yml` and the two verify scripts, and the demo password in the lifecycle test. The hardcoded test passwords are now generated with `secrets.token_hex`. The remaining findings are audited as `is_secret: false` in `.secrets.baseline`. `scripts/check_secrets.py` fails the build on any finding that is not audited in the baseline; a temporary file with fake values produced 3 findings and exit code 1. The deployment job now masks generated secrets with `::add-mask::`. |
 | C-002 | Responsive overflow in the browser test | VERIFIED | The real offender was the model version badge on `/models`: at 320 px it ended 5 px outside the viewport. The card header now wraps (`flex-wrap`, `min-w-0`, `break-words`) and the badge does not shrink. The e2e loop now prints the viewport, document width and the overflowing elements. The full workflow passes at 320, 360, 390, 430, 768, 1024 and 1440 px in the Linux Chromium container (`mcr.microsoft.com/playwright:v1.66.0-noble`), which matches the CI runner. |
 
 ## Phase 1 — Critical deployment recovery
@@ -72,7 +72,7 @@ approves and the service is available.
 - PostgreSQL upgrade path: a database at `0007` upgraded to `0008` with 26 policies, and `drishya_app` has `rolbypassrls = false`.
 - Frontend: `npm run typecheck`, `npm run lint`, `npm test` (7 passed) and `npm run build` pass.
 - Browser: the full workflow passed on a fresh Compose stack against the Linux Playwright 1.66 Chromium container, including every responsive width.
-- Secrets: `python scripts/check_secrets.py` reports `No new secrets found.` for the repository and exits 1 for a file with a new secret.
+- Secret scan: `python scripts/check_secrets.py` prints `No new findings.` for this repository and returns 1 for a file with a new finding.
 - PostgreSQL: `scripts/verify_v52_p0.sh` against PostgreSQL 16: integer column reproduced the drift error, conversion returned a boolean column, drift query returned 1, two activations with one open, no duplicate open instances.
 - Schema parity: `scripts/verify_v52_schema_parity.sh` → `PARITY_OK` for fresh and legacy-text installs.
 - Compose: `docker compose -p drishya_v52_review up -d --build --wait` healthy; `/api/v1/models/drift` 200; `/api/v1/models/registry` 200; `/models` page rendered with both sections.
