@@ -93,3 +93,34 @@ Two P0 items were addressed:
 DR-003 (main branch protection) is blocked: `gh` is not installed and this
 environment has no GitHub admin credentials. The remaining backlog is tracked
 in [docs/V4_1_IMPLEMENTATION_TRACKER.md](V4_1_IMPLEMENTATION_TRACKER.md).
+
+## Session update - 2026-12-13 (V5 consolidation)
+
+- **Branch consolidation.** Every remote branch was compared with `main`
+  using `git log --left-right --cherry-pick`. Only
+  `feat/drishya-v4.1-reliability-intelligence` had unique commits; its
+  `min-w-0` shell fix was carried over. Main merged the work at `11e40f3`.
+  Recovery tags `backup/pre-consolidation-20261213T165446Z` and
+  `backup/v4.1-20261213T165446Z` were pushed. Details:
+  [docs/BRANCH_CONSOLIDATION_REPORT.md](BRANCH_CONSOLIDATION_REPORT.md).
+- **SAGD workbook recovered.** `IM009B-XLS-ENG.xlsx` was found in the local
+  workspace and validated by `src/sagd_data.py`. The workbook is not
+  committed. A new `DRISHYA_SAGD_DATASET_PATH` variable selects it.
+- **Retraining.** `src/models/train_sagd_chattering.py` retrained five
+  classifiers with a tag-grouped validation split. No model met the 90%
+  recall and 70% specificity gate on validation, so the model stays
+  EXPERIMENTAL. Report:
+  [docs/SAGD_RETRAINING_REPORT.md](SAGD_RETRAINING_REPORT.md).
+- **Backend correctness.** Freshness now uses the analysis cutoff and the
+  selected tag scope; drift status depends on verified outcomes, not raw
+  feedback; artifact digests are cached; chattering and flood notices fire
+  on threshold crossings.
+- **Verification.** `pytest tests/test_temporal_features.py tests/unit
+  tests/integration` -> 53 passed. Frontend lint, typecheck, 7 Vitest tests
+  and the production build passed. `ruff format --check backend` and
+  `ruff check backend database` passed.
+
+Blocked items: branch protection (no GitHub admin CLI or token), branch
+ deletion (needs maintainer approval), Paperclip (needs owner approval and
+ WSL2). The backlog is tracked in
+[docs/V5_IMPLEMENTATION_TRACKER.md](V5_IMPLEMENTATION_TRACKER.md).
