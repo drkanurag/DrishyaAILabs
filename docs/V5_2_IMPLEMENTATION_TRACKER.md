@@ -67,6 +67,8 @@ approves and the service is available.
 
 ## Verification run (2026-12-13)
 
+- GitHub Actions run 49163949743 on `ac1925b` passed all four jobs: `backend-and-ml`, `lifecycle-postgres`, `frontend` and `deployment` (including the browser workflow).
+
 - Backend: `python -m pytest tests/test_temporal_features.py tests/unit tests/integration -q` → 75 passed with `DRISHYA_TEST_POSTGRES_URL` set; both PostgreSQL modules skip without it.
 - PostgreSQL: `DRISHYA_TEST_POSTGRES_URL=... pytest tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_site_isolation_postgres.py -v` → 13 passed.
 - PostgreSQL upgrade path: a database at `0007` upgraded to `0008` with 26 policies, and `drishya_app` has `rolbypassrls = false`.
