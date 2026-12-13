@@ -1,135 +1,65 @@
-# DRISHYA AI LABS — DRISHYA PLANT INTELLIGENCE
+# Drishya Plant Intelligence
+**Powered by Drishya AI Labs**
 
-An intelligent industrial operations and predictive alarm-management platform designed to reduce operator alarm fatigue, detect ISA-18.2 alarm floods, identify chattering and bad-actor tags, map equipment relationships, and support evidence-backed incident investigations.
+When a small operations team receives many alarms, counting rows can hide a recurring equipment problem. Drishya groups activations by tag and console, shows the affected assets, and keeps the evidence with the shift team. Acknowledgements and recommendations stay inside the application. There is no plant write path.
 
-> **Simulation Notice:** By default (`DRISHYA_ENV=SIMULATION`), the platform operates on synthetic/replay demonstration data (`sagd-demo-01`). It is **not** connected to a live DCS/PLC/OPC UA network, and AI/ML outputs are strictly advisory.
+**Status** | Review branch for development and explicitly labelled simulation. No external plant is connected. The chattering classifier failed its evaluation and is disabled. See the [implementation report](docs/IMPLEMENTATION_REPORT.md) for verification and open work.
 
----
+## Run the application
 
-## Architecture Overview
+Use Docker Compose v2 with an empty project volume. For an existing database, first follow the [upgrade checklist](docs/DATABASE.md).
+
+1. Copy `.env.example` to `.env`. Generate two independent values with `python -c "import secrets; print(secrets.token_hex(32))"` and set `POSTGRES_PASSWORD` and `AUTH_SECRET`. Keep the file private.
+2. Run `docker compose config --quiet` and `docker compose up -d --build --wait`.
+3. Run `docker compose exec backend python -m backend.bootstrap` once. Choose a username, plant code, plant name and passphrase. Open [the workspace](http://127.0.0.1:3000) and sign in. An empty site has no events until you ingest them.
+4. Stop with `docker compose down`. This retains PostgreSQL data.
+
+For an isolated walkthrough, **before step 2** choose a separate Compose project and fresh volume, set `DRISHYA_ENV=SIMULATION`, `DRISHYA_SEED_DEMO=1` and generate a third value for `DRISHYA_DEMO_PASSWORD`. Skip bootstrap and sign in as `admin`, `engineer` or `operator` using that simulation password. Never reuse a simulation volume for operational records.
+
+[Local Python and Node setup, variables and troubleshooting](docs/DEPLOYMENT.md)
+
+## Where to start
+
+| Question | Workspace |
+| --- | --- |
+| Which conditions need attention? | Overview, Alarms, Floods, Bad Actors and Notifications. Filter by plant, time or tag. |
+| Which assets might be related? | Asset Graph and Twin show registered relationships. Check events and create an incident from an alarm. |
+| What supports the investigation? | Ask Copilot about a specific tag. Verify each source and compare with Incidents and Replay. |
+| Would fewer repeated messages change workload? | Run a historical what-if and send a proposal to Rationalization for independent review. |
+| What do we tell the next team? | Review the rolling Shift Report and save a Handover for another reviewer. |
+| What can the system predict? | Predictions shows observed repetition and experimental next-alarm estimates. Models exposes evaluation and limitations. |
+| Who has access? | Settings provides password changes, role-specific diagnostics, audit history and site administration. |
+
+## How data moves
 
 ```mermaid
-flowchart LR
-  subgraph Ingestion["Ingestion & Adapters"]
-    SIM["Simulation / Replay Adapter"]
-    REST["REST / CSV Ingestion"]
-    OT["OPC UA / MQTT Interfaces (Read-Only Stubs)"]
-  end
-
-  subgraph Backend["FastAPI Backend (backend/)"]
-    VAL["Canonical Schema Validation & Quarantine"]
-    ING["Idempotent Event Store & SSE Stream"]
-    ANA["ISA-18.2 Flood, Bad-Actor & What-If Analytics"]
-    ML["Point-in-Time ML & Markov v2 Service"]
-    COP["Evidence-Backed AI Copilot (RAG)"]
-  end
-
-  subgraph Data["Data & Model Registry"]
-    DB["PostgreSQL / SQLite (database/migrations)"]
-    REG["Model Registry (models/registry)"]
-  end
-
-  subgraph Frontend["Next.js 15 + React Flow + Motion (frontend/)"]
-    UI["12-Module Dark Industrial Command Center"]
-  end
-
-  SIM --> VAL
-  REST --> VAL
-  OT -.-> VAL
-  VAL --> ING --> DB
-  DB --> ANA
-  DB --> ML
-  REG --> ML
-  DB --> COP
-  ANA --> UI
-  ML --> UI
-  COP --> UI
-  ING -- "SSE Live Stream" --> UI
+flowchart TD
+  A["Next.js and React"] --> B["FastAPI session and site checks"]
+  C["Authorized JSON or CSV client"] --> B
+  B --> D["Pydantic validation and deduplication"]
+  D --> E["PostgreSQL events, replay and audit"]
+  D --> F["Quarantine"]
+  E --> G["Window analytics and evidence lookup"]
+  G --> A
+  E --> H["Server-sent events"]
+  H --> A
+  B --> I["Redis rate limits"]
 ```
 
----
+SQLAlchemy Core and Alembic manage the application schema. SQLite supports local development. Timestamps are normalized to UTC. Analytics distinguish activations from acknowledgement and clear events. Copilot searches authorized records and returns excerpts. An optional HTTPS provider can select from those records only.
 
-## Key Capabilities
+The separate pandas and scikit-learn research pipeline uses chronological features, validation thresholds and holdout comparisons. Its synthetic label comes from a random count. An observed burst means at least **three activations of the same tag in 30 minutes**. These targets are different. [Read the model card](docs/ML_MODEL_CARD.md) before interpreting the results.
 
-### 1. Leakage-Free Machine Learning & Sequence Modeling (`src/`)
-- **Point-in-Time Chattering Features** (`src/features/`): Trailing 1m/5m/10m/30m/60m repeat counts, time since previous occurrence, recurrence interval mean/std, consecutive repeat count, active duration, asset/console flood intensity, and historical chattering rate. Strictly `occurred_at < cutoff` with zero future leakage.
-- **Leakage-Free Evaluation** (`src/evaluation/`): Deduplication prior to splitting, chronological train/val/test split, validation-only threshold selection, GroupKFold by tag/equipment, unseen-tag evaluation, Brier score/ECE calibration, and low-confidence abstention.
-- **Hierarchical Markov Sequence Engine** (`src/sequence/`): Strict chronological sorting, no wrap-around transitions, training-only transition matrices, per-asset models with plant-level fallback, and explicit comparison against the persistence baseline.
-- **Deterministic Tag Registry** (`src/models/tag_registry.py`): Uses ISA-style prefix rules when deterministic instead of unnecessary ML.
+## Verification and screenshots
 
-### 2. FastAPI Backend & Database (`backend/`, `database/`)
-- **Canonical Event Schema** (`AlarmEventInput` with `extra="forbid"`, UTC timezone enforcement, idempotent `UNIQUE(site_id, source_event_id)` ingestion, and `quarantined_events` for invalid payloads).
-- **Operational Endpoints** (`/api/v1/events`, `/api/v1/events/stream` SSE, `/api/v1/alarms`, `/api/v1/metrics/overview`, `/api/v1/metrics/floods`, `/api/v1/metrics/bad-actors`, `/api/v1/predictions/*`, `/api/v1/assets/graph`, `/api/v1/incidents`, `/api/v1/investigations`, `/api/v1/reports/shift`, `/api/v1/rationalization`, `/api/v1/feedback`, `/health/live`, `/health/ready`).
-- **Security & Governance**: PBKDF2 password hashing, HMAC-SHA256 bearer tokens, RBAC (`operator`, `engineer`, `admin`), immutable `audit_logs`, request size limits, and sliding-window rate limiting.
+The [verification run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353) includes [17 running-application screenshots](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353/artifacts/16673229136). Later runs capture the corresponding revision. See [the branch workflow](https://github.com/drkanurag/DrishyaAILabs/actions/workflows/ci.yml?query=branch%3Afeat%2Fdrishya-intelligence-verification).
 
-### 3. Next.js 15 Dark Industrial Frontend (`frontend/`)
-12 operational modules with Motion for React animations (`prefers-reduced-motion` compliant), Recharts analytics, and React Flow:
-1. **Overview Command Center** (`/`)
-2. **Live Alarm Feed** (`/alarms`) with SSE stream & slide-over details drawer
-3. **Alarm Floods** (`/floods`) per-console ISA-18.2 analysis
-4. **Bad Actors** (`/bad-actors`) Pareto ranking
-5. **Predictive Intelligence** (`/predictions`) with evidence & operator feedback
-6. **Plant Memory Graph** (`/asset-graph`) interactive React Flow topology
-7. **Incident Replay & What-If Lab** (`/replay`)
-8. **Drishya AI Copilot** (`/copilot`) with SOP & incident citations
-9. **Shift Reports** (`/reports`) with CSV & Print/PDF export
-10. **Alarm Rationalization** (`/rationalization`) with approval workflow
-11. **Model Performance** (`/models`) registry & drift monitoring
-12. **Settings & Audit Trail** (`/settings`)
+Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.py` and, inside `frontend`, `npm ci`, `npm test`, `npm run typecheck` and `npm run build`. See [testing](docs/TESTING.md) for lint, data requirements, browser tests, results and measured timings. The deployment job captures the running simulation in the **simulation-screens** archive. [Screenshot index](docs/IMPLEMENTATION_REPORT.md#screenshots).
 
----
+## Documentation
 
-## Running Locally
-
-### Backend (FastAPI)
-```bash
-pip install -r requirements.txt
-uvicorn backend.app.main:app --reload --port 8000
-```
-
-### Frontend (Next.js)
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open `http://localhost:3000`.
-
-### Legacy Streamlit Analytics (Preserved)
-```bash
-streamlit run app/sagd_dashboard.py
-```
-
----
-
-## Running with Docker Compose
-```bash
-docker compose up --build
-```
-Starts PostgreSQL 16 (with `database/migrations/001_initial_schema.sql`), FastAPI backend (`:8000`), and Next.js frontend (`:3000`).
-
----
-
-## Training & Testing
-
-### Train & Evaluate V2 Models
-```bash
-python -m src.models.train_v2
-```
-Outputs versioned artifacts to `models/registry/` and evaluation reports to `reports/model_evaluation/`.
-
-### Run Automated Tests
-```bash
-# Python unit, ML, integration & E2E tests
-pytest tests/test_temporal_features.py tests/unit tests/integration -v
-
-# Frontend tests & production build
-cd frontend && npm test && npm run build
-```
-
----
-
-## Current Limitations & Roadmap
-- **Industrial Connectivity**: `OPCUAAdapter` and `MQTTAdapter` are read-only interface stubs (`DISCONNECTED`). Live plant integration requires explicit OT DMZ authorization.
-- **External Workbook**: `tests/test_sagd_pipeline.py` requires the proprietary `IM009B-XLS-ENG` Excel workbook, which is excluded from version control.
-- **Severity Labels**: `Level_1`–`Level_4` in the external severity model lack an authoritative ordinal definition in the source dataset; the model operates in `ADVISORY_ONLY` mode with abstention below `0.55` confidence.
+- [Architecture](docs/ARCHITECTURE.md) and [database migration](docs/DATABASE.md)
+- [API and ingestion](docs/API.md) and [field definitions](docs/DATA_DICTIONARY.md)
+- [Access controls and remaining risks](docs/SECURITY.md)
+- [Deployment](docs/DEPLOYMENT.md) and [model evaluation](docs/ML_MODEL_CARD.md)
+- [Roadmap](docs/PRODUCT_ROADMAP.md), [change log](docs/CHANGELOG.md) and [changed files](docs/FILES.md)

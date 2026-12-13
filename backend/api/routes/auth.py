@@ -1,319 +1,303 @@
-"""Authentication, session management, CSRF protection, password reset, and user management routes."""
-
-from __future__ import annotations
-
-import hashlib
-import secrets
+import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from backend.app.config import settings
-from backend.core.database import get_db, record_audit
-from backend.core.models import Site, User, UserSiteAccess
+from backend.core.database import get_conn, record_audit
 from backend.core.security import (
-    CSRF_COOKIE_NAME,
-    SESSION_COOKIE_NAME,
-    actor_dict_from_user,
     create_access_token,
-    generate_csrf_token,
     get_current_actor,
     hash_password,
-    password_needs_rehash,
-    require_roles,
+    permission,
+    resolve_actor,
+    set_session,
     verify_password,
 )
-from backend.schemas.alarm import (
-    LoginRequest,
-    PasswordChangeRequest,
-    PasswordResetConfirmRequest,
-    PasswordResetRequest,
-    UserCreateRequest,
-    UserUpdateRequest,
-)
+from backend.schemas.alarm import LoginRequest
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
-
-MAX_FAILED_ATTEMPTS = 5
-LOCKOUT_MINUTES = 15
-
-
-def _ensure_utc(dt: datetime | None) -> datetime | None:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _set_session_cookies(response: Response, access_token: str, csrf_token: str) -> None:
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=access_token,
-        httponly=True,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        max_age=settings.ACCESS_TOKEN_TTL_MINUTES * 60,
-        path="/",
-    )
-    response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        max_age=settings.ACCESS_TOKEN_TTL_MINUTES * 60,
-        path="/",
-    )
-
-
-@router.post("/login")
-def login(
-    req: LoginRequest,
-    response: Response,
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    now = datetime.now(timezone.utc)
-    user = db.execute(select(User).where(User.username == req.username)).scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
-
-    locked_until = _ensure_utc(user.locked_until)
-    if locked_until and locked_until > now:
-        raise HTTPException(
-            status_code=status.HTTP_423_LOCKED,
-            detail="Account temporarily locked due to repeated failed login attempts",
-        )
-
-    if not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is deactivated")
-
-    if not verify_password(req.password, user.password_hash):
-        user.failed_login_attempts = int(user.failed_login_attempts or 0) + 1
-        if user.failed_login_attempts >= MAX_FAILED_ATTEMPTS:
-            user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
-        record_audit(
-            db,
-            actor=user.username,
-            role_name=user.role_name,
-            action="LOGIN_FAILED",
-            resource_type="session",
-            details={"failed_attempts": user.failed_login_attempts},
-        )
-        db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or password")
-
-    # Reset lockout and migrate legacy PBKDF2 hashes to Argon2id transparently
-    user.failed_login_attempts = 0
-    user.locked_until = None
-    if password_needs_rehash(user.password_hash):
-        user.password_hash = hash_password(req.password)
-
-    token = create_access_token(
-        user.user_id,
-        user.token_version,
-        username=user.username,
-        role=user.role_name,
-    )
-    csrf_token = generate_csrf_token()
-    _set_session_cookies(response, token, csrf_token)
-
-    record_audit(
-        db,
-        actor=user.username,
-        role_name=user.role_name,
-        action="LOGIN",
-        resource_type="session",
-        details={"token_version": user.token_version},
-    )
-    db.commit()
-
-    site_ids = list(
-        db.execute(select(UserSiteAccess.site_id).where(UserSiteAccess.user_id == user.user_id)).scalars().all()
-    )
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "csrf_token": csrf_token,
-        "user": {
-            "user_id": user.user_id,
-            "username": user.username,
-            "full_name": user.full_name,
-            "role": user.role_name,
-            "site_ids": site_ids,
-        },
-    }
-
-
-@router.post("/logout")
-def logout(
-    response: Response,
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, str]:
-    user = db.execute(select(User).where(User.username == actor["username"])).scalar_one_or_none()
-    if user is not None:
-        user.token_version = int(user.token_version) + 1
-        record_audit(db, actor=user.username, role_name=user.role_name, action="LOGOUT", resource_type="session")
-        db.commit()
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
-    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
-    return {"status": "logged_out"}
+dummy = hash_password(str(uuid.uuid4()))
 
 
 @router.get("/csrf")
-def issue_csrf_cookie(response: Response) -> dict[str, str]:
-    csrf_token = generate_csrf_token()
+def challenge(request: Request, response: Response):
+    import secrets
+
+    from backend.core.security import csrf
+
     response.set_cookie(
-        key=CSRF_COOKIE_NAME,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        max_age=settings.ACCESS_TOKEN_TTL_MINUTES * 60,
-        path="/",
+        "drishya_csrf",
+        csrf(request.cookies.get("drishya_session", ""), secrets.token_urlsafe(20)),
+        secure=settings.production,
+        samesite="strict",
     )
-    return {"csrf_token": csrf_token}
+    return {"environment": settings.ENVIRONMENT}
+
+
+@router.post("/login")
+def login(req: LoginRequest, response: Response):
+    now = int(time.time())
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT * FROM users WHERE username=:p0", (req.username,)
+        ).fetchone()
+        valid = verify_password(req.password, row["password_hash"] if row else dummy)
+        ok = (
+            row
+            and valid
+            and row["is_active"]
+            and row["locked_until"] <= now
+            and not (
+                settings.production
+                and req.password in {"admin123", "operator123", "engineer123"}
+            )
+        )
+        if not ok:
+            if row and row["locked_until"] <= now:
+                db.execute(
+                    "UPDATE users SET locked_until=CASE WHEN failures>=4 THEN :p0 ELSE 0 END,failures=CASE WHEN failures>=4 THEN 0 ELSE failures+1 END WHERE user_id=:p1",
+                    (now + 300, row["user_id"]),
+                )
+            record_audit(db, req.username[:80], "anonymous", "LOGIN_FAILED", "session")
+        else:
+            pwd = (
+                row["password_hash"]
+                if row["password_hash"].startswith("$argon2id$")
+                else hash_password(req.password)
+            )
+            db.execute(
+                "UPDATE users SET password_hash=:p0,failures=0,locked_until=0 WHERE user_id=:p1 AND token_version=:p2",
+                (pwd, row["user_id"], row["token_version"]),
+            )
+            token = create_access_token(row["user_id"], row["token_version"])
+    if not ok:
+        raise HTTPException(401, "Invalid credentials or account locked")
+    actor = resolve_actor(token)
+    with get_conn() as db:
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "LOGIN",
+            "session",
+            site_id=actor["site_id"],
+        )
+    set_session(response, token)
+    return {"user": actor}
 
 
 @router.get("/me")
-def me(actor: dict[str, Any] = Depends(get_current_actor)) -> dict[str, Any]:
+def me(actor=Depends(get_current_actor)):
     return actor
 
 
-@router.post("/change-password")
-def change_password(
-    req: PasswordChangeRequest,
-    response: Response,
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    user = db.execute(select(User).where(User.username == actor["username"])).scalar_one_or_none()
-    if user is None or not verify_password(req.current_password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
-    user.password_hash = hash_password(req.new_password)
-    user.token_version = int(user.token_version) + 1
-    new_token = create_access_token(user.user_id, user.token_version, username=user.username, role=user.role_name)
-    csrf_token = generate_csrf_token()
-    _set_session_cookies(response, new_token, csrf_token)
-    record_audit(db, actor=user.username, role_name=user.role_name, action="CHANGE_PASSWORD", resource_type="user", resource_id=user.user_id)
-    db.commit()
-    return {"status": "PASSWORD_UPDATED", "csrf_token": csrf_token}
+@router.post("/logout")
+def logout(response: Response, actor=Depends(get_current_actor)):
+    with get_conn() as db:
+        db.execute(
+            "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0",
+            (actor["user_id"],),
+        )
+        record_audit(db, actor["username"], actor["role"], "LOGOUT", "session")
+    for name in ("drishya_session", "drishya_csrf"):
+        response.delete_cookie(name, secure=settings.production, samesite="strict")
+    return {"status": "signed out"}
 
 
-@router.post("/password-reset/request")
-def request_password_reset(req: PasswordResetRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
-    user = db.execute(select(User).where(User.username == req.username)).scalar_one_or_none()
-    if user is None:
-        return {"status": "RESET_REQUESTED"}
-    raw_token = secrets.token_urlsafe(24)
-    user.password_reset_token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    user.password_reset_expires_at = datetime.now(timezone.utc) + timedelta(minutes=30)
-    record_audit(db, actor=user.username, role_name=user.role_name, action="PASSWORD_RESET_REQUESTED", resource_type="user", resource_id=user.user_id)
-    db.commit()
-    payload: dict[str, Any] = {"status": "RESET_REQUESTED"}
-    if not settings.IS_PRODUCTION:
-        payload["simulation_reset_token"] = raw_token
-    return payload
+class Change(BaseModel):
+    password: str = Field(min_length=12, max_length=256)
+    current_password: str = Field(max_length=256)
 
 
-@router.post("/password-reset/confirm")
-def confirm_password_reset(req: PasswordResetConfirmRequest, db: Session = Depends(get_db)) -> dict[str, str]:
-    now = datetime.now(timezone.utc)
-    user = db.execute(select(User).where(User.username == req.username)).scalar_one_or_none()
-    if user is None or not user.password_reset_token_hash:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
-    exp = _ensure_utc(user.password_reset_expires_at)
-    if exp is None or exp < now:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token expired")
-    candidate_hash = hashlib.sha256(req.reset_token.encode("utf-8")).hexdigest()
-    if not secrets.compare_digest(candidate_hash, user.password_reset_token_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid reset token")
+@router.post("/password")
+def change_password(req: Change, response: Response, actor=Depends(get_current_actor)):
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT password_hash FROM users WHERE user_id=:p0", (actor["user_id"],)
+        ).fetchone()
+        if not verify_password(req.current_password, row["password_hash"]):
+            raise HTTPException(403, "Invalid password")
+        result = db.execute(
+            "UPDATE users SET password_hash=:p0,token_version=token_version+1 WHERE user_id=:p1 AND password_hash=:p2",
+            (hash_password(req.password), actor["user_id"], row["password_hash"]),
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "Account changed")
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "PASSWORD_CHANGED",
+            "user",
+            actor["user_id"],
+        )
+    return logout(response, actor)
 
-    user.password_hash = hash_password(req.new_password)
-    user.password_reset_token_hash = None
-    user.password_reset_expires_at = None
-    user.failed_login_attempts = 0
-    user.locked_until = None
-    user.token_version = int(user.token_version) + 1
-    record_audit(db, actor=user.username, role_name=user.role_name, action="PASSWORD_RESET_CONFIRMED", resource_type="user", resource_id=user.user_id)
-    db.commit()
-    return {"status": "PASSWORD_RESET"}
+
+class Account(BaseModel):
+    username: str = Field(pattern=r"^[A-Za-z0-9_.-]{2,64}$")
+    password: str | None = Field(default=None, min_length=12, max_length=256)
+    role: Literal["operator", "engineer", "admin"]
+    active: bool = True
 
 
 @router.get("/users")
-def list_users(
-    actor: dict[str, Any] = Depends(require_roles("admin")),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    users = db.execute(select(User).order_by(User.created_at.asc())).scalars().all()
-    items = [actor_dict_from_user(u, db=db) | {"is_active": u.is_active, "token_version": u.token_version} for u in users]
-    return {"items": items, "requested_by": actor["username"]}
+def users(actor=Depends(permission("write:all"))):
+    with get_conn() as db:
+        return {
+            "items": [
+                dict(r)
+                for r in db.execute(
+                    "SELECT username,m.role_name AS role,is_active FROM users u JOIN memberships m ON u.user_id=m.user_id WHERE m.site_id=:p0 ORDER BY username",
+                    (actor["site_id"],),
+                )
+            ]
+        }
 
 
 @router.post("/users")
-def create_user(
-    req: UserCreateRequest,
-    actor: dict[str, Any] = Depends(require_roles("admin")),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    if db.execute(select(User).where(User.username == req.username)).scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
-    uid = f"u-{uuid.uuid4().hex[:10]}"
-    user = User(
-        user_id=uid,
-        username=req.username,
-        full_name=req.full_name,
-        email=req.email,
-        role_id=f"role-{req.role_name}",
-        role_name=req.role_name,
-        password_hash=hash_password(req.password),
-        is_active=True,
-        token_version=1,
-    )
-    db.add(user)
-    db.flush()
-    for sid in req.site_ids:
-        if db.get(Site, sid) is not None:
-            db.add(UserSiteAccess(user_id=uid, site_id=sid, access_level="READ_WRITE"))
-    record_audit(db, actor=actor["username"], role_name=actor["role"], action="CREATE_USER", resource_type="user", resource_id=uid, details={"username": req.username, "role": req.role_name})
-    db.commit()
-    return actor_dict_from_user(user, db=db) | {"is_active": user.is_active}
+def manage(req: Account, actor=Depends(permission("write:all"))):
+    site = actor["site_id"]
+    if req.username == actor["username"]:
+        raise HTTPException(409, "Cannot edit your own administrator account")
+    with get_conn() as db:
+        u = db.execute(
+            "SELECT user_id FROM users WHERE username=:p0", (req.username,)
+        ).fetchone()
+        if u:
+            uid = u["user_id"]
+            sites = [
+                r["site_id"]
+                for r in db.execute(
+                    "SELECT site_id FROM memberships WHERE user_id=:p0", (uid,)
+                )
+            ]
+            if sites != [site]:
+                raise HTTPException(
+                    403, "Multi-site accounts require central administration"
+                )
+            db.execute(
+                "UPDATE users SET is_active=:p0,token_version=token_version+1,failures=0,locked_until=0 WHERE user_id=:p1",
+                (int(req.active), uid),
+            )
+            if req.password:
+                db.execute(
+                    "UPDATE users SET password_hash=:p0 WHERE user_id=:p1",
+                    (hash_password(req.password), uid),
+                )
+            db.execute(
+                "UPDATE memberships SET role_name=:p0 WHERE user_id=:p1 AND site_id=:p2",
+                (req.role, uid, site),
+            )
+        else:
+            if not req.password:
+                raise HTTPException(422, "New accounts require a password")
+            uid = str(uuid.uuid4())
+            db.execute(
+                "INSERT INTO users(user_id,username,full_name,role_name,password_hash,is_active,created_at) VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6)",
+                (
+                    uid,
+                    req.username,
+                    req.username,
+                    req.role,
+                    hash_password(req.password),
+                    int(req.active),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+            db.execute(
+                "INSERT INTO memberships(user_id,site_id,role_name) VALUES (:p0,:p1,:p2)",
+                (uid, site, req.role),
+            )
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "ACCOUNT_UPDATED",
+            "user",
+            uid,
+            {"reset": bool(req.password), "active": req.active, "role": req.role},
+        )
+    return {"status": "saved"}
 
 
-@router.patch("/users/{user_id}")
-def update_user(
-    user_id: str,
-    req: UserUpdateRequest,
-    actor: dict[str, Any] = Depends(require_roles("admin")),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if req.full_name is not None:
-        user.full_name = req.full_name
-    if req.role_name is not None:
-        user.role_name = req.role_name
-        user.role_id = f"role-{req.role_name}"
-    if req.is_active is not None:
-        user.is_active = req.is_active
-        if not req.is_active:
-            user.token_version = int(user.token_version) + 1
-    if req.revoke_sessions:
-        user.token_version = int(user.token_version) + 1
-    if req.site_ids is not None:
-        existing_access = db.execute(select(UserSiteAccess).where(UserSiteAccess.user_id == user_id)).scalars().all()
-        for acc in existing_access:
-            db.delete(acc)
-        db.flush()
-        for sid in req.site_ids:
-            if db.get(Site, sid) is not None:
-                db.add(UserSiteAccess(user_id=user_id, site_id=sid, access_level="READ_WRITE"))
-    record_audit(db, actor=actor["username"], role_name=actor["role"], action="UPDATE_USER", resource_type="user", resource_id=user_id)
-    db.commit()
-    return actor_dict_from_user(user, db=db) | {"is_active": user.is_active, "token_version": user.token_version}
+class ReviewPolicy(BaseModel):
+    engineer_review: bool
+
+
+@router.post("/review-policy")
+def set_review_policy(req: ReviewPolicy, actor=Depends(permission("write:all"))):
+    with get_conn() as db:
+        db.execute(
+            """INSERT INTO site_controls(site_id,engineer_review) VALUES(:p0,:p1)
+            ON CONFLICT(site_id) DO UPDATE SET engineer_review=excluded.engineer_review""",
+            (actor["site_id"], int(req.engineer_review)),
+        )
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "REVIEW_POLICY",
+            "site",
+            actor["site_id"],
+            req.model_dump(),
+        )
+    return req
+
+
+class Access(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    target_site: str = Field(min_length=1, max_length=64)
+    role: Literal["operator", "engineer", "admin", "revoke"]
+
+
+@router.post("/membership")
+def membership(req: Access, actor=Depends(permission("write:all"))):
+    """Admins may delegate only between two sites they administer."""
+    source = actor["site_id"]
+    if req.target_site == source or req.username == actor["username"]:
+        raise HTTPException(409, "Choose a different site and another account")
+    with get_conn() as db:
+        target = db.execute(
+            "SELECT 1 FROM memberships WHERE user_id=:p0 AND site_id=:p1 AND role_name='admin'",
+            (actor["user_id"], req.target_site),
+        ).fetchone()
+        user = db.execute(
+            "SELECT u.user_id FROM users u JOIN memberships m ON u.user_id=m.user_id WHERE m.site_id=:p0 AND u.username=:p1",
+            (source, req.username),
+        ).fetchone()
+        if not target or not user:
+            raise HTTPException(
+                403, "Both site administration and source membership required"
+            )
+        uid = user["user_id"]
+        if req.role == "revoke":
+            db.execute(
+                "DELETE FROM memberships WHERE site_id=:p0 AND user_id=:p1",
+                (req.target_site, uid),
+            )
+        else:
+            db.execute(
+                """INSERT INTO memberships(user_id,site_id,role_name) VALUES (:p0,:p1,:p2)
+                ON CONFLICT(user_id,site_id) DO UPDATE SET role_name=excluded.role_name""",
+                (uid, req.target_site, req.role),
+            )
+        db.execute(
+            "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0", (uid,)
+        )
+        for site in (source, req.target_site):
+            record_audit(
+                db,
+                actor["username"],
+                actor["role"],
+                "MEMBERSHIP_CHANGED",
+                "user",
+                uid,
+                {"role": req.role, "target_site": req.target_site},
+                site,
+            )
+    return {"status": "saved"}

@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit --incremental false",
+    "api:types": "openapi-typescript openapi.json -o src/types/generated-api.ts",
+    "e2e": "playwright test e2e",
     "test": "vitest run"
   },
   "dependencies": {
@@ -19,14 +22,22 @@
     "recharts": "^2.15.1"
   },
   "devDependencies": {
+    "@next/eslint-plugin-next": "^15.5.29",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.0.6",
     "@testing-library/react": "^16.2.0",
     "@types/node": "^22.13.4",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
+    "@typescript-eslint/parser": "^8.75.0",
+    "eslint": "^10.17.0",
     "jsdom": "^26.0.0",
+    "openapi-typescript": "^7.13.0",
     "tailwindcss": "^4.0.6",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "postcss": "8.5.35"
   }
 }

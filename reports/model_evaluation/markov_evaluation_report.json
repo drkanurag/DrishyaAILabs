@@ -1,12 +1,13 @@
 {
   "transitions_evaluated": 999,
-  "top1_accuracy": 0.14514514514514515,
-  "top3_accuracy": 0.37737737737737737,
-  "persistence_baseline_accuracy": 0.14514514514514515,
+  "abstentions": 0,
+  "top1_accuracy": 0.14414414414414414,
+  "top3_accuracy": 0.4074074074074074,
+  "persistence_baseline_accuracy": 0.14414414414414414,
   "beats_persistence_baseline": false,
-  "switch_only_count": 854,
-  "switch_only_accuracy": 0.16276346604215455,
-  "mean_top1_confidence": 0.322003232881398,
-  "top1_calibration_brier": 0.16646645914967984,
+  "switch_only_count": 855,
+  "switch_only_accuracy": 0.17309941520467836,
+  "mean_top1_confidence": 0.30178177976481707,
+  "top1_calibration_brier": 0.15148398527725904,
   "interpretive_note": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
 }

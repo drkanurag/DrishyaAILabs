@@ -1,4 +1,4 @@
-"""Validation-only model selection, majority-class baseline comparison, and untouched final test evaluation."""
+"""Validation-only model selection and untouched final test evaluation."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.model_selection import TimeSeriesSplit
 
 from src.evaluation.calibration import compute_calibration_metrics
 from src.evaluation.group_evaluation import evaluate_grouped_cv, evaluate_unseen_tags
@@ -18,7 +19,6 @@ from src.evaluation.temporal_evaluation import (
     chronological_split,
     compute_operator_metrics,
     deduplicate_events,
-    select_operational_threshold,
     select_threshold_on_validation,
 )
 
@@ -32,9 +32,9 @@ def compare_and_select_model(
     time_col: str = "occurred_at",
     output_dir: Path | str | None = None,
     calibrate: bool = True,
-    minimum_specificity: float = 0.70,
+    threshold_options=None,
 ) -> dict[str, Any]:
-    """Train candidates, select winner & threshold on validation ONLY, compare against majority baseline, then evaluate once on test."""
+    """Train candidates, select winner & threshold on validation ONLY, then evaluate once on test."""
     deduped, removed_dupes = deduplicate_events(events)
     train_df, val_df, test_df = chronological_split(deduped, time_col=time_col)
 
@@ -45,40 +45,43 @@ def compare_and_select_model(
     X_test = test_df[feature_cols].fillna(0.0)
     y_test = test_df[target_col].to_numpy(dtype=int)
 
-    majority_label = int(np.mean(y_train) >= 0.5) if len(y_train) else 0
-    majority_probs_test = np.full(len(y_test), float(majority_label))
-    majority_baseline_test = compute_operator_metrics(
-        y_test,
-        majority_probs_test,
-        threshold=0.5,
-        timestamps=test_df[time_col] if time_col in test_df.columns else None,
-    )
-
     candidate_reports: dict[str, Any] = {}
     fitted_models: dict[str, Any] = {}
     best_name = ""
     best_val_score = -1.0
     best_threshold = 0.5
-    best_constraint_met = False
 
     for name, estimator in candidates.items():
         base_est = clone(estimator)
         if calibrate and len(np.unique(y_train)) > 1 and len(X_train) >= 30:
-            model = CalibratedClassifierCV(base_est, method="sigmoid", cv=3)
+            model = CalibratedClassifierCV(
+                base_est,
+                method="sigmoid",
+                cv=[
+                    (
+                        tr[
+                            train_df[time_col].iloc[tr].to_numpy()
+                            < train_df[time_col].iloc[va[0]]
+                        ],
+                        va,
+                    )
+                    for tr, va in TimeSeriesSplit(n_splits=3).split(X_train)
+                ],
+                ensemble=True,
+            )
         else:
             model = base_est
         model.fit(X_train, y_train)
         fitted_models[name] = model
 
         val_probs = model.predict_proba(X_val)[:, 1]
-        constraint_met = True
         try:
-            op_best = select_operational_threshold(y_val, val_probs, minimum_specificity=minimum_specificity)
-            thr = float(op_best["threshold"])
-        except ValueError:
-            constraint_met = False
-            thr, _ = select_threshold_on_validation(y_val, val_probs, minimum_specificity=minimum_specificity)
-
+            thr, _ = select_threshold_on_validation(
+                y_val, val_probs, **(threshold_options or {})
+            )
+        except ValueError as exc:
+            candidate_reports[name] = {"rejected": str(exc)}
+            continue
         val_metrics = compute_operator_metrics(
             y_val,
             val_probs,
@@ -87,26 +90,37 @@ def compare_and_select_model(
         )
         val_cal = compute_calibration_metrics(y_val, val_probs)
         group_cv = (
-            evaluate_grouped_cv(clone(estimator), X_train, y_train, train_df[group_col])
+            evaluate_grouped_cv(
+                clone(estimator),
+                X_train,
+                y_train,
+                train_df[group_col],
+                timestamps=train_df[time_col],
+            )
             if group_col in train_df.columns
             else {}
         )
 
-        # Selection criterion: balanced_accuracy + PR-AUC (never binary F1 alone)
-        score = float(val_metrics["balanced_accuracy"])
+        # Selection criterion: validation PR-AUC (fallback to macro_f1)
+        score = (
+            val_metrics["pr_auc"]
+            if val_metrics["pr_auc"] is not None
+            else val_metrics["macro_f1"]
+        )
         candidate_reports[name] = {
             "validation_metrics": val_metrics,
             "validation_calibration": val_cal,
             "grouped_cv": group_cv,
             "selected_threshold": thr,
-            "operational_constraint_met": constraint_met,
         }
         if score > best_val_score:
             best_val_score = score
             best_name = name
             best_threshold = thr
-            best_constraint_met = constraint_met
 
+    # Single untouched evaluation on test set for the validation-selected winner
+    if not best_name:
+        raise ValueError("All candidates rejected. No deployment permitted.")
     winner_model = fitted_models[best_name]
     test_probs = winner_model.predict_proba(X_test)[:, 1]
     test_metrics = compute_operator_metrics(
@@ -117,20 +131,41 @@ def compare_and_select_model(
     )
     test_calibration = compute_calibration_metrics(y_test, test_probs)
     unseen_tag_metrics = (
-        evaluate_unseen_tags(train_df[group_col], test_df[group_col], y_test, test_probs, best_threshold)
+        evaluate_unseen_tags(
+            train_df[group_col], test_df[group_col], y_test, test_probs, best_threshold
+        )
         if group_col in train_df.columns and group_col in test_df.columns
         else {}
     )
 
-    beats_majority = float(test_metrics["balanced_accuracy"]) > float(majority_baseline_test["balanced_accuracy"])
-    promotion_eligible = bool(best_constraint_met and beats_majority and (test_metrics.get("roc_auc") or 0.0) >= 0.60)
+    from sklearn.inspection import permutation_importance
+    from sklearn.metrics import precision_recall_curve, roc_curve
 
+    fpr, tpr, _ = roc_curve(y_test, test_probs)
+    precision, recall, _ = precision_recall_curve(y_test, test_probs)
+
+    def points(x, y):
+        idx = np.unique(np.linspace(0, len(x) - 1, min(101, len(x)), dtype=int))
+        return [{"x": round(float(x[i]), 5), "y": round(float(y[i]), 5)} for i in idx]
+
+    importance = permutation_importance(
+        winner_model,
+        X_val,
+        y_val,
+        scoring="average_precision",
+        n_repeats=3,
+        random_state=42,
+    )
     report = {
+        "diagnostics": {
+            "roc": points(fpr, tpr),
+            "pr": points(recall, precision),
+            "validation_permutation_importance": dict(
+                zip(feature_cols, importance.importances_mean.tolist())
+            ),
+        },
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "selection_policy": (
-            f"Selected on validation balanced_accuracy with specificity >= {minimum_specificity}; "
-            "threshold tuned on validation only; test set evaluated once."
-        ),
+        "selection_policy": "Selected strictly on validation PR-AUC; threshold tuned on validation only; test set evaluated once.",
         "dataset_audit": {
             "raw_rows": int(len(events)),
             "duplicates_removed": int(removed_dupes),
@@ -140,10 +175,22 @@ def compare_and_select_model(
             "test_rows": int(len(test_df)),
         },
         "winning_model": best_name,
+        "equipment_holdout": evaluate_grouped_cv(
+            clone(candidates[best_name]),
+            X_train,
+            y_train,
+            train_df["asset_id"],
+            timestamps=train_df[time_col],
+        )
+        if "asset_id" in train_df
+        else {},
+        "threshold_options": threshold_options or {},
+        "majority_baseline": compute_operator_metrics(
+            y_test, np.full(len(y_test), float(y_train.mean() >= 0.5)), 0.5
+        ),
+        "promotion_allowed": False,
+        "label_warning": "Synthetic random previous count, not a future outcome. Research diagnostic only.",
         "winning_threshold": best_threshold,
-        "operational_constraint_met": best_constraint_met,
-        "promotion_eligible": promotion_eligible,
-        "majority_class_baseline_test": majority_baseline_test,
         "candidates": candidate_reports,
         "untouched_test_evaluation": {
             "metrics": test_metrics,
@@ -153,8 +200,10 @@ def compare_and_select_model(
     }
 
     if output_dir is not None:
-        out = Path(output_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "chattering_comparison_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        (out_path / "chattering_comparison_report.json").write_text(
+            json.dumps(report, indent=2), encoding="utf-8"
+        )
 
-    return {"winner_name": best_name, "winner_model": winner_model, "report": report}
+    return {"report": report, "winner_model": winner_model, "winner_name": best_name}

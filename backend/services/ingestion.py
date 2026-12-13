@@ -1,249 +1,177 @@
-"""Idempotent alarm event ingestion, quarantine handling, and durable DB/Redis SSE fan-out."""
-
-from __future__ import annotations
-
-import asyncio
-import csv
-import io
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any
 
+from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
-from backend.app.config import settings
-from backend.core.database import next_stream_seq, record_audit, session_scope
-from backend.core.models import AlarmEvent, Notification, QuarantinedEvent, Site
+from backend.core.database import current_site, get_conn, record_audit
 from backend.schemas.alarm import AlarmEventInput
 
-# In-memory SSE subscriber queues for fast single-worker push; durable replay uses DB stream_seq (and Redis if configured)
-_SUBSCRIBERS: set[asyncio.Queue[dict[str, Any]]] = set()
+
+def notify(db, site, category, message, priority="MEDIUM"):
+    db.execute(
+        "INSERT INTO notifications(notification_id,site_id,category,priority,message,created_at) VALUES (:p0,:p1,:p2,:p3,:p4,:p5)",
+        (
+            str(uuid.uuid4()),
+            site,
+            category,
+            priority,
+            message,
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
 
 
-def subscribe_events() -> asyncio.Queue[dict[str, Any]]:
-    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
-    _SUBSCRIBERS.add(q)
-    return q
-
-
-def unsubscribe_events(q: asyncio.Queue[dict[str, Any]]) -> None:
-    _SUBSCRIBERS.discard(q)
-
-
-def subscriber_count() -> int:
-    return len(_SUBSCRIBERS)
-
-
-def _publish_to_redis(event_record: dict[str, Any]) -> None:
-    if not settings.REDIS_URL:
-        return
-    try:
-        import redis
-
-        client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True, socket_timeout=1.5)
-        stream_key = f"drishya:events:{event_record.get('site_id', 'default')}"
-        client.xadd(stream_key, {"payload": json.dumps(event_record)}, maxlen=5000, approximate=True)
-    except Exception:
-        # DB remains the durable source of truth if Redis is temporarily unavailable
-        pass
-
-
-def _broadcast(event_record: dict[str, Any]) -> None:
-    _publish_to_redis(event_record)
-    for q in list(_SUBSCRIBERS):
-        try:
-            q.put_nowait(event_record)
-        except asyncio.QueueFull:
-            pass
-
-
-def _serialize_event(ev: AlarmEvent) -> dict[str, Any]:
-    return {
-        "event_id": ev.event_id,
-        "stream_seq": int(ev.stream_seq),
-        "source_event_id": ev.source_event_id,
-        "site_id": ev.site_id,
-        "asset_id": ev.asset_id,
-        "console_id": ev.console_id,
-        "tag_name": ev.tag_name,
-        "alarm_type": ev.alarm_type,
-        "state": ev.state,
-        "priority": ev.priority,
-        "message": ev.message,
-        "occurred_at": ev.occurred_at.isoformat() if hasattr(ev.occurred_at, "isoformat") else str(ev.occurred_at),
-        "received_at": ev.received_at.isoformat() if hasattr(ev.received_at, "isoformat") else str(ev.received_at),
-        "provenance": ev.provenance,
-    }
-
-
-def fetch_events_since_seq(site_id: str, last_seq: int, limit: int = 100) -> list[dict[str, Any]]:
-    """Durable replay query for SSE Last-Event-ID reconnection across worker restarts."""
-    with session_scope() as db:
-        rows = (
-            db.execute(
-                select(AlarmEvent)
-                .where(AlarmEvent.site_id == site_id, AlarmEvent.stream_seq > last_seq)
-                .order_by(AlarmEvent.stream_seq.asc())
-                .limit(limit)
-            )
-            .scalars()
-            .all()
+def quarantine(site, errors, source):
+    uid = str(uuid.uuid4())
+    with get_conn() as db:
+        db.execute(
+            "INSERT INTO quarantined_events(quarantine_id,site_id,reason,raw_payload,received_at) VALUES (:p0,:p1,:p2,:p3,:p4)",
+            (
+                uid,
+                site,
+                json.dumps(errors),
+                json.dumps({"source": source}),
+                datetime.now(timezone.utc).isoformat(),
+            ),
         )
-        return [_serialize_event(r) for r in rows]
+    return {"status": "QUARANTINED", "quarantine_id": uid, "errors": errors}
 
 
 def ingest_raw_payload(
-    raw_payload: dict[str, Any],
-    provenance: str = "API",
-    actor: str = "system",
-    role_name: str = "operator",
-    source_name: str | None = None,
-) -> dict[str, Any]:
-    """Validate canonical schema, quarantine invalid records, and insert idempotently."""
+    raw_payload, provenance="API", actor="system", role_name="operator"
+):
     try:
         event = AlarmEventInput.model_validate(raw_payload)
     except ValidationError as exc:
-        quarantine_id = str(uuid.uuid4())
-        with session_scope() as db:
-            db.add(
-                QuarantinedEvent(
-                    quarantine_id=quarantine_id,
-                    site_id=str(raw_payload.get("site_id", "")) or None,
-                    source_name=source_name or provenance,
-                    reason=str(exc),
-                    raw_payload=json.loads(json.dumps(raw_payload, default=str)),
-                    received_at=datetime.now(timezone.utc),
-                )
-            )
-        return {
-            "status": "QUARANTINED",
-            "quarantine_id": quarantine_id,
-            "errors": json.loads(exc.json()),
-        }
-
-    return ingest_validated_event(event, provenance=provenance, actor=actor, role_name=role_name)
-
-
-def ingest_csv_text(
-    csv_text: str,
-    site_id: str,
-    provenance: str = "CSV",
-    actor: str = "system",
-    role_name: str = "operator",
-) -> dict[str, Any]:
-    reader = csv.DictReader(io.StringIO(csv_text))
-    ingested = 0
-    duplicates = 0
-    quarantined = 0
-    quarantine_ids: list[str] = []
-    for row in reader:
-        payload = dict(row)
-        payload.setdefault("site_id", site_id)
-        res = ingest_raw_payload(payload, provenance=provenance, actor=actor, role_name=role_name, source_name="CSV_UPLOAD")
-        if res["status"] == "INGESTED":
-            ingested += 1
-        elif res["status"] == "DUPLICATE_IGNORED":
-            duplicates += 1
-        else:
-            quarantined += 1
-            quarantine_ids.append(res["quarantine_id"])
-    return {
-        "status": "CSV_PROCESSED",
-        "ingested": ingested,
-        "duplicates": duplicates,
-        "quarantined": quarantined,
-        "quarantine_ids": quarantine_ids,
-    }
+        return quarantine(
+            current_site.get(),
+            [{"field": str(e["loc"])[:100], "type": e["type"]} for e in exc.errors()],
+            provenance,
+        )
+    return ingest_validated_event(event, provenance, actor, role_name)
 
 
 def ingest_validated_event(
-    event: AlarmEventInput,
-    provenance: str = "SIMULATION",
-    actor: str = "system",
-    role_name: str = "operator",
-) -> dict[str, Any]:
-    event_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc)
-
-    with session_scope() as db:
-        if db.get(Site, event.site_id) is None:
-            db.add(
-                Site(
-                    site_id=event.site_id,
-                    name=event.site_id,
-                    region="Custom",
-                    timezone="UTC",
-                    environment=provenance,
-                    created_at=now,
-                )
+    event, provenance="SIMULATION", actor="system", role_name="operator"
+):
+    if current_site.get() and current_site.get() != event.site_id:
+        raise HTTPException(403, "Wrong site")
+    uid = str(uuid.uuid4())
+    record = event.model_dump(mode="json", exclude={"raw_payload"})
+    record.update(
+        event_id=uid,
+        occurred_at=event.occurred_at.isoformat(),
+        provenance=provenance,
+        received_at=datetime.now(timezone.utc).isoformat(),
+    )
+    with get_conn() as db:
+        if db.conn.dialect.name == "postgresql":
+            # Allocate sequence ids in commit order within each site's stream.
+            db.execute(
+                "SELECT site_id FROM sites WHERE site_id=:p0 FOR UPDATE",
+                (event.site_id,),
             )
-            db.flush()
-
-        seq = next_stream_seq(db)
-        ev = AlarmEvent(
-            event_id=event_id,
-            stream_seq=seq,
-            source_event_id=event.source_event_id,
-            site_id=event.site_id,
-            asset_id=event.asset_id,
-            console_id=event.console_id,
-            tag_name=event.tag_name,
-            alarm_type=event.alarm_type,
-            state=event.state,
-            priority=(event.priority or "MEDIUM").upper(),
-            message=event.message,
-            occurred_at=event.occurred_at,
-            received_at=now,
-            provenance=provenance,
-            raw_payload=event.raw_payload,
-        )
-        try:
-            db.add(ev)
-            db.flush()
-        except IntegrityError:
-            db.rollback()
+        inserted = db.execute(
+            """INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload)
+        VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,:p9,:p10,:p11,:p12,:p13)
+        ON CONFLICT(site_id,source_event_id) DO NOTHING RETURNING event_id""",
+            (
+                uid,
+                event.site_id,
+                event.source_event_id,
+                event.asset_id,
+                event.console_id,
+                event.tag_name,
+                event.alarm_type,
+                event.state,
+                event.priority,
+                event.message,
+                record["occurred_at"],
+                record["received_at"],
+                provenance,
+                json.dumps(event.raw_payload),
+            ),
+        ).fetchone()
+        if not inserted:
             existing = db.execute(
-                select(AlarmEvent).where(
-                    AlarmEvent.site_id == event.site_id,
-                    AlarmEvent.source_event_id == event.source_event_id,
-                )
-            ).scalar_one_or_none()
+                "SELECT event_id FROM alarm_events WHERE site_id=:p0 AND source_event_id=:p1",
+                (event.site_id, event.source_event_id),
+            ).fetchone()
             return {
                 "status": "DUPLICATE_IGNORED",
-                "event_id": existing.event_id if existing else None,
+                "event_id": existing["event_id"],
                 "source_event_id": event.source_event_id,
             }
-
-        if (ev.priority or "").upper() == "CRITICAL" and ev.state == "ACTIVE":
-            db.add(
-                Notification(
-                    notification_id=str(uuid.uuid4()),
-                    site_id=ev.site_id,
-                    category="CRITICAL_ALARM",
-                    priority="CRITICAL",
-                    title=f"Critical alarm on {ev.tag_name}",
-                    message=ev.message or f"Critical {ev.alarm_type} alarm active on {ev.asset_id or ev.tag_name}.",
-                    resource_type="ALARM_EVENT",
-                    resource_id=ev.event_id,
-                    is_read=False,
-                    created_at=now,
-                )
+        db.execute(
+            "INSERT INTO event_stream(site_id,event_id) VALUES (:p0,:p1)",
+            (event.site_id, uid),
+        )
+        if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
+            notify(
+                db,
+                event.site_id,
+                "ALARM",
+                event.tag_name + " · " + event.priority,
+                event.priority,
             )
+        if event.state == "ACTIVE":
+            from datetime import timedelta
 
+            end = record["occurred_at"]
+            start = (event.occurred_at - timedelta(minutes=30)).isoformat()
+            n = db.execute(
+                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
+                (event.site_id, event.tag_name, start, end),
+            ).fetchone()["n"]
+            if n == 3:
+                notify(
+                    db,
+                    event.site_id,
+                    "CHATTERING",
+                    event.tag_name + " · Three activations in 30 minutes",
+                )
+            console = event.console_id or "UNASSIGNED"
+            policy = db.execute(
+                "SELECT entry FROM policies WHERE site_id=:p0 AND console_id IN (:p1,'*') ORDER BY CASE WHEN console_id=:p1 THEN 0 ELSE 1 END LIMIT 1",
+                (event.site_id, console),
+            ).fetchone()
+            entry = policy["entry"] if policy else 10
+            start = (event.occurred_at - timedelta(minutes=10)).isoformat()
+            n = db.execute(
+                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND COALESCE(console_id,'UNASSIGNED')=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
+                (event.site_id, console, start, end),
+            ).fetchone()["n"]
+            if n == entry:
+                notify(
+                    db,
+                    event.site_id,
+                    "FLOOD",
+                    f"{console} · {entry} activations in 10 minutes",
+                    "HIGH",
+                )
         record_audit(
             db,
-            actor=actor,
-            role_name=role_name,
-            action="INGEST_EVENT",
-            resource_type="alarm_event",
-            resource_id=event_id,
-            details={"tag_name": event.tag_name, "state": event.state, "provenance": provenance},
-            site_id=event.site_id,
+            actor,
+            role_name,
+            "INGEST_EVENT",
+            "alarm_event",
+            uid,
+            {"source": provenance},
+            event.site_id,
         )
-        record = _serialize_event(ev)
-
-    _broadcast(record)
     return {"status": "INGESTED", "event": record}
+
+
+def replay(site, cursor):
+    with get_conn() as db:
+        return [
+            dict(r)
+            for r in db.execute(
+                """SELECT s.seq,e.event_id,e.site_id,e.source_event_id,e.tag_name,e.asset_id,e.console_id,e.alarm_type,e.priority,e.state,e.message,e.occurred_at,e.received_at,e.provenance
+        FROM event_stream s JOIN alarm_events e ON e.event_id=s.event_id AND e.site_id=s.site_id
+        WHERE s.site_id=:p0 AND s.seq>:p1 ORDER BY s.seq LIMIT 100""",
+                (site, cursor),
+            )
+        ]

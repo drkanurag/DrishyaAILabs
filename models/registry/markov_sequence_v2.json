@@ -1,7 +1,7 @@
 {
   "model_name": "drishya_markov_sequence",
   "model_version": "2.0.0",
-  "trained_at": "2026-12-13T10:56:22.510878+00:00",
+  "trained_at": "2026-12-12T13:31:30.603942+00:00",
   "states": [
     "Flow",
     "Flow_Deviation",

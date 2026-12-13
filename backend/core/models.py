@@ -35,19 +35,31 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     region: Mapped[str | None] = mapped_column(String(128), nullable=True)
     timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
-    environment: Mapped[str] = mapped_column(String(32), nullable=False, default="SIMULATION")
-    flood_entry_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
-    flood_exit_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
-    chattering_min_repeats_30m: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    environment: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="SIMULATION"
+    )
+    flood_entry_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=10
+    )
+    flood_exit_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5
+    )
+    chattering_min_repeats_30m: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=3
+    )
     config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class ProcessUnit(Base):
     __tablename__ = "process_units"
 
     unit_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     console_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -57,36 +69,60 @@ class Asset(Base):
     __tablename__ = "assets"
 
     asset_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
-    unit_id: Mapped[str | None] = mapped_column(ForeignKey("process_units.unit_id", ondelete="SET NULL"), nullable=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    unit_id: Mapped[str | None] = mapped_column(
+        ForeignKey("process_units.unit_id", ondelete="SET NULL"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     asset_type: Mapped[str] = mapped_column(String(128), nullable=False)
-    criticality: Mapped[str] = mapped_column(String(32), nullable=False, default="STANDARD")
+    criticality: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="STANDARD"
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, nullable=False, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        "metadata", JSON, nullable=False, default=dict
+    )
 
 
 class AssetRelationship(Base):
     __tablename__ = "asset_relationships"
 
     relationship_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
-    source_asset_id: Mapped[str] = mapped_column(ForeignKey("assets.asset_id", ondelete="CASCADE"), nullable=False)
-    target_asset_id: Mapped[str] = mapped_column(ForeignKey("assets.asset_id", ondelete="CASCADE"), nullable=False)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.asset_id", ondelete="CASCADE"), nullable=False
+    )
+    target_asset_id: Mapped[str] = mapped_column(
+        ForeignKey("assets.asset_id", ondelete="CASCADE"), nullable=False
+    )
     relationship_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    direction: Mapped[str] = mapped_column(String(32), nullable=False, default="DOWNSTREAM")
-    provenance: Mapped[str] = mapped_column(String(64), nullable=False, default="AUTHORIZED_REGISTRY")
+    direction: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="DOWNSTREAM"
+    )
+    provenance: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="AUTHORIZED_REGISTRY"
+    )
 
 
 class AlarmTag(Base):
     __tablename__ = "alarm_tags"
 
     tag_name: Mapped[str] = mapped_column(String(128), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
-    asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True
+    )
     console_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     alarm_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    default_priority: Mapped[str] = mapped_column(String(32), nullable=False, default="MEDIUM")
+    default_priority: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="MEDIUM"
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     sop_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -94,30 +130,52 @@ class AlarmTag(Base):
 class AlarmEvent(Base):
     __tablename__ = "alarm_events"
     __table_args__ = (
-        UniqueConstraint("site_id", "source_event_id", name="uq_alarm_events_site_source"),
+        UniqueConstraint(
+            "site_id", "source_event_id", name="uq_alarm_events_site_source"
+        ),
         Index("idx_alarm_events_site_occurred", "site_id", "occurred_at"),
-        Index("idx_alarm_events_site_tag_occurred", "site_id", "tag_name", "occurred_at"),
-        Index("idx_alarm_events_site_asset_occurred", "site_id", "asset_id", "occurred_at"),
+        Index(
+            "idx_alarm_events_site_tag_occurred", "site_id", "tag_name", "occurred_at"
+        ),
+        Index(
+            "idx_alarm_events_site_asset_occurred", "site_id", "asset_id", "occurred_at"
+        ),
         Index("idx_alarm_events_stream_seq", "stream_seq"),
     )
 
     event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     stream_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     source_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
-    asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True)
-    console_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    console_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
     tag_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     alarm_type: Mapped[str] = mapped_column(String(64), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
     priority: Mapped[str] = mapped_column(String(32), nullable=False, default="MEDIUM")
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    provenance: Mapped[str] = mapped_column(String(64), nullable=False, default="SIMULATION")
-    raw_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    provenance: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="SIMULATION"
+    )
+    raw_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
 
 
 class QuarantinedEvent(Base):
@@ -127,8 +185,12 @@ class QuarantinedEvent(Base):
     site_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     source_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    raw_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    raw_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class Incident(Base):
@@ -136,55 +198,89 @@ class Incident(Base):
     __table_args__ = (Index("idx_incidents_site_status", "site_id", "status"),)
 
     incident_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     severity: Mapped[str] = mapped_column(String(32), nullable=False, default="MEDIUM")
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="OPEN", index=True)
-    asset_id: Mapped[str | None] = mapped_column(ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="OPEN", index=True
+    )
+    asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.asset_id", ondelete="SET NULL"), nullable=True, index=True
+    )
     assigned_to: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    root_cause_status: Mapped[str] = mapped_column(String(32), nullable=False, default="HYPOTHESIS")
+    root_cause_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="HYPOTHESIS"
+    )
     confirmed_root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
 
 
 class IncidentEvent(Base):
     __tablename__ = "incident_events"
 
-    incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.incident_id", ondelete="CASCADE"), primary_key=True)
-    event_id: Mapped[str] = mapped_column(ForeignKey("alarm_events.event_id", ondelete="CASCADE"), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.incident_id", ondelete="CASCADE"), primary_key=True
+    )
+    event_id: Mapped[str] = mapped_column(
+        ForeignKey("alarm_events.event_id", ondelete="CASCADE"), primary_key=True
+    )
 
 
 class OperatorFeedback(Base):
     __tablename__ = "operator_feedback"
 
     feedback_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     target_type: Mapped[str] = mapped_column(String(64), nullable=False)
     target_id: Mapped[str] = mapped_column(String(128), nullable=False)
     feedback_category: Mapped[str] = mapped_column(String(64), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    verified_outcome: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_outcome: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     submitted_by: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class Investigation(Base):
     __tablename__ = "investigations"
 
     investigation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
-    incident_id: Mapped[str | None] = mapped_column(ForeignKey("incidents.incident_id", ondelete="SET NULL"), nullable=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    incident_id: Mapped[str | None] = mapped_column(
+        ForeignKey("incidents.incident_id", ondelete="SET NULL"), nullable=True
+    )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[str] = mapped_column(Text, nullable=False)
     confidence: Mapped[str] = mapped_column(String(32), nullable=False, default="LOW")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ANSWERED")
-    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    recommended_actions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    hypotheses: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    recommended_actions: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    hypotheses: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class InvestigationEvidence(Base):
@@ -192,7 +288,9 @@ class InvestigationEvidence(Base):
 
     evidence_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     investigation_id: Mapped[str] = mapped_column(
-        ForeignKey("investigations.investigation_id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("investigations.investigation_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     source_id: Mapped[str] = mapped_column(String(128), nullable=False)
     source_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -206,35 +304,55 @@ class ShiftReport(Base):
     __tablename__ = "shift_reports"
 
     report_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     shift_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    summary_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    summary_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="DRAFT")
     generated_by: Mapped[str] = mapped_column(String(128), nullable=False)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class RationalizationRequest(Base):
     __tablename__ = "rationalization_requests"
 
     request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     tag_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     current_priority: Mapped[str] = mapped_column(String(32), nullable=False)
     proposed_priority: Mapped[str] = mapped_column(String(32), nullable=False)
     justification: Mapped[str] = mapped_column(Text, nullable=False)
     impact_analysis: Mapped[str | None] = mapped_column(Text, nullable=True)
-    supporting_evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_REVIEW")
-    implementation_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_APPLIED")
+    supporting_evidence: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="PENDING_REVIEW"
+    )
+    implementation_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="NOT_APPLIED"
+    )
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     submitted_by: Mapped[str] = mapped_column(String(128), nullable=False)
     reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
 
 
 class Role(Base):
@@ -250,29 +368,51 @@ class User(Base):
     __tablename__ = "users"
 
     user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    username: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(
+        String(128), unique=True, nullable=False, index=True
+    )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    role_id: Mapped[str | None] = mapped_column(ForeignKey("roles.role_id", ondelete="SET NULL"), nullable=True)
+    role_id: Mapped[str | None] = mapped_column(
+        ForeignKey("roles.role_id", ondelete="SET NULL"), nullable=True
+    )
     role_name: Mapped[str] = mapped_column(String(64), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    failed_login_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    password_reset_token_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    password_reset_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    failed_login_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    password_reset_token_hash: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
+    password_reset_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
-    site_access: Mapped[list["UserSiteAccess"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    site_access: Mapped[list["UserSiteAccess"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class UserSiteAccess(Base):
     __tablename__ = "user_site_access"
 
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), primary_key=True)
-    access_level: Mapped[str] = mapped_column(String(32), nullable=False, default="READ_WRITE")
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), primary_key=True
+    )
+    access_level: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="READ_WRITE"
+    )
 
     user: Mapped["User"] = relationship(back_populates="site_access")
 
@@ -289,12 +429,16 @@ class AuditLog(Base):
     resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
     resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class ModelRegistry(Base):
     __tablename__ = "model_registry"
-    __table_args__ = (UniqueConstraint("model_name", "model_version", name="uq_model_name_version"),)
+    __table_args__ = (
+        UniqueConstraint("model_name", "model_version", name="uq_model_name_version"),
+    )
 
     registry_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     model_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
@@ -303,31 +447,51 @@ class ModelRegistry(Base):
     artifact_path: Mapped[str] = mapped_column(String(512), nullable=False)
     dataset_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dataset_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    deployment_status: Mapped[str] = mapped_column(String(32), nullable=False, default="EXPERIMENTAL")
+    deployment_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="EXPERIMENTAL"
+    )
     threshold: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
-    feature_schema: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    feature_schema: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class ModelEvaluation(Base):
     __tablename__ = "model_evaluations"
 
     evaluation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    registry_id: Mapped[str] = mapped_column(ForeignKey("model_registry.registry_id", ondelete="CASCADE"), nullable=False, index=True)
+    registry_id: Mapped[str] = mapped_column(
+        ForeignKey("model_registry.registry_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     site_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     split_name: Mapped[str] = mapped_column(String(32), nullable=False)
     metrics: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    calibration: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    calibration: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    evaluated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class Notification(Base):
     __tablename__ = "notifications"
-    __table_args__ = (Index("idx_notifications_site_read", "site_id", "is_read", "created_at"),)
+    __table_args__ = (
+        Index("idx_notifications_site_read", "site_id", "is_read", "created_at"),
+    )
 
     notification_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     category: Mapped[str] = mapped_column(String(64), nullable=False)
     priority: Mapped[str] = mapped_column(String(32), nullable=False, default="MEDIUM")
     title: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -336,32 +500,44 @@ class Notification(Base):
     resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     recipient_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class SavedDashboard(Base):
     __tablename__ = "saved_dashboards"
 
     dashboard_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     owner_username: Mapped[str] = mapped_column(String(128), nullable=False)
-    layout_config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    layout_config: Mapped[dict[str, Any]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class DocumentSource(Base):
     __tablename__ = "document_sources"
 
     document_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     source_type: Mapped[str] = mapped_column(String(32), nullable=False, default="SOP")
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tag_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
 
 
 class DocumentChunk(Base):
@@ -369,9 +545,13 @@ class DocumentChunk(Base):
 
     chunk_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     document_id: Mapped[str] = mapped_column(
-        ForeignKey("document_sources.document_id", ondelete="CASCADE"), nullable=False, index=True
+        ForeignKey("document_sources.document_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
-    site_id: Mapped[str] = mapped_column(ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     text_content: Mapped[str] = mapped_column(Text, nullable=False)
     keywords: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
@@ -386,5 +566,9 @@ class RefreshJob(Base):
     job_type: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="QUEUED")
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

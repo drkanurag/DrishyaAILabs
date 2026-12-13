@@ -4,3 +4,12 @@ __pycache__/
 .venv/
 venv/
 dashboard/
+
+.env*
+*.xlsx
+**/*.xlsx
+**/*.db
+frontend/.next
+frontend/node_modules
+frontend/screens
+frontend/test-results

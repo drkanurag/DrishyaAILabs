@@ -1,16 +1,14 @@
-"""Drishya AI Copilot RAG investigation routes with pagination and site isolation."""
+"""Drishya AI Copilot investigation routes."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from backend.core.database import get_db
-from backend.core.models import Investigation
-from backend.core.security import get_current_actor, require_permission, require_site_access
+from backend.core.database import get_conn
+from backend.core.security import get_current_actor, require_permission, selected_site
 from backend.schemas.alarm import InvestigationRequest
 from backend.services.copilot_service import investigate_question
 
@@ -21,58 +19,62 @@ router = APIRouter(prefix="/api/v1/investigations", tags=["investigations"])
 def create_investigation(
     req: InvestigationRequest,
     actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     require_permission(actor, "ask:copilot")
-    require_site_access(db, actor, req.site_id)
     return investigate_question(
         site_id=req.site_id,
         question=req.question,
         actor=actor["username"],
         role_name=actor["role"],
-        incident_id=req.incident_id,
     )
 
 
 @router.get("")
 def list_investigations(
-    site_id: str = "sagd-demo-01",
-    limit: int = Query(default=25, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    site_id: str = Depends(selected_site),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    total = int(
-        db.execute(select(func.count()).select_from(Investigation).where(Investigation.site_id == site_id)).scalar() or 0
-    )
-    rows = (
-        db.execute(
-            select(Investigation)
-            .where(Investigation.site_id == site_id)
-            .order_by(Investigation.created_at.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        .scalars()
-        .all()
-    )
-    items = [
-        {
-            "investigation_id": r.investigation_id,
-            "site_id": r.site_id,
-            "incident_id": r.incident_id,
-            "question": r.question,
-            "answer": r.answer,
-            "confidence": r.confidence,
-            "status": r.status,
-            "citations": r.citations,
-            "recommended_actions": r.recommended_actions,
-            "hypotheses": r.hypotheses,
-            "created_by": r.created_by,
-            "created_at": r.created_at.isoformat(),
-        }
-        for r in rows
-    ]
-    return {"total": total, "limit": limit, "offset": offset, "items": items}
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM investigations WHERE site_id = :p0 ORDER BY created_at DESC LIMIT :p1 OFFSET :p2",
+            (site_id, limit, offset),
+        ).fetchall()
+        evidence = {}
+        for record in conn.execute(
+            """SELECT e.investigation_id,e.source_id,e.citation FROM investigation_evidence e
+            JOIN (SELECT investigation_id FROM investigations WHERE site_id=:p0 ORDER BY created_at DESC LIMIT :p1 OFFSET :p2) i
+            ON e.investigation_id=i.investigation_id""",
+            (site_id, limit, offset),
+        ):
+            evidence[(record["investigation_id"], record["source_id"])] = record[
+                "citation"
+            ]
+    items = []
+    for r in rows:
+        d = dict(r)
+        try:
+            prior = json.loads(d.get("citations") or "[]")
+            d["citations"] = [
+                c
+                for c in prior
+                if isinstance(c, dict)
+                and isinstance(c.get("source_id"), str)
+                and json.loads(
+                    evidence.get((d["investigation_id"], c["source_id"]), "null")
+                )
+                == c
+            ]
+            if len(d["citations"]) != len(prior) or (
+                not prior
+                and not d["answer"].startswith("Insufficient matching evidence")
+            ):
+                raise ValueError("Unverified history")
+        except (TypeError, ValueError):
+            d.update(
+                citations=[],
+                answer="Historical evidence unavailable. Run this investigation again.",
+                confidence="LOW",
+            )
+        items.append(d)
+    return {"items": items}

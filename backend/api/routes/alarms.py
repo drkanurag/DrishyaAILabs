@@ -1,4 +1,4 @@
-"""Alarms, acknowledgement, and operational metrics routes using SQLAlchemy 2.0 and site isolation."""
+"""Alarms, acknowledgement, and operational metrics routes."""
 
 from __future__ import annotations
 
@@ -6,18 +6,22 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from backend.core.database import get_db, record_audit
-from backend.core.models import AlarmEvent, AlarmTag, Site
-from backend.core.security import get_current_actor, require_permission, require_site_access
+from backend.core.database import current_site, get_conn, record_audit
+from backend.core.security import get_current_actor, require_permission, selected_site
+from backend.schemas.analytics import (
+    BadActorsResponse,
+    ChatteringResponse,
+    FloodsResponse,
+    OverviewResponse,
+)
 from backend.services.analytics import (
     _load_events_df,
     compute_chattering_tags,
     compute_flood_windows,
     get_bad_actors,
     get_overview_metrics,
+    policies,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["alarms"])
@@ -25,98 +29,48 @@ router = APIRouter(prefix="/api/v1", tags=["alarms"])
 
 @router.get("/alarms")
 def list_alarms(
-    site_id: str = "sagd-demo-01",
+    site_id: str = Depends(selected_site),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-
-    total = int(
-        db.execute(select(func.count()).select_from(AlarmEvent).where(AlarmEvent.site_id == site_id)).scalar() or 0
-    )
-    rows = (
-        db.execute(
-            select(AlarmEvent)
-            .where(AlarmEvent.site_id == site_id)
-            .order_by(AlarmEvent.occurred_at.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        .scalars()
-        .all()
-    )
-    tag_counts = dict(
-        db.execute(
-            select(AlarmEvent.tag_name, func.count())
-            .where(AlarmEvent.site_id == site_id)
-            .group_by(AlarmEvent.tag_name)
-        ).all()
-    )
-    items = [
-        {
-            "alarm_id": r.event_id,
-            "tag_name": r.tag_name,
-            "asset_id": r.asset_id,
-            "console_id": r.console_id,
-            "alarm_type": r.alarm_type,
-            "state": r.state,
-            "priority": r.priority,
-            "message": r.message,
-            "occurred_at": r.occurred_at.isoformat(),
-            "acknowledged_by": r.acknowledged_by,
-            "acknowledged_at": r.acknowledged_at.isoformat() if r.acknowledged_at else None,
-            "provenance": r.provenance,
-            "repeat_count": int(tag_counts.get(r.tag_name, 1)),
-        }
-        for r in rows
-    ]
-    return {"total": total, "limit": limit, "offset": offset, "items": items}
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
+                      ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
+                      ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
+                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
+               FROM alarm_events ae
+               WHERE ae.site_id = :p0
+               ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC
+               LIMIT :p1 OFFSET :p2""",
+            (site_id, limit, offset),
+        ).fetchall()
+    return {"items": [dict(r) for r in rows]}
 
 
 @router.get("/alarms/{alarm_id}")
-def get_alarm(
-    alarm_id: str,
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    row = db.get(AlarmEvent, alarm_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Alarm not found")
-    require_site_access(db, actor, row.site_id)
-    tag_info = db.get(AlarmTag, row.tag_name)
+def get_alarm(alarm_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
+            (alarm_id, current_site.get()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Alarm not found")
+        tag_info = conn.execute(
+            "SELECT * FROM alarm_tags WHERE tag_name = :p0 AND site_id = :p1",
+            (row["tag_name"], current_site.get()),
+        ).fetchone()
+        cases = conn.execute(
+            """SELECT i.incident_id,i.title,i.status FROM incident_events ie
+            JOIN incidents i ON i.incident_id=ie.incident_id
+            WHERE i.site_id=:p0 AND ie.event_id=:p1 ORDER BY i.created_at DESC LIMIT 25""",
+            (current_site.get(), alarm_id),
+        ).fetchall()
     return {
-        "alarm": {
-            "event_id": row.event_id,
-            "site_id": row.site_id,
-            "tag_name": row.tag_name,
-            "asset_id": row.asset_id,
-            "console_id": row.console_id,
-            "alarm_type": row.alarm_type,
-            "state": row.state,
-            "priority": row.priority,
-            "message": row.message,
-            "occurred_at": row.occurred_at.isoformat(),
-            "acknowledged_by": row.acknowledged_by,
-            "acknowledged_at": row.acknowledged_at.isoformat() if row.acknowledged_at else None,
-            "provenance": row.provenance,
-        },
-        "tag_metadata": (
-            {
-                "tag_name": tag_info.tag_name,
-                "asset_id": tag_info.asset_id,
-                "console_id": tag_info.console_id,
-                "alarm_type": tag_info.alarm_type,
-                "default_priority": tag_info.default_priority,
-                "description": tag_info.description,
-                "sop_reference": tag_info.sop_reference,
-            }
-            if tag_info
-            else None
-        ),
+        "alarm": dict(row),
+        "tag_metadata": dict(tag_info) if tag_info else None,
+        "incidents": [dict(i) for i in cases],
     }
 
 
@@ -124,95 +78,78 @@ def get_alarm(
 def acknowledge_alarm(
     alarm_id: str,
     actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     require_permission(actor, "acknowledge:alarms")
-    row = db.get(AlarmEvent, alarm_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Alarm not found")
-    require_site_access(db, actor, row.site_id)
-
-    now = datetime.now(timezone.utc)
-    row.state = "ACKNOWLEDGED"
-    row.acknowledged_by = actor["username"]
-    row.acknowledged_at = now
-    record_audit(
-        db,
-        actor=actor["username"],
-        role_name=actor["role"],
-        action="ACKNOWLEDGE_ALARM",
-        resource_type="alarm_event",
-        resource_id=alarm_id,
-        details={"tag_name": row.tag_name},
-        site_id=row.site_id,
-    )
-    db.commit()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT event_id, tag_name FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
+            (alarm_id, current_site.get()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Alarm not found")
+        changed = conn.execute(
+            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3 AND state='ACTIVE' AND acknowledged_at IS NULL",
+            (actor["username"], now_iso, alarm_id, current_site.get()),
+        )
+        if not changed.rowcount:
+            raise HTTPException(
+                409, "Only unacknowledged activations can be acknowledged"
+            )
+        record_audit(
+            conn,
+            actor=actor["username"],
+            role_name=actor["role"],
+            action="ACKNOWLEDGE_ALARM",
+            resource_type="alarm_event",
+            resource_id=alarm_id,
+            details={"tag_name": row["tag_name"]},
+        )
     return {
         "status": "ACKNOWLEDGED",
         "alarm_id": alarm_id,
         "acknowledged_by": actor["username"],
-        "acknowledged_at": now.isoformat(),
+        "acknowledged_at": now_iso,
     }
 
 
-@router.get("/metrics/overview")
+@router.get("/metrics/overview", response_model=OverviewResponse)
 def metrics_overview(
-    site_id: str = "sagd-demo-01",
-    hours: int = Query(default=24, ge=1, le=720),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
     return get_overview_metrics(site_id=site_id, hours=hours)
 
 
-@router.get("/metrics/floods")
+@router.get("/metrics/floods", response_model=FloodsResponse)
 def metrics_floods(
-    site_id: str = "sagd-demo-01",
-    hours: int = Query(default=24, ge=1, le=720),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    site = db.get(Site, site_id)
-    entry_thr = int(site.flood_entry_threshold) if site else 10
-    exit_thr = int(site.flood_exit_threshold) if site else 5
-    df = _load_events_df(site_id=site_id, hours=hours, db=db)
-    windows = compute_flood_windows(df, entry_threshold=entry_thr, exit_threshold=exit_thr)
+    df = _load_events_df(site_id=site_id, hours=hours)
+    config = policies(site_id)
+    threshold = config.get("*", (10, 5))[0]
+    windows = compute_flood_windows(df, configuration=config)
     return {
         "site_id": site_id,
-        "isa18_threshold_per_10m": entry_thr,
-        "exit_threshold_per_10m": exit_thr,
+        "isa18_threshold_per_10m": threshold,
         "flood_windows": windows,
         "total_floods": len(windows),
     }
 
 
-@router.get("/metrics/chattering")
+@router.get("/metrics/chattering", response_model=ChatteringResponse)
 def metrics_chattering(
-    site_id: str = "sagd-demo-01",
-    hours: int = Query(default=24, ge=1, le=720),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    site = db.get(Site, site_id)
-    min_rep = int(site.chattering_min_repeats_30m) if site else 3
-    df = _load_events_df(site_id=site_id, hours=hours, db=db)
-    items = compute_chattering_tags(df, min_repeats_30m=min_rep)
-    return {"site_id": site_id, "min_repeats_30m": min_rep, "chattering_tags": items, "count": len(items)}
+    df = _load_events_df(site_id=site_id, hours=hours)
+    tags = compute_chattering_tags(df, min_repeats_30m=2)
+    return {"site_id": site_id, "chattering_tags": tags, "count": len(tags)}
 
 
-@router.get("/metrics/bad-actors")
+@router.get("/metrics/bad-actors", response_model=BadActorsResponse)
 def metrics_bad_actors(
-    site_id: str = "sagd-demo-01",
-    hours: int = Query(default=24, ge=1, le=720),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
+    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
 ) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    return {"site_id": site_id, "window_hours": hours, "bad_actors": get_bad_actors(site_id=site_id, hours=hours)}
+    return {
+        "site_id": site_id,
+        "bad_actors": get_bad_actors(site_id=site_id, hours=hours),
+    }

@@ -4,19 +4,22 @@ WORKDIR /app
 
 RUN useradd --create-home --shell /bin/bash drishya
 
-COPY requirements.txt .
+COPY docker/runtime.txt requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src ./src
 COPY backend ./backend
+COPY alembic.ini ./alembic.ini
+COPY alembic ./alembic
 COPY database ./database
 COPY models ./models
 COPY reports ./reports
+COPY data/feature_engineered_alarm_data.csv ./data/
 
-RUN chown -R drishya:drishya /app
+ENV PYTHONDONTWRITEBYTECODE=1
 USER drishya
 
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')"
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"
 
 CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000"]

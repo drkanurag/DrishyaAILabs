@@ -1,206 +1,247 @@
-"""Event ingestion (REST + CSV), paginated query, simulation trigger, and durable SSE live stream routes."""
-
-from __future__ import annotations
-
 import asyncio
+import csv
+import io
 import json
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Header, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from backend.core.database import get_db
-from backend.core.models import AlarmEvent
-from backend.core.security import get_current_actor, require_permission, require_site_access
+from backend.app.config import settings
+from backend.core.database import get_conn
+from backend.core.security import permission, resolve_actor, selected_site
+from backend.schemas.events import AlarmEventResponse, EventPage
 from backend.integrations.adapters import MQTTAdapter, OPCUAAdapter, SimulationAdapter
 from backend.services.ingestion import (
-    fetch_events_since_seq,
-    ingest_csv_text,
     ingest_raw_payload,
     ingest_validated_event,
-    subscribe_events,
-    unsubscribe_events,
+    quarantine,
+    replay,
 )
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
-_sim_adapter = SimulationAdapter()
-_opcua_adapter = OPCUAAdapter()
-_mqtt_adapter = MQTTAdapter()
+subscribers = 0
 
 
 @router.post("")
-async def create_event(
-    request: Request,
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    payload = await request.json()
-    site_id = str(payload.get("site_id", "sagd-demo-01"))
-    require_site_access(db, actor, site_id)
-    result = ingest_raw_payload(
-        payload,
-        provenance="API",
-        actor=actor["username"],
-        role_name=actor["role"],
+async def create_event(request: Request, actor=Depends(permission("ingest"))):
+    try:
+        payload = await request.json() if await request.body() else {}
+    except ValueError:
+        raise HTTPException(
+            422,
+            await run_in_threadpool(
+                quarantine, actor["site_id"], ["Invalid JSON"], "API"
+            ),
+        )
+    result = await run_in_threadpool(
+        ingest_raw_payload, payload, "API", actor["username"], actor["role"]
     )
     if result["status"] == "QUARANTINED":
-        raise HTTPException(status_code=422, detail=result)
+        raise HTTPException(422, result)
     return result
 
 
 @router.post("/csv")
-async def upload_csv_events(
-    site_id: str = Query(default="sagd-demo-01"),
-    file: UploadFile = File(...),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    content = (await file.read()).decode("utf-8", errors="replace")
-    return ingest_csv_text(content, site_id=site_id, provenance="CSV", actor=actor["username"], role_name=actor["role"])
+async def upload(request: Request, actor=Depends(permission("ingest"))):
+    raw = await request.body()
+    site = actor["site_id"]
+
+    def ingest():
+        try:
+            rows = list(
+                csv.DictReader(io.StringIO(raw.decode("utf-8-sig")), strict=True)
+            )
+        except (UnicodeError, csv.Error):
+            rows = []
+        if not rows or len(rows) > 1000:
+            raise HTTPException(
+                422, quarantine(site, ["Expected 1–1000 UTF-8 rows"], "CSV")
+            )
+        if any(r.get("site_id", site) != site for r in rows):
+            raise HTTPException(403, "Wrong site")
+        return {
+            "items": [
+                ingest_raw_payload(
+                    {"site_id": site, **r}, "CSV", actor["username"], actor["role"]
+                )
+                for r in rows
+            ]
+        }
+
+    return await run_in_threadpool(ingest)
 
 
 @router.post("/simulate")
-def trigger_simulated_event(
-    site_id: str = "sagd-demo-01",
+def simulate(
+    site_id: str = Depends(selected_site),
     tag_name: str | None = None,
-    state: str = "ACTIVE",
-    count: int = Query(default=1, ge=1, le=20),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    ingested = []
-    for _ in range(count):
-        ev = _sim_adapter.generate_event(site_id=site_id, tag_override=tag_name, state=state)
-        res = ingest_validated_event(ev, provenance="SIMULATION", actor=actor["username"], role_name=actor["role"])
-        ingested.append(res)
-    return {"status": "SIMULATED", "count": len(ingested), "results": ingested}
-
-
-@router.get("/adapters/status")
-def adapter_status(actor: dict[str, Any] = Depends(get_current_actor)) -> dict[str, Any]:
-    require_permission(actor, "read:all")
+    state: Literal["ACTIVE", "CLEARED", "ACKNOWLEDGED"] = "ACTIVE",
+    count: int = Query(1, ge=1, le=20),
+    actor=Depends(permission("ingest")),
+):
+    if settings.ENVIRONMENT != "SIMULATION" or not any(
+        s["site_id"] == site_id and s["environment"] == "SIMULATION"
+        for s in actor["sites"]
+    ):
+        raise HTTPException(403, "Simulation disabled")
+    adapter = SimulationAdapter()
+    if tag_name and tag_name not in {t[0] for t in adapter._TEMPLATES}:
+        raise HTTPException(422, "Unknown simulation tag")
     return {
-        "adapters": [
-            _sim_adapter.status(),
-            _opcua_adapter.status(),
-            _mqtt_adapter.status(),
-        ]
+        "status": "SIMULATED",
+        "count": count,
+        "results": [
+            ingest_validated_event(
+                adapter.generate_event(site_id, tag_name, state),
+                "SIMULATION",
+                actor["username"],
+                actor["role"],
+            )
+            for _ in range(count)
+        ],
     }
 
 
+@router.get("/adapters/status")
+def adapters():
+    items = [
+        OPCUAAdapter().status(),
+        MQTTAdapter().status(),
+        dict(
+            adapter="historian",
+            connected=False,
+            mode="UNCONFIGURED",
+            note="Requires a read-only bridge",
+        ),
+    ]
+    if settings.ENVIRONMENT == "SIMULATION":
+        items.insert(0, SimulationAdapter().status())
+    return {"adapters": items}
+
+
 @router.get("/stream")
-async def stream_events(
-    site_id: str = Query(default="sagd-demo-01"),
-    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> StreamingResponse:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
-    queue = subscribe_events()
+async def stream(
+    request: Request,
+    site_id: str = Depends(selected_site),
+    last_event_id: int | None = Header(None, ge=0, le=9223372036854775807),
+):
+    def tail():
+        with get_conn() as db:
+            return db.execute(
+                "SELECT COALESCE(MAX(seq),0) AS n FROM event_stream WHERE site_id=:p0",
+                (site_id,),
+            ).fetchone()["n"]
 
-    async def event_generator():
-        last_seq = 0
-        if last_event_id and str(last_event_id).isdigit():
-            last_seq = int(last_event_id)
+    cursor = (
+        last_event_id if last_event_id is not None else await run_in_threadpool(tail)
+    )
+
+    async def generate():
+        global subscribers
+        nonlocal cursor
+        subscribers += 1
         try:
-            yield f"event: connected\ndata: {json.dumps({'status': 'connected', 'site_id': site_id})}\n\n"
-            if last_seq > 0:
-                for missed in fetch_events_since_seq(site_id=site_id, last_seq=last_seq):
-                    last_seq = max(last_seq, int(missed["stream_seq"]))
-                    yield f"id: {missed['stream_seq']}\nevent: alarm_event\ndata: {json.dumps(missed)}\n\n"
-            while True:
+            yield f"id: {cursor}\nretry: 2000\nevent: connected\ndata: {{}}\n\n"
+            while not await request.is_disconnected():
                 try:
-                    item = await asyncio.wait_for(queue.get(), timeout=15.0)
-                    if item.get("site_id") != site_id:
-                        continue
-                    seq = int(item.get("stream_seq", 0))
-                    if seq <= last_seq:
-                        continue
-                    last_seq = seq
-                    yield f"id: {seq}\nevent: alarm_event\ndata: {json.dumps(item)}\n\n"
-                except asyncio.TimeoutError:
-                    # Also poll DB in case another worker ingested events
-                    if last_seq > 0:
-                        for missed in fetch_events_since_seq(site_id=site_id, last_seq=last_seq, limit=25):
-                            last_seq = max(last_seq, int(missed["stream_seq"]))
-                            yield f"id: {missed['stream_seq']}\nevent: alarm_event\ndata: {json.dumps(missed)}\n\n"
-                    yield f"event: heartbeat\ndata: {json.dumps({'ok': True, 'site_id': site_id})}\n\n"
+                    await run_in_threadpool(
+                        resolve_actor, request.cookies["drishya_session"], site_id
+                    )
+                except HTTPException:
+                    return
+                items = await run_in_threadpool(replay, site_id, cursor)
+                for item in items:
+                    cursor = item.pop("seq")
+                    yield f"id: {cursor}\nevent: alarm_event\ndata: {json.dumps(item)}\n\n"
+                if len(items) < 100:
+                    yield ": heartbeat\n\n"
+                    await asyncio.sleep(3)
         finally:
-            unsubscribe_events(queue)
+            subscribers -= 1
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no", "Content-Encoding": "identity"},
+    )
 
 
-@router.get("")
+@router.get("", response_model=EventPage)
 def list_events(
-    site_id: str = "sagd-demo-01",
+    site_id: str = Depends(selected_site),
     tag_name: str | None = None,
     priority: str | None = None,
     state: str | None = None,
+    asset_id: str | None = None,
+    console_id: str | None = None,
     search: str | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    actor: dict[str, Any] = Depends(get_current_actor),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    require_permission(actor, "read:all")
-    require_site_access(db, actor, site_id)
+    hours: int | None = Query(None, ge=1, le=720),
+    start: datetime | None = None,
+    end: datetime | None = None,
+    order: Literal["asc", "desc"] = "desc",
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    params = [site_id]
+    clauses = ["site_id=:p0"]
 
-    stmt = select(AlarmEvent).where(AlarmEvent.site_id == site_id)
-    count_stmt = select(func.count()).select_from(AlarmEvent).where(AlarmEvent.site_id == site_id)
+    def bind(v):
+        params.append(v)
+        return f":p{len(params) - 1}"
 
-    if tag_name:
-        stmt = stmt.where(AlarmEvent.tag_name == tag_name)
-        count_stmt = count_stmt.where(AlarmEvent.tag_name == tag_name)
-    if priority:
-        stmt = stmt.where(func.upper(AlarmEvent.priority) == priority.upper())
-        count_stmt = count_stmt.where(func.upper(AlarmEvent.priority) == priority.upper())
-    if state:
-        stmt = stmt.where(func.upper(AlarmEvent.state) == state.upper())
-        count_stmt = count_stmt.where(func.upper(AlarmEvent.state) == state.upper())
+    for field, value in dict(
+        tag_name=tag_name,
+        priority=priority,
+        state=state,
+        asset_id=asset_id,
+        console_id=console_id,
+    ).items():
+        if field == "state" and value == "ACKNOWLEDGED":
+            clauses.append("(acknowledged_at IS NOT NULL OR state='ACKNOWLEDGED')")
+            continue
+        if value:
+            clauses.append(field + "=" + bind(value))
+    if hours:
+        start = datetime.now(timezone.utc) - timedelta(hours=hours)
+    for op, value in [(">=", start), ("<=", end)]:
+        if value:
+            if not value.tzinfo:
+                raise HTTPException(422, "UTC offset required")
+            clauses.append(
+                "occurred_at" + op + bind(value.astimezone(timezone.utc).isoformat())
+            )
     if search:
-        pattern = f"%{search.lower()}%"
-        cond = or_(
-            func.lower(AlarmEvent.tag_name).like(pattern),
-            func.lower(func.coalesce(AlarmEvent.asset_id, "")).like(pattern),
-            func.lower(func.coalesce(AlarmEvent.message, "")).like(pattern),
+        param = bind("%" + search.lower() + "%")
+        clauses.append(
+            "("
+            + " OR ".join(
+                f"LOWER({f}) LIKE {param}" for f in ["tag_name", "asset_id", "message"]
+            )
+            + ")"
         )
-        stmt = stmt.where(cond)
-        count_stmt = count_stmt.where(cond)
+    where = " AND ".join(clauses)
+    with get_conn() as db:
+        n = db.execute(
+            f"SELECT count(*) AS n FROM alarm_events WHERE {where}", params
+        ).fetchone()["n"]
+        rows = db.execute(
+            f"""SELECT event_id,source_event_id,site_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,acknowledged_by,acknowledged_at,occurred_at,received_at,provenance FROM alarm_events WHERE {where}
+        ORDER BY occurred_at {order},event_id LIMIT {bind(limit)} OFFSET {bind(offset)}""",
+            params,
+        )
+        return dict(total=n, limit=limit, offset=offset, items=[dict(r) for r in rows])
 
-    total = int(db.execute(count_stmt).scalar() or 0)
-    rows = (
-        db.execute(stmt.order_by(AlarmEvent.occurred_at.desc()).offset(offset).limit(limit))
-        .scalars()
-        .all()
-    )
-    items = [
-        {
-            "event_id": r.event_id,
-            "stream_seq": r.stream_seq,
-            "source_event_id": r.source_event_id,
-            "site_id": r.site_id,
-            "asset_id": r.asset_id,
-            "console_id": r.console_id,
-            "tag_name": r.tag_name,
-            "alarm_type": r.alarm_type,
-            "state": r.state,
-            "priority": r.priority,
-            "message": r.message,
-            "acknowledged_by": r.acknowledged_by,
-            "acknowledged_at": r.acknowledged_at.isoformat() if r.acknowledged_at else None,
-            "occurred_at": r.occurred_at.isoformat(),
-            "received_at": r.received_at.isoformat(),
-            "provenance": r.provenance,
-        }
-        for r in rows
-    ]
-    return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+@router.get("/{event_id}", response_model=AlarmEventResponse)
+def get_event(event_id: str, site_id: str = Depends(selected_site)):
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT * FROM alarm_events WHERE site_id=:p0 AND event_id=:p1",
+            (site_id, event_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Event not found")
+        return dict(row)

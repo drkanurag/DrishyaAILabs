@@ -1,215 +1,278 @@
-import type {
-  AlarmEvent,
-  BadActor,
-  ChatteringPrediction,
-  FloodWindow,
-  IncidentRecord,
-  InvestigationRecord,
-  NextAlarmPrediction,
-  NotificationRecord,
-  OverviewMetrics,
-  SiteRecord,
-  UserProfile,
-} from "@/types/plant";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
-
+export type Profile = {
+  user_id: string;
+  username: string;
+  full_name: string;
+  role: string;
+  site_id: string;
+  expires: number;
+  engineer_review?: boolean;
+  sites: { site_id: string; name: string; role: string; environment: string }[];
+};
 export class ApiError extends Error {
   constructor(
     message: string,
-    public status: number
+    public status: number,
   ) {
     super(message);
-    this.name = "ApiError";
   }
 }
-
-function getCsrfToken(): string | undefined {
-  if (typeof document === "undefined") {
-    return undefined;
-  }
-  const match = document.cookie.match(/(?:^|; )drishya_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : undefined;
+export let site = "";
+export let profile: Profile;
+export let hours = 24;
+export let role = "";
+export let username = "";
+export let environment = "";
+export function activate(user: Profile, range = hours) {
+  profile = user;
+  site = user.site_id;
+  role = user.role;
+  username = user.username;
+  hours = range;
+  environment = user.sites.find((s) => s.site_id === site)?.environment || "";
 }
-
-export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
+export function scoped(path: string) {
+  const url = new URL(path, location.origin);
+  if (
+    site &&
+    !url.pathname.match(/auth\/(login|csrf)$/) &&
+    !url.searchParams.has("site_id")
+  )
+    url.searchParams.set("site_id", site);
+  return url.pathname + url.search;
+}
+export async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
+  if (init.method && init.method !== "GET") {
+    const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
+    if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
   }
-  const method = (options.method ?? "GET").toUpperCase();
-  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
-    const csrf = getCsrfToken();
-    if (csrf) {
-      headers.set("X-CSRF-Token", csrf);
-    }
+  const active = site;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(scoped(path), {
+      ...init,
+      credentials: "include",
+      headers,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    const body =
+      res.status === 204 ? undefined : await res.json().catch(() => null);
+    if (!res.ok)
+      throw new ApiError(
+        typeof body?.detail === "string"
+          ? body.detail
+          : "Request failed (" + res.status + ")",
+        res.status,
+      );
+    if (body === null) throw new ApiError("Invalid server response", 502);
+    return body as T;
+  } catch (e) {
+    const err =
+      e instanceof ApiError
+        ? e
+        : new ApiError("Server unavailable or request timed out", 0);
+    if (
+      active === site &&
+      !path.includes("/auth/login") &&
+      !path.includes("/auth/csrf")
+    )
+      window.dispatchEvent(new CustomEvent("api-failure", { detail: err }));
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-    cache: "no-store",
-  });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new ApiError(body?.detail ?? `Request failed: ${response.status}`, response.status);
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-  return response.json() as Promise<T>;
+}
+export const post = <T = unknown>(path: string, body?: unknown) =>
+  request<T>("/api/v1/" + path, { method: "POST", body: JSON.stringify(body) });
+export function csv(name: string, rows: object[]) {
+  if (!rows.length) return;
+  const quote = (cell: unknown) => {
+    let s = String(cell ?? "");
+    if (/^[\s]*[=+@-]/.test(s)) s = "'" + s;
+    return '"' + s.replaceAll('"', '""') + '"';
+  };
+  const cols = Object.keys(rows[0]);
+  const data = [
+    cols,
+    ...rows.map((row) =>
+      cols.map((key) => (row as Record<string, unknown>)[key]),
+    ),
+  ]
+    .map((r) => r.map(quote).join(","))
+    .join("\r\n");
+  const a = document.createElement("a");
+  a.download = name + ".csv";
+  a.href = URL.createObjectURL(new Blob([data], { type: "text/csv" }));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 export const api = {
-  // Auth & Users
-  login: (username: string, password: string) =>
-    apiRequest<{ access_token: string; csrf_token: string; user: UserProfile }>("/api/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password }),
-    }),
-  logout: () => apiRequest<{ status: string }>("/api/v1/auth/logout", { method: "POST" }),
-  me: () => apiRequest<UserProfile>("/api/v1/auth/me"),
-  changePassword: (current_password: string, new_password: string) =>
-    apiRequest<{ status: string }>("/api/v1/auth/change-password", {
-      method: "POST",
-      body: JSON.stringify({ current_password, new_password }),
-    }),
-  listUsers: () => apiRequest<{ items: Array<UserProfile & { is_active: boolean }> }>("/api/v1/auth/users"),
-  createUser: (payload: {
-    username: string;
-    full_name: string;
-    role_name: string;
-    password: string;
-    site_ids: string[];
-  }) => apiRequest<UserProfile>("/api/v1/auth/users", { method: "POST", body: JSON.stringify(payload) }),
-  updateUser: (userId: string, payload: Record<string, unknown>) =>
-    apiRequest<UserProfile>(`/api/v1/auth/users/${userId}`, { method: "PATCH", body: JSON.stringify(payload) }),
-
-  // Sites
-  getSites: () => apiRequest<{ items: SiteRecord[] }>("/api/v1/sites"),
-  updateSiteConfig: (siteId: string, payload: Record<string, unknown>) =>
-    apiRequest<SiteRecord>(`/api/v1/sites/${siteId}`, { method: "PATCH", body: JSON.stringify(payload) }),
-
-  // Overview & Metrics
-  getOverview: (siteId = "sagd-demo-01", hours = 24) =>
-    apiRequest<OverviewMetrics>(`/api/v1/metrics/overview?site_id=${encodeURIComponent(siteId)}&hours=${hours}`),
+  getOverview: (siteId = site, hours = 24) =>
+    request<import("@/types/plant").OverviewMetrics>(
+      `/api/v1/metrics/overview?site_id=${siteId}&hours=${hours}`,
+    ),
   getEvents: (params: Record<string, string | number | undefined> = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "") qs.set(k, String(v));
     });
-    return apiRequest<{ total: number; items: AlarmEvent[] }>(`/api/v1/events?${qs.toString()}`);
+    return request<import("@/types/plant").EventPage>(
+      `/api/v1/events?${qs.toString()}`,
+    );
   },
-  simulateEvent: (siteId = "sagd-demo-01", tagName?: string, count = 1) => {
+  simulateEvent: (siteId = site, tagName?: string, count = 1) => {
     const qs = new URLSearchParams({ site_id: siteId, count: String(count) });
     if (tagName) qs.set("tag_name", tagName);
-    return apiRequest<{ status: string; count: number }>(`/api/v1/events/simulate?${qs.toString()}`, { method: "POST" });
+    return request<{ status: string; count: number }>(
+      `/api/v1/events/simulate?${qs.toString()}`,
+      { method: "POST" },
+    );
   },
   acknowledgeAlarm: (alarmId: string) =>
-    apiRequest<{ status: string }>(`/api/v1/alarms/${alarmId}/acknowledge`, { method: "POST" }),
-  getFloods: (siteId = "sagd-demo-01", hours = 24) =>
-    apiRequest<{ isa18_threshold_per_10m: number; exit_threshold_per_10m: number; flood_windows: FloodWindow[]; total_floods: number }>(
-      `/api/v1/metrics/floods?site_id=${encodeURIComponent(siteId)}&hours=${hours}`
-    ),
-  getBadActors: (siteId = "sagd-demo-01", hours = 24) =>
-    apiRequest<{ bad_actors: BadActor[] }>(`/api/v1/metrics/bad-actors?site_id=${encodeURIComponent(siteId)}&hours=${hours}`),
-  getChatteringTags: (siteId = "sagd-demo-01", hours = 24) =>
-    apiRequest<{ chattering_tags: Array<Record<string, unknown>>; count: number }>(
-      `/api/v1/metrics/chattering?site_id=${encodeURIComponent(siteId)}&hours=${hours}`
-    ),
-
-  // Predictions & Models
-  predictChattering: (siteId: string, tag_name: string, asset_id: string, console_id?: string) =>
-    apiRequest<ChatteringPrediction>("/api/v1/predictions/chattering", {
+    request<{
+      status: string;
+      acknowledged_at: string;
+      acknowledged_by: string;
+    }>(`/api/v1/alarms/${alarmId}/acknowledge`, {
       method: "POST",
-      body: JSON.stringify({ site_id: siteId, tag_name, asset_id, console_id }),
     }),
+  getFloods: (siteId = site, hours = 24) =>
+    request<import("@/types/plant").FloodsResponse>(
+      `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
+    ),
+  getBadActors: (siteId = site, hours = 24) =>
+    request<import("@/types/plant").BadActorsResponse>(
+      `/api/v1/metrics/bad-actors?site_id=${siteId}&hours=${hours}`,
+    ),
+  getChatteringTags: (siteId = site, hours = 24) =>
+    request<import("@/types/plant").ChatteringResponse>(
+      `/api/v1/metrics/chattering?site_id=${siteId}&hours=${hours}`,
+    ),
+  predictChattering: (
+    tag_name: string,
+    asset_id: string,
+    console_id?: string,
+  ) =>
+    request<import("@/types/plant").ChatteringPrediction>(
+      "/api/v1/predictions/chattering",
+      {
+        method: "POST",
+        body: JSON.stringify({ site_id: site, tag_name, asset_id, console_id }),
+      },
+    ),
   predictNextAlarm: (current_alarm_type: string, asset_id?: string) => {
     const qs = new URLSearchParams({ current_alarm_type });
     if (asset_id) qs.set("asset_id", asset_id);
-    return apiRequest<NextAlarmPrediction>(`/api/v1/predictions/next-alarm?${qs.toString()}`);
+    return request<import("@/types/plant").NextAlarmPrediction>(
+      `/api/v1/predictions/next-alarm?${qs.toString()}`,
+    );
   },
-  getAnomalies: (siteId = "sagd-demo-01", hours = 24) =>
-    apiRequest<{ anomalies: Array<Record<string, unknown>>; disclaimer: string }>(
-      `/api/v1/predictions/anomalies?site_id=${encodeURIComponent(siteId)}&hours=${hours}`
+  getModelRegistry: () =>
+    request<{ updated_at: string; models: Array<Record<string, unknown>> }>(
+      "/api/v1/models/registry",
     ),
-  getModelRegistry: () => apiRequest<{ updated_at: string; models: Array<Record<string, unknown>> }>("/api/v1/models/registry"),
-  getModelDrift: (siteId = "sagd-demo-01") =>
-    apiRequest<Record<string, unknown>>(`/api/v1/models/drift?site_id=${encodeURIComponent(siteId)}`),
-
-  // Assets & Digital Twin
-  getAssets: (siteId = "sagd-demo-01") =>
-    apiRequest<{ items: Array<Record<string, unknown>> }>(`/api/v1/assets?site_id=${encodeURIComponent(siteId)}`),
-  getPlantGraph: (siteId = "sagd-demo-01") =>
-    apiRequest<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>(
-      `/api/v1/assets/graph?site_id=${encodeURIComponent(siteId)}`
+  getModelDrift: (siteId = site) =>
+    request<Record<string, unknown>>(`/api/v1/models/drift?site_id=${siteId}`),
+  getPlantGraph: (siteId = site) =>
+    request<{
+      nodes: Array<Record<string, unknown>>;
+      edges: Array<Record<string, unknown>>;
+    }>(`/api/v1/assets/graph?site_id=${siteId}`),
+  getIncidents: (siteId = site) =>
+    request<{ items: import("@/types/plant").IncidentRecord[] }>(
+      `/api/v1/incidents?site_id=${siteId}`,
     ),
-  getAssetIntelligence: (assetId: string) =>
-    apiRequest<Record<string, unknown>>(`/api/v1/assets/${encodeURIComponent(assetId)}/intelligence`),
-
-  // Incidents & What-If
-  getIncidents: (siteId = "sagd-demo-01") =>
-    apiRequest<{ total: number; items: IncidentRecord[] }>(`/api/v1/incidents?site_id=${encodeURIComponent(siteId)}`),
-  createIncident: (siteId: string, payload: { title: string; summary: string; severity: string; asset_id?: string }) =>
-    apiRequest<{ incident_id: string }>("/api/v1/incidents", { method: "POST", body: JSON.stringify({ site_id: siteId, ...payload }) }),
-  updateIncident: (incidentId: string, payload: Record<string, unknown>) =>
-    apiRequest<Record<string, unknown>>(`/api/v1/incidents/${incidentId}`, { method: "PATCH", body: JSON.stringify(payload) }),
-  runWhatIf: (siteId: string, payload: { suppress_chattering_window_minutes: number; min_on_delay_seconds: number; exclude_tags: string[]; group_by_asset?: boolean; response_strategy?: string; hours: number }) =>
-    apiRequest<Record<string, unknown>>("/api/v1/simulations/what-if", {
+  createIncident: (payload: {
+    title: string;
+    summary: string;
+    severity: string;
+    asset_id?: string;
+    event_ids?: string[];
+  }) =>
+    request<{ incident_id: string }>("/api/v1/incidents", {
       method: "POST",
-      body: JSON.stringify({ site_id: siteId, ...payload }),
+      body: JSON.stringify({ site_id: site, ...payload }),
     }),
-
-  // Copilot & Investigations
-  askCopilot: (siteId: string, question: string, incidentId?: string) =>
-    apiRequest<InvestigationRecord>("/api/v1/investigations", {
+  runWhatIf: (payload: {
+    suppress_chattering_window_minutes: number;
+    min_on_delay_seconds: number;
+    exclude_tags: string[];
+    group_seconds: number;
+    baseline_seconds?: number;
+    proposed_seconds?: number;
+    end?: string;
+    hours: number;
+  }) =>
+    request<Record<string, unknown>>("/api/v1/simulations/what-if", {
       method: "POST",
-      body: JSON.stringify({ site_id: siteId, question, incident_id: incidentId }),
+      body: JSON.stringify({ site_id: site, ...payload }),
     }),
-  getInvestigations: (siteId = "sagd-demo-01") =>
-    apiRequest<{ total: number; items: InvestigationRecord[] }>(`/api/v1/investigations?site_id=${encodeURIComponent(siteId)}`),
-
-  // Shift Reports & Handover
-  getShiftReport: (siteId = "sagd-demo-01", shiftName = "Day Shift (06:00-14:00)", hours = 8) =>
-    apiRequest<Record<string, unknown>>(
-      `/api/v1/reports/shift?site_id=${encodeURIComponent(siteId)}&shift_name=${encodeURIComponent(shiftName)}&hours=${hours}`
+  askCopilot: (question: string) =>
+    request<import("@/types/plant").InvestigationRecord>(
+      "/api/v1/investigations",
+      { method: "POST", body: JSON.stringify({ site_id: site, question }) },
     ),
-  approveShiftHandover: (siteId: string, shift_name: string, hours = 8, approval_note?: string) =>
-    apiRequest<Record<string, unknown>>(`/api/v1/reports/shift/approve?site_id=${encodeURIComponent(siteId)}`, {
+  getInvestigations: () =>
+    request<{ items: import("@/types/plant").InvestigationRecord[] }>(
+      "/api/v1/investigations",
+    ),
+  getShiftReport: (shiftName = "Day Shift (06:00-14:00)", hours = 8) =>
+    request<Record<string, unknown>>(
+      `/api/v1/reports/shift?shift_name=${encodeURIComponent(shiftName)}&hours=${hours}`,
+    ),
+  getRationalization: () =>
+    request<{ items: Array<Record<string, unknown>> }>(
+      "/api/v1/rationalization",
+    ),
+  proposeRationalization: (payload: {
+    tag_name: string;
+    current_priority: string;
+    proposed_priority: string;
+    justification: string;
+    impact_analysis?: string;
+  }) =>
+    request<{ request_id: string }>("/api/v1/rationalization", {
       method: "POST",
-      body: JSON.stringify({ shift_name, hours, approval_note }),
+      body: JSON.stringify({ site_id: site, ...payload }),
     }),
-  getShiftHistory: (siteId = "sagd-demo-01") =>
-    apiRequest<{ total: number; items: Array<Record<string, unknown>> }>(`/api/v1/reports/shift/history?site_id=${encodeURIComponent(siteId)}`),
-
-  // Rationalization
-  getRationalization: (siteId = "sagd-demo-01") =>
-    apiRequest<{ items: Array<Record<string, unknown>> }>(`/api/v1/rationalization?site_id=${encodeURIComponent(siteId)}`),
-  proposeRationalization: (siteId: string, payload: { tag_name: string; current_priority: string; proposed_priority: string; justification: string; impact_analysis?: string }) =>
-    apiRequest<{ request_id: string }>("/api/v1/rationalization", {
+  reviewRationalization: (
+    requestId: string,
+    status: string,
+    review_note?: string,
+  ) =>
+    request<{ request_id: string; status: string }>(
+      `/api/v1/rationalization/${requestId}`,
+      { method: "PATCH", body: JSON.stringify({ status, review_note }) },
+    ),
+  submitFeedback: (payload: {
+    target_type: string;
+    target_id: string;
+    feedback_category: string;
+    notes?: string;
+  }) =>
+    request<{ feedback_id: string }>("/api/v1/feedback", {
       method: "POST",
-      body: JSON.stringify({ site_id: siteId, ...payload }),
+      body: JSON.stringify({ site_id: site, ...payload }),
     }),
-  reviewRationalization: (requestId: string, status: string, review_note?: string) =>
-    apiRequest<{ request_id: string; status: string }>(`/api/v1/rationalization/${requestId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status, review_note }),
+  getAdaptersStatus: () =>
+    request<{ adapters: Array<Record<string, unknown>> }>(
+      "/api/v1/events/adapters/status",
+    ),
+  getAuditLogs: () =>
+    request<{ items: Array<Record<string, unknown>> }>(
+      "/api/v1/audit-logs?limit=25",
+    ),
+  login: (username: string, password: string) =>
+    request<{ user: Profile }>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
     }),
-
-  // Feedback, Notifications, Health, Audit
-  submitFeedback: (siteId: string, payload: { target_type: string; target_id: string; feedback_category: string; notes?: string }) =>
-    apiRequest<{ feedback_id: string }>("/api/v1/feedback", { method: "POST", body: JSON.stringify({ site_id: siteId, ...payload }) }),
-  getNotifications: (siteId = "sagd-demo-01") =>
-    apiRequest<{ total: number; unread_count: number; items: NotificationRecord[] }>(`/api/v1/notifications?site_id=${encodeURIComponent(siteId)}`),
-  markNotificationRead: (id: string) =>
-    apiRequest<{ notification_id: string; is_read: boolean }>(`/api/v1/notifications/${id}/read`, { method: "POST" }),
-  markAllNotificationsRead: (siteId = "sagd-demo-01") =>
-    apiRequest<{ status: string }>(`/api/v1/notifications/read-all?site_id=${encodeURIComponent(siteId)}`, { method: "POST" }),
-  getAdaptersStatus: () => apiRequest<{ adapters: Array<Record<string, unknown>> }>("/api/v1/events/adapters/status"),
-  getAuditLogs: () => apiRequest<{ total: number; items: Array<Record<string, unknown>> }>("/api/v1/audit-logs?limit=25"),
-  getHealthReady: () => apiRequest<Record<string, unknown>>("/health/ready"),
-  getSystemMetrics: () => apiRequest<Record<string, unknown>>("/metrics"),
 };
