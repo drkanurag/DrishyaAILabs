@@ -3,6 +3,8 @@
 import { BookOpen, Bot, Send, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { EvidencePanel } from "@/components/ui/StateComponents";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 import type { InvestigationRecord } from "@/types/plant";
 
@@ -14,23 +16,24 @@ const QUICK_PROMPTS = [
 ];
 
 export default function CopilotPage() {
+  const { activeSiteId } = useAuthSite();
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<InvestigationRecord | null>(null);
   const [history, setHistory] = useState<InvestigationRecord[]>([]);
 
   useEffect(() => {
-    api.getInvestigations().then((r) => {
+    api.getInvestigations(activeSiteId).then((r) => {
       setHistory(r.items);
       if (r.items.length > 0) setActive(r.items[0]);
-    });
-  }, []);
+    }).catch(() => {});
+  }, [activeSiteId]);
 
   const submitQuestion = async (q: string) => {
     if (!q.trim()) return;
     setLoading(true);
     try {
-      const res = await api.askCopilot(q);
+      const res = await api.askCopilot(activeSiteId, q);
       setActive(res);
       setHistory((prev) => [res, ...prev]);
       setQuestion("");
@@ -104,14 +107,7 @@ export default function CopilotPage() {
                 <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5 mb-2.5">
                   <BookOpen className="w-3.5 h-3.5 text-[var(--primary)]" /> Cited Source Records ({active.citations.length})
                 </h3>
-                <div className="space-y-2">
-                  {active.citations.map((c, idx) => (
-                    <div key={idx} className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
-                      <span className="font-semibold text-[var(--primary)] mr-2">[{c.source_type}] {c.reference_id}</span>
-                      <span className="text-[var(--text-secondary)]">{c.excerpt}</span>
-                    </div>
-                  ))}
-                </div>
+                <EvidencePanel citations={active.citations} />
               </div>
             </AnimatedCard>
           )}

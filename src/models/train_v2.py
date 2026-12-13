@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import platform
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ import pandas as pd
 import sklearn
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
 from xgboost import XGBClassifier
 
 from src.evaluation.model_comparison import compare_and_select_model
@@ -73,6 +75,7 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
 
     candidates = {
         "logistic_regression": LogisticRegression(max_iter=1000, class_weight="balanced", random_state=42),
+        "decision_tree": DecisionTreeClassifier(max_depth=6, class_weight="balanced", random_state=42),
         "random_forest": RandomForestClassifier(
             n_estimators=150, max_depth=8, class_weight="balanced", random_state=42
         ),
@@ -135,59 +138,89 @@ def run_v2_training(csv_path: Path = DATA_PATH) -> dict[str, Any]:
         json.dumps(markov_eval, indent=2), encoding="utf-8"
     )
 
-    # Write model registry index
+    # Write model registry index with honest operational gating & artifact verification
+    dataset_hash = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    now_iso = datetime.now(timezone.utc).isoformat()
     test_metrics = comparison["report"]["untouched_test_evaluation"]["metrics"]
     test_cal = comparison["report"]["untouched_test_evaluation"]["calibration"]
+    chatter_status = "STAGING_SIMULATION" if comparison["report"].get("promotion_eligible") else "EXPERIMENTAL"
+    markov_beats_persistence = float(markov_eval.get("top1_accuracy") or 0.0) > float(
+        markov_eval.get("persistence_baseline_accuracy") or 0.0
+    )
+    markov_status = "STAGING_SIMULATION" if markov_beats_persistence else "EXPERIMENTAL"
+
+    models_list = [
+        {
+            "model_name": "chattering_early_warning",
+            "model_version": "2.0.0",
+            "algorithm": comparison["winner_name"],
+            "artifact_path": str(chattering_model_path.relative_to(ROOT)).replace("\\", "/"),
+            "training_dataset": str(csv_path.relative_to(ROOT)).replace("\\", "/"),
+            "dataset_hash": dataset_hash,
+            "trained_at": now_iso,
+            "last_evaluation_date": now_iso,
+            "feature_schema": POINT_IN_TIME_FEATURES,
+            "threshold": comparison["report"]["winning_threshold"],
+            "validation_metrics": comparison["report"]["candidates"][comparison["winner_name"]]["validation_metrics"],
+            "test_metrics": test_metrics,
+            "majority_class_baseline_test": comparison["report"]["majority_class_baseline_test"],
+            "calibration": test_cal,
+            "deployment_status": chatter_status,
+            "training_environment": training_environment,
+            "known_limitations": (
+                "Trained on synthetic plant alarm data (79.5% positive prevalence). "
+                "Requires site-specific labeled chattering sequences and operational constraint verification before promotion."
+            ),
+            "limitations": "Trained on synthetic plant alarm data; requires site-specific recalibration before production plant deployment.",
+            "model_card": "docs/ML_MODEL_CARD.md",
+        },
+        {
+            "model_name": "next_alarm_markov_sequence",
+            "model_version": "2.0.0",
+            "algorithm": "Hierarchical First-Order Markov (Per-Asset + Plant Fallback)",
+            "artifact_path": str(markov_path.relative_to(ROOT)).replace("\\", "/"),
+            "training_dataset": str(csv_path.relative_to(ROOT)).replace("\\", "/"),
+            "dataset_hash": dataset_hash,
+            "trained_at": markov_artifact["trained_at"],
+            "last_evaluation_date": now_iso,
+            "feature_schema": ["alarm_type", "asset_id", "occurred_at"],
+            "threshold": None,
+            "validation_metrics": None,
+            "test_metrics": markov_eval,
+            "calibration": {"top1_brier": markov_eval.get("top1_calibration_brier")},
+            "deployment_status": markov_status,
+            "known_limitations": markov_eval.get("interpretive_note"),
+            "limitations": markov_eval.get("interpretive_note"),
+            "model_card": "docs/ML_MODEL_CARD.md",
+        },
+        {
+            "model_name": "severity_classifier",
+            "model_version": "1.1.0",
+            "algorithm": "RandomForestClassifier (with Abstention Policy)",
+            "artifact_path": "models/external_severity_model.joblib",
+            "training_dataset": "IM009B-XLS-ENG (Data for Visualization)",
+            "dataset_hash": None,
+            "trained_at": "2026-01-01T00:00:00+00:00",
+            "last_evaluation_date": "2026-01-01T00:00:00+00:00",
+            "feature_schema": ["TagName", "Alarm_Group", "Alarm_Type", "Hour", "Day_Of_Week", "Month", "Weekend"],
+            "threshold": 0.55,
+            "validation_metrics": {"macro_f1": 0.578, "accuracy": 0.9289},
+            "test_metrics": {"macro_f1": 0.578, "level_4_support": 3, "level_4_precision": 0.0508},
+            "calibration": {"note": "Abstains below 0.55 confidence; never makes autonomous safety escalations."},
+            "deployment_status": "EXPERIMENTAL",
+            "known_limitations": "External dataset IM009B-XLS-ENG is not bundled in repo; heavily imbalanced target (Level_4 support=3).",
+            "limitations": "Heavily imbalanced target (Level_4 support=3). Level_1..Level_4 ordinal meaning is undefined in source.",
+            "model_card": "docs/ML_MODEL_CARD.md",
+        },
+    ]
+    for m in models_list:
+        m["artifact_exists"] = (ROOT / m["artifact_path"]).is_file()
+        if not m["artifact_exists"]:
+            m["deployment_status"] = "ARTIFACT_MISSING"
+
     registry = {
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "models": [
-            {
-                "model_name": "chattering_early_warning",
-                "model_version": "2.0.0",
-                "algorithm": comparison["winner_name"],
-                "artifact_path": str(chattering_model_path.relative_to(ROOT)).replace("\\", "/"),
-                "training_dataset": str(csv_path.relative_to(ROOT)).replace("\\", "/"),
-                "trained_at": datetime.now(timezone.utc).isoformat(),
-                "feature_schema": POINT_IN_TIME_FEATURES,
-                "threshold": comparison["report"]["winning_threshold"],
-                "validation_metrics": comparison["report"]["candidates"][comparison["winner_name"]]["validation_metrics"],
-                "test_metrics": test_metrics,
-                "calibration": test_cal,
-                "deployment_status": "STAGING_SIMULATION",
-                "training_environment": training_environment,
-                "limitations": "Trained on synthetic plant alarm data; requires site-specific recalibration before production plant deployment.",
-            },
-            {
-                "model_name": "next_alarm_markov_sequence",
-                "model_version": "2.0.0",
-                "algorithm": "Hierarchical First-Order Markov (Per-Asset + Plant Fallback)",
-                "artifact_path": str(markov_path.relative_to(ROOT)).replace("\\", "/"),
-                "training_dataset": str(csv_path.relative_to(ROOT)).replace("\\", "/"),
-                "trained_at": markov_artifact["trained_at"],
-                "feature_schema": ["alarm_type", "asset_id", "occurred_at"],
-                "threshold": None,
-                "validation_metrics": None,
-                "test_metrics": markov_eval,
-                "calibration": {"top1_brier": markov_eval.get("top1_calibration_brier")},
-                "deployment_status": "STAGING_SIMULATION",
-                "limitations": markov_eval.get("interpretive_note"),
-            },
-            {
-                "model_name": "severity_classifier",
-                "model_version": "1.1.0",
-                "algorithm": "RandomForestClassifier (with Abstention Policy)",
-                "artifact_path": "models/external_severity_model.joblib",
-                "training_dataset": "IM009B-XLS-ENG (Data for Visualization)",
-                "trained_at": "2026-01-01T00:00:00+00:00",
-                "feature_schema": ["TagName", "Alarm_Group", "Alarm_Type", "Hour", "Day_Of_Week", "Month", "Weekend"],
-                "threshold": 0.55,
-                "validation_metrics": {"macro_f1": 0.578, "accuracy": 0.9289},
-                "test_metrics": {"macro_f1": 0.578, "level_4_support": 3, "level_4_precision": 0.0508},
-                "calibration": {"note": "Abstains below 0.55 confidence; never makes autonomous safety escalations."},
-                "deployment_status": "ADVISORY_ONLY",
-                "limitations": "Heavily imbalanced target (Level_4 support=3). Level_1..Level_4 ordinal meaning is undefined in source.",
-            },
-        ],
+        "updated_at": now_iso,
+        "models": models_list,
     }
     (REGISTRY_DIR / "registry.json").write_text(json.dumps(registry, indent=2), encoding="utf-8")
     return {"comparison": comparison["report"], "markov_eval": markov_eval, "registry": registry}

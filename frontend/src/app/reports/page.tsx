@@ -3,19 +3,21 @@
 import { Download, FileText, Printer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useAuthSite } from "@/context/AuthSiteContext";
 import { api } from "@/services/api";
 
 export default function ShiftReportsPage() {
+  const { activeSiteId } = useAuthSite();
   const [shiftName, setShiftName] = useState("Day Shift (06:00-14:00)");
   const [report, setReport] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
-    api.getShiftReport(shiftName, 24).then(setReport);
-  }, [shiftName]);
+    api.getShiftReport(activeSiteId, shiftName, 24).then(setReport).catch(() => setReport(null));
+  }, [activeSiteId, shiftName]);
 
-  const unresolved = (report?.unresolved_alarms as Array<Record<string, unknown>>) || [];
-  const major = (report?.major_alarm_events as Array<Record<string, unknown>>) || [];
-  const incidents = (report?.incidents_requiring_followup as Array<Record<string, unknown>>) || [];
+  const unresolved = (report?.critical_unresolved_alarms as Array<Record<string, unknown>>) || [];
+  const major = (report?.top_bad_actors as Array<Record<string, unknown>>) || [];
+  const incidents = (report?.recent_incidents as Array<Record<string, unknown>>) || [];
 
   return (
     <div className="space-y-6">
