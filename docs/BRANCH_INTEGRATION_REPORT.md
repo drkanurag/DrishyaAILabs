@@ -122,11 +122,15 @@ Local verification on the integration branch:
   unauthenticated response; an authenticated event was stored in PostgreSQL
   and remained after restarting PostgreSQL and the backend; Redis returned
   `PONG`. The disposable stack and its newly created volumes were then removed.
+- Hosted GitHub Actions run [49116593542](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49116593542):
+  **all three jobs passed** (backend/ML, frontend, and deployment, including
+  PostgreSQL upgrade rehearsal, browser workflows, and SSE replay).
 
 The deployment used synthetic demo data and fresh disposable volumes; it is
 not a production-data migration or backup/restore rehearsal, and migration
-rollback has not been tested. Hosted GitHub Actions for the integration branch
-must still pass before merge.
+rollback has not been tested. The first push check flagged the tracked
+TypeScript build cache as a secret-scan candidate; that generated file is now
+untracked and ignored. Pull-request checks must also pass before merge.
 
 ## Preserved limitations and remaining work
 
