@@ -27,7 +27,7 @@ def submit_feedback(
         conn.execute(
             """INSERT INTO operator_feedback
                (feedback_id, site_id, target_type, target_id, feedback_category, notes, verified_outcome, submitted_by, created_at)
-               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, 0, :p6, :p7)""",
+               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8)""",
             (
                 fb_id,
                 req.site_id,
@@ -35,6 +35,7 @@ def submit_feedback(
                 req.target_id,
                 req.feedback_category,
                 req.notes,
+                False,
                 actor["username"],
                 now_iso,
             ),

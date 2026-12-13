@@ -8,7 +8,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.core.database import current_site, get_conn, record_audit
-from backend.core.security import get_current_actor, require_permission, selected_site
+from backend.core.security import (
+    ROLE_PERMISSIONS,
+    get_current_actor,
+    require_permission,
+    selected_site,
+)
 from backend.schemas.analytics import (
     BadActorsResponse,
     ChatteringResponse,
@@ -50,7 +55,9 @@ def list_alarms(
 
 
 @router.get("/alarms/{alarm_id}")
-def get_alarm(alarm_id: str) -> dict[str, Any]:
+def get_alarm(
+    alarm_id: str, actor: dict[str, Any] = Depends(get_current_actor)
+) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
@@ -69,15 +76,28 @@ def get_alarm(alarm_id: str) -> dict[str, Any]:
             (current_site.get(), alarm_id),
         ).fetchall()
         activation = conn.execute(
-            """SELECT instance_id, canonical_alarm_id, activated_at, cleared_at,
-                      acknowledged_at, acknowledged_by
-               FROM alarm_instances WHERE site_id=:p0 AND activation_event_id=:p1""",
+            """SELECT ai.instance_id, ai.canonical_alarm_id, ai.activated_at,
+                      ai.cleared_at, ai.acknowledged_at, ai.acknowledged_by
+               FROM alarm_instance_events AS membership
+               JOIN alarm_instances AS ai
+                 ON ai.instance_id = membership.instance_id
+                AND ai.site_id = membership.site_id
+               WHERE membership.site_id=:p0 AND membership.event_id=:p1""",
             (current_site.get(), alarm_id),
         ).fetchone()
+    payload = dict(activation) if activation else None
+    if payload is not None:
+        allowed = ROLE_PERMISSIONS.get(actor["role"], set())
+        permitted = "write:all" in allowed or "acknowledge:alarms" in allowed
+        payload["can_acknowledge"] = bool(
+            permitted
+            and payload["cleared_at"] is None
+            and payload["acknowledged_at"] is None
+        )
     return {
         "alarm": dict(row),
         "tag_metadata": dict(tag_info) if tag_info else None,
-        "activation": dict(activation) if activation else None,
+        "activation": payload,
         "incidents": [dict(i) for i in cases],
     }
 
@@ -89,7 +109,8 @@ def acknowledge_alarm(
 ) -> dict[str, Any]:
     require_permission(actor, "acknowledge:alarms")
     site = current_site.get()
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
@@ -97,13 +118,16 @@ def acknowledge_alarm(
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
-        # Only the activation instance opened by this event can be acknowledged.
+        # Only the activation instance that this exact event belongs to can be
+        # acknowledged. There is no fallback to whatever is open now.
         activation = instance_for_event(conn, site, row)
         if not activation:
-            raise HTTPException(409, "Only an uncleared activation can be acknowledged")
+            raise HTTPException(
+                409, "No activation instance is recorded for this event"
+            )
         changed = conn.execute(
             "UPDATE alarm_instances SET acknowledged_at = :p0, acknowledged_by = :p1 WHERE instance_id = :p2 AND site_id = :p3 AND cleared_at IS NULL AND acknowledged_at IS NULL",
-            (now_iso, actor["username"], activation["instance_id"], site),
+            (now, actor["username"], activation["instance_id"], site),
         )
         if not changed.rowcount:
             raise HTTPException(

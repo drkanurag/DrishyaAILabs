@@ -300,7 +300,7 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
             (site_id,),
         ).fetchone()
         verified = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM operator_feedback WHERE site_id = :p0 AND target_type='PREDICTION' AND verified_outcome",
+            "SELECT COUNT(*) AS cnt FROM operator_feedback WHERE site_id = :p0 AND target_type='PREDICTION' AND verified_outcome IS TRUE",
             (site_id,),
         ).fetchone()
 

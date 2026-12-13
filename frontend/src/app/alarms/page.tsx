@@ -17,6 +17,100 @@ import {
 import type { AlarmEvent } from "@/types/plant";
 
 import { useData } from "@/components/ui/Workspace";
+
+type Activation = {
+  instance_id: string;
+  canonical_alarm_id: string;
+  activated_at: string;
+  cleared_at: string | null;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+  can_acknowledge: boolean;
+};
+
+/** Show the current activation instance and acknowledge only that instance. */
+function ActivationPanel({
+  eventId,
+  onChanged,
+}: {
+  eventId: string;
+  onChanged: () => void;
+}) {
+  const { data, refresh } = useData<{ activation: Activation | null }>(
+    "alarms/" + encodeURIComponent(eventId),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if (!data) return <p role="status">Checking alarm activation...</p>;
+  const activation = data.activation;
+  if (!activation) {
+    return (
+      <p className="text-xs">
+        No activation instance is recorded for this event.
+      </p>
+    );
+  }
+  const stateLabel = activation.cleared_at
+    ? "CLEARED"
+    : activation.acknowledged_at
+      ? "ACKNOWLEDGED"
+      : "ACTIVE";
+
+  return (
+    <section className="text-xs space-y-2">
+      <h3>Activation</h3>
+      <div className="flex justify-between">
+        <span className="text-[var(--text-secondary)]">State</span>
+        <span>{stateLabel}</span>
+      </div>
+      <div className="flex justify-between">
+        <span className="text-[var(--text-secondary)]">Activated</span>
+        <span>{new Date(activation.activated_at).toLocaleString()}</span>
+      </div>
+      {activation.acknowledged_at && (
+        <div className="flex justify-between">
+          <span className="text-[var(--text-secondary)]">Acknowledged</span>
+          <span>
+            {activation.acknowledged_by} &middot;{" "}
+            {new Date(activation.acknowledged_at).toLocaleString()}
+          </span>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-[#FFB547]">
+          {error}
+        </p>
+      )}
+      {activation.can_acknowledge && (
+        <button
+          disabled={busy}
+          onClick={async () => {
+            if (busy) return;
+            setBusy(true);
+            setError("");
+            try {
+              await api.acknowledgeAlarm(eventId);
+            } catch {
+              setError(
+                "Alarm status may have changed. The details were refreshed.",
+              );
+            } finally {
+              setBusy(false);
+              refresh();
+              onChanged();
+            }
+          }}
+          className="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[#07111B] font-semibold text-xs inline-flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          <CheckCircle2 className="w-4 h-4" />{" "}
+          {busy ? "Acknowledging..." : "Acknowledge Alarm"}
+        </button>
+      )}
+    </section>
+  );
+}
+
 function LinkedCases({ eventId }: { eventId: string }) {
   const { data } = useData<{
     incidents: { incident_id: string; title: string; status: string }[];
@@ -86,18 +180,6 @@ export default function LiveAlarmFeedPage() {
   const handleSimulate = async () => {
     await api.simulateEvent(site, undefined, 1);
     await loadEvents();
-  };
-
-  const handleAck = async (id: string) => {
-    const ack = await api.acknowledgeAlarm(id);
-    await loadEvents();
-    if (selected?.event_id === id) {
-      setSelected({
-        ...selected,
-        acknowledged_by: ack.acknowledged_by,
-        acknowledged_at: ack.acknowledged_at,
-      });
-    }
   };
 
   return (
@@ -382,14 +464,13 @@ export default function LiveAlarmFeedPage() {
               >
                 Create incident
               </button>
-              {selected.state === "ACTIVE" && !selected.acknowledged_at && (
-                <button
-                  onClick={() => handleAck(selected.event_id)}
-                  className="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[#07111B] font-semibold text-xs inline-flex items-center justify-center gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4" /> Acknowledge Alarm
-                </button>
-              )}
+              <ActivationPanel
+                key={selected.event_id}
+                eventId={selected.event_id}
+                onChanged={() => {
+                  loadEvents().catch(() => {});
+                }}
+              />
             </motion.div>
           </motion.div>
         )}

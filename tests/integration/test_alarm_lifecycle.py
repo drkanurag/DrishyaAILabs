@@ -142,6 +142,74 @@ def test_reused_tag_on_another_asset_is_a_different_activation(client):
     )
 
 
+def test_delayed_clearance_does_not_close_newer_activation(client):
+    assert login(client, "admin").is_success
+    _event(client, SITE, "late-1", "ACTIVE", 30)
+    _event(client, SITE, "late-2", "CLEARED", 20)
+    _event(client, SITE, "late-3", "ACTIVE", 10)
+    # A clearance for the older activation arrives after the new one started.
+    _event(client, SITE, "late-4", "CLEARED", 20)
+    instances = [i for i in _instances(SITE) if i["tag_name"] == "TT-900"]
+    assert len(instances) == 2
+    assert instances[0]["cleared_at"] is not None
+    assert instances[1]["cleared_at"] is None
+
+
+def test_acknowledgement_never_falls_back_to_a_newer_activation(client):
+    assert login(client, "admin").is_success
+    first = _event(client, SITE, "fallback-1", "ACTIVE", 30)
+    repeat = _event(client, SITE, "fallback-2", "ACTIVE", 25)
+    _event(client, SITE, "fallback-3", "CLEARED", 20)
+    newer = _event(client, SITE, "fallback-4", "ACTIVE", 10)
+    # The repeat belongs to the closed activation; it must not acknowledge the
+    # activation that opened later.
+    assert client.post(f"/api/v1/alarms/{repeat}/acknowledge").status_code == 409
+    newer_activation = client.get(f"/api/v1/alarms/{newer}").json()["activation"]
+    assert newer_activation["acknowledged_at"] is None
+    assert newer_activation["can_acknowledge"] is True
+    # The original activation event still resolves to its own instance.
+    first_activation = client.get(f"/api/v1/alarms/{first}").json()["activation"]
+    assert first_activation["instance_id"] == older_instance_id(client, repeat)
+
+
+def older_instance_id(client, event_id):
+    with get_conn() as db:
+        row = db.execute(
+            """SELECT instance_id FROM alarm_instance_events
+               WHERE site_id=:p0 AND event_id=:p1""",
+            (SITE, event_id),
+        ).fetchone()
+    return row["instance_id"]
+
+
+def test_one_open_activation_per_canonical_alarm(client):
+    assert login(client, "admin").is_success
+    for index in range(6):
+        _event(client, SITE, f"burst-{index}", "ACTIVE", 20 - index)
+    with get_conn() as db:
+        duplicates = db.execute(
+            """SELECT site_id, canonical_alarm_id, COUNT(*) AS n
+               FROM alarm_instances WHERE cleared_at IS NULL
+               GROUP BY site_id, canonical_alarm_id HAVING COUNT(*) > 1"""
+        ).fetchall()
+        memberships = db.execute(
+            "SELECT COUNT(*) AS n FROM alarm_instance_events WHERE site_id=:p0",
+            (SITE,),
+        ).fetchone()["n"]
+    assert duplicates == []
+    assert memberships > 0
+
+
+def test_drift_endpoint_returns_model_health(client):
+    assert login(client, "admin").is_success
+    response = client.get("/api/v1/models/drift")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["site_id"] == SITE
+    assert "verified_outcome_samples" in body
+    assert body["drift_status"] == "INSUFFICIENT_VERIFIED_DATA"
+
+
 def test_cross_site_acknowledgement_is_rejected(client):
     assert login(client, "admin").is_success
     client.post(

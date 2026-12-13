@@ -6,14 +6,32 @@ stays separate from the alarm events so history is never overwritten.
 
 DR-008: acknowledgement applies to one uncleared activation instance only. It is
 never treated as clearance and never opens a new activation.
+
+V5.2 corrective work:
+- every event is linked to the activation it belongs to (alarm_instance_events),
+  so an old repeated ACTIVE event can never resolve to a newer activation;
+- an ACTIVE insert is atomic and relies on a partial unique index that allows
+  only one open activation per canonical alarm;
+- a clearance that happened before the open activation started is rejected.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 SEPARATOR = "|"
+
+
+def as_utc(value) -> datetime:
+    """Parse a stored or incoming timestamp as a timezone-aware UTC datetime."""
+    parsed = (
+        value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    )
+    if parsed.tzinfo is None:
+        raise ValueError(f"Timestamp without timezone: {value!r}")
+    return parsed.astimezone(timezone.utc)
 
 
 def canonical_alarm_id(
@@ -53,7 +71,7 @@ def _event_identity(event: Any) -> str:
 def _open_instance(db, site_id: str, identity: str):
     return db.execute(
         """SELECT instance_id, canonical_alarm_id, activation_event_id,
-                  cleared_at, acknowledged_at
+                  activated_at, cleared_at, acknowledged_at
            FROM alarm_instances
            WHERE site_id=:p0 AND canonical_alarm_id=:p1 AND cleared_at IS NULL
            ORDER BY activated_at DESC, instance_id DESC LIMIT 1""",
@@ -61,31 +79,37 @@ def _open_instance(db, site_id: str, identity: str):
     ).fetchone()
 
 
+def record_membership(db, site_id: str, event_id: str, instance_id: str) -> None:
+    """Link an event to its activation instance. The first link wins."""
+    db.execute(
+        """INSERT INTO alarm_instance_events (site_id, event_id, instance_id)
+           VALUES (:p0, :p1, :p2)
+           ON CONFLICT (site_id, event_id) DO NOTHING""",
+        (site_id, event_id, instance_id),
+    )
+
+
 def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
     """Project one ingested alarm event onto its activation instances."""
     identity = _event_identity(record)
+    site_id = record["site_id"]
     state = record["state"]
 
     if state == "ACTIVE":
-        current = _open_instance(db, record["site_id"], identity)
-        if current:
-            # A repeated ACTIVE of an uncleared condition is not a new activation.
-            return {
-                "canonical_alarm_id": identity,
-                "instance_id": current["instance_id"],
-                "status": "ALREADY_ACTIVE",
-            }
         instance_id = str(uuid.uuid4())
-        db.execute(
+        inserted = db.execute(
             """INSERT INTO alarm_instances
                (instance_id, canonical_alarm_id, site_id, asset_id, console_id,
                 tag_name, alarm_type, activation_event_id, clearance_event_id,
                 activated_at, cleared_at, acknowledged_at, acknowledged_by)
-               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,NULL,:p8,NULL,NULL,NULL)""",
+               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,NULL,:p8,NULL,NULL,NULL)
+               ON CONFLICT (site_id, canonical_alarm_id)
+               WHERE cleared_at IS NULL DO NOTHING
+               RETURNING instance_id""",
             (
                 instance_id,
                 identity,
-                record["site_id"],
+                site_id,
                 record["asset_id"],
                 record["console_id"],
                 record["tag_name"],
@@ -93,40 +117,68 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 record["event_id"],
                 record["occurred_at"],
             ),
-        )
+        ).fetchone()
+        if inserted:
+            record_membership(db, site_id, record["event_id"], instance_id)
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": instance_id,
+                "status": "ACTIVATED",
+            }
+        # A repeated ACTIVE of an uncleared condition joins the open activation.
+        current = _open_instance(db, site_id, identity)
+        if current is None:
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": None,
+                "status": "OPEN_CONFLICT",
+            }
+        record_membership(db, site_id, record["event_id"], current["instance_id"])
         return {
             "canonical_alarm_id": identity,
-            "instance_id": instance_id,
-            "status": "ACTIVATED",
+            "instance_id": current["instance_id"],
+            "status": "ALREADY_ACTIVE",
         }
 
     if state == "CLEARED":
-        current = _open_instance(db, record["site_id"], identity)
+        current = _open_instance(db, site_id, identity)
         if not current:
             return {
                 "canonical_alarm_id": identity,
                 "instance_id": None,
                 "status": "NO_OPEN_ACTIVATION",
             }
-        db.execute(
+        if as_utc(record["occurred_at"]) < as_utc(current["activated_at"]):
+            # A clearance that happened before the open activation started
+            # belongs to an older activation and must not close this one.
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": current["instance_id"],
+                "status": "CLEARANCE_BEFORE_ACTIVATION",
+            }
+        changed = db.execute(
             """UPDATE alarm_instances
                SET cleared_at=:p0, clearance_event_id=:p1
-               WHERE instance_id=:p2 AND site_id=:p3 AND cleared_at IS NULL""",
+               WHERE instance_id=:p2 AND site_id=:p3
+                 AND cleared_at IS NULL AND activated_at<=:p0""",
             (
                 record["occurred_at"],
                 record["event_id"],
                 current["instance_id"],
-                record["site_id"],
+                site_id,
             ),
         )
+        record_membership(db, site_id, record["event_id"], current["instance_id"])
         return {
             "canonical_alarm_id": identity,
             "instance_id": current["instance_id"],
-            "status": "CLEARED",
+            "status": "CLEARED" if changed.rowcount else "ALREADY_CLEARED",
         }
 
     # ACKNOWLEDGED source events never change the lifecycle.
-    current = _open_instance(db, record["site_id"], identity)
+    current = _open_instance(db, site_id, identity)
+    if current is not None:
+        record_membership(db, site_id, record["event_id"], current["instance_id"])
     return {
         "canonical_alarm_id": identity,
         "instance_id": current["instance_id"] if current else None,
@@ -135,16 +187,16 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
 
 
 def rebuild_site_instances(db, site_id: str, identity: str | None = None) -> int:
-    """Rebuild missing activation instances from recorded events.
+    """Create missing activation instances from recorded events.
 
-    Idempotent: existing instances are kept and only missing ones are added.
-    Use for legacy data or a site imported before lifecycle tracking.
+    Idempotent: existing activation event ids are kept. This is for legacy data
+    only; ingestion and the corrective migration keep the projection current.
     """
     events = db.execute(
         """SELECT event_id, site_id, asset_id, console_id, tag_name, alarm_type,
-                  state, occurred_at
+                  state, occurred_at, acknowledged_at, acknowledged_by
            FROM alarm_events WHERE site_id=:p0
-           ORDER BY occurred_at, event_id""",
+           ORDER BY occurred_at, received_at, event_id""",
         (site_id,),
     ).fetchall()
     existing = {
@@ -168,8 +220,12 @@ def rebuild_site_instances(db, site_id: str, identity: str | None = None) -> int
             if known is not None:
                 if known["cleared_at"] is None:
                     open_instances[event_identity] = known["instance_id"]
+                record_membership(db, site_id, event["event_id"], known["instance_id"])
                 continue
             if event_identity in open_instances:
+                record_membership(
+                    db, site_id, event["event_id"], open_instances[event_identity]
+                )
                 continue
             instance_id = str(uuid.uuid4())
             db.execute(
@@ -191,37 +247,34 @@ def rebuild_site_instances(db, site_id: str, identity: str | None = None) -> int
                 ),
             )
             open_instances[event_identity] = instance_id
+            record_membership(db, site_id, event["event_id"], instance_id)
             created += 1
         elif event["state"] == "CLEARED" and event_identity in open_instances:
             instance_id = open_instances.pop(event_identity)
             db.execute(
                 """UPDATE alarm_instances
                    SET cleared_at=:p0, clearance_event_id=:p1
-                   WHERE instance_id=:p2 AND cleared_at IS NULL""",
+                   WHERE instance_id=:p2 AND cleared_at IS NULL
+                     AND activated_at<=:p0""",
                 (event["occurred_at"], event["event_id"], instance_id),
             )
+            record_membership(db, site_id, event["event_id"], instance_id)
     return created
 
 
 def instance_for_event(db, site_id: str, event) -> Any | None:
-    """Return the activation instance opened by this alarm event, if any."""
+    """Return the activation instance that this exact event belongs to.
 
-    def fetch():
-        return db.execute(
-            """SELECT * FROM alarm_instances
-               WHERE site_id=:p0 AND activation_event_id=:p1""",
-            (site_id, event["event_id"]),
-        ).fetchone()
-
-    found = fetch()
-    if found is not None:
-        return found
-    if event["state"] != "ACTIVE":
-        return None
-    identity = _event_identity(event)
-    rebuild_site_instances(db, site_id, identity)
-    found = fetch()
-    if found is not None:
-        return found
-    # A repeated ACTIVE of the same condition acknowledges the current activation.
-    return _open_instance(db, site_id, identity)
+    Resolution uses recorded membership only. It never falls back to whichever
+    activation happens to be open now.
+    """
+    membership = db.execute(
+        """SELECT ai.*
+           FROM alarm_instance_events AS membership
+           JOIN alarm_instances AS ai
+             ON ai.instance_id = membership.instance_id
+            AND ai.site_id = membership.site_id
+           WHERE membership.site_id=:p0 AND membership.event_id=:p1""",
+        (site_id, event["event_id"]),
+    ).fetchone()
+    return membership

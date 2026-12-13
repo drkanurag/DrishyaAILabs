@@ -418,7 +418,7 @@ def test_site_roles_and_review(client):
             db.execute("SELECT version_num FROM alembic_version").fetchone()[
                 "version_num"
             ]
-            == "0004_alarm_instances"
+            == "0007_alarm_lifecycle_timestamps"
         )
 
 

@@ -158,6 +158,51 @@ jobs:
         run: pip-audit --local
 
   # ==========================================
+  # POSTGRESQL ALARM LIFECYCLE TESTS
+  # ==========================================
+
+  lifecycle-postgres:
+
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: drishya_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d drishya_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      PYTHONPATH: ${{ github.workspace }}
+      DRISHYA_TEST_POSTGRES_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/drishya_test
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Run PostgreSQL lifecycle tests
+        run: |
+          python -m pytest tests/integration/test_alarm_lifecycle_postgres.py -v
+
+  # ==========================================
   # FRONTEND TESTS AND BUILD
   # ==========================================
 

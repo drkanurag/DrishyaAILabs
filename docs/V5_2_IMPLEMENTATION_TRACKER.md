@@ -1,0 +1,71 @@
+# V5.2 corrective implementation tracker
+
+Started 2026-12-13 from `main` at `14c2cce`.
+
+Status words: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED, VERIFIED, BLOCKED.
+
+"TESTED" means a test ran here. "VERIFIED" means the behaviour was seen on a real
+PostgreSQL database or the running Compose stack.
+
+## Phase 1 — Critical deployment recovery
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| P0-001 | Model Drift API HTTP 500 | VERIFIED | Root cause reproduced on PostgreSQL: `operator_feedback.verified_outcome` was `integer`, so `AND verified_outcome` raised `argument of AND must be type boolean`. Migration `0005_feedback_boolean` converts 0/1 values to boolean after validation. Fresh Compose stack now returns HTTP 200 from `/api/v1/models/drift`. |
+| P0-002 | Feedback boolean/integer schema conflict | VERIFIED | `prediction_service` reads `verified_outcome IS TRUE`; the feedback insert binds `False` instead of the literal `0`; migration converts existing databases. PostgreSQL column is now `boolean` with default `false`. |
+| P0-003 | Model Performance frontend failure isolation | IMPLEMENTED, TESTED | `frontend/src/app/models/page.tsx` loads the registry and monitoring separately with independent loading, error and retry states. Typecheck, lint, 7 frontend tests and `next build` pass. A forced drift failure was not simulated in a browser. |
+| P0-004 | Historical lifecycle migration defect | VERIFIED | Revision `0004` applied clearance updates before inserting activation rows, so historical activations stayed open. `0006_alarm_lifecycle_repair` replays events deterministically and repairs the projection. Verified on disposable PostgreSQL: cleared activation closed, newer activation open. |
+| P0-005 | Preserve historical acknowledgement | VERIFIED | The repair harvests the earliest valid acknowledgement inside each activation interval from both existing instances and event rows. PostgreSQL check kept `engineer` on the first activation and left the newer one unacknowledged. |
+| P0-006 | Prevent duplicate open activation instances | VERIFIED | Partial unique index `uq_alarm_instances_one_open`; ingestion uses `ON CONFLICT ... DO NOTHING`. PostgreSQL query `open_duplicates=0`. |
+| P0-007 | Correct delayed clearance handling | VERIFIED | Clearance is guarded by `activated_at <= cleared_at`. PostgreSQL test: a 10:05 clearance that arrived at 10:15 did not close the 10:10 activation. |
+| P0-008 | Prevent acknowledgement of newer unrelated activation | VERIFIED | New `alarm_instance_events` membership table; `instance_for_event` resolves only by membership. Regression tests cover the repeat-event case. |
+| P0-009 | Normalize lifecycle database schema | VERIFIED | `0007_alarm_lifecycle_timestamps` validates every value, converts text timestamps to `TIMESTAMPTZ`, aligns string columns with the ORM lengths, adds the missing indexes, and adds `ck_alarm_instances_clearance_after_activation`. `scripts/verify_v52_schema_parity.sh` shows a fresh install and a legacy text-timestamp upgrade end with an identical schema (`PARITY_OK`). SQLite rewrites timestamps to canonical UTC text and validates them; it has no native timestamp type. |
+| P0-010 | Real PostgreSQL lifecycle integration tests | VERIFIED | `tests/integration/test_alarm_lifecycle_postgres.py` runs four tests on PostgreSQL 16: concurrent ACTIVE ingestion creates one open activation, concurrent duplicate acknowledgement has one winner and one audit row, an acknowledgement/clearance race stays consistent, and the schema matches a fresh install. The CI job `lifecycle-postgres` runs them against a PostgreSQL service. The module skips when `DRISHYA_TEST_POSTGRES_URL` is unset. |
+| P0-011 | Restore successful deployment CI | IN_PROGRESS | Local Compose stack builds and is healthy; drift and registry endpoints return 200. The GitHub Actions deployment job has not been re-run from this environment. |
+
+## Phase 2 — Lifecycle integrity
+
+| ID | Requirement | Status |
+|---|---|---|
+| P1-001 | Canonical identity correctness | NOT_STARTED (identity is still the `|`-separated string) |
+| P1-002 | Canonical alarm metadata | NOT_STARTED |
+| P1-003 | Correct unresolved alarm calculations | NOT_STARTED |
+| P1-004 | Correct activation and recurrence counts | NOT_STARTED |
+| P1-005 | Notification deduplication | NOT_STARTED |
+| P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |
+
+## Phase 3 — Machine learning
+
+P1-007 to P1-011 (receipt-aware training, SAGD cleaning, grouped validation,
+calibration, immutable versions, verified monitoring) are NOT_STARTED in this
+session. The earlier retraining result stays `NO_ACCEPTABLE_THRESHOLD`; no model
+was overwritten.
+
+## Phase 4 — Infrastructure and security
+
+P1-012 to P1-015 (RLS, restricted roles, durable workers, backup restoration) are
+NOT_STARTED. P1-016 branch protection and P1-017 branch deletion remain BLOCKED:
+no `gh` client or administration token in this environment.
+
+## Phase 5 — Product completion
+
+P2-001 to P2-003 are NOT_STARTED. P2-004 Paperclip is BLOCKED until the owner
+approves and the service is available.
+
+## Verification run (2026-12-13)
+
+- Backend: `python -m pytest tests/test_temporal_features.py tests/unit tests/integration -q` → 62 passed, 4 skipped (the PostgreSQL module without its URL).
+- PostgreSQL: `DRISHYA_TEST_POSTGRES_URL=... pytest tests/integration/test_alarm_lifecycle_postgres.py -v` → 4 passed.
+- Frontend: `npm run typecheck`, `npm run lint`, `npm test` (7 passed), `npm run build` all pass.
+- PostgreSQL: `scripts/verify_v52_p0.sh` against PostgreSQL 16: integer column reproduced the drift error, conversion returned a boolean column, drift query returned 1, two activations with one open, no duplicate open instances.
+- Schema parity: `scripts/verify_v52_schema_parity.sh` → `PARITY_OK` for fresh and legacy-text installs.
+- Compose: `docker compose -p drishya_v52_review up -d --build --wait` healthy; `/api/v1/models/drift` 200; `/api/v1/models/registry` 200; `/models` page rendered with both sections.
+
+## Known limitations
+
+- SQLite has no separate boolean type. Migration `0005` validates 0/1 storage
+  there and the boolean conversion is PostgreSQL-only.
+- The repair migration prints a report to the Alembic log. It is not stored in a
+  table yet.
+- Ambiguous late clearances are counted and left unmatched; they are not yet
+  queued for human review.

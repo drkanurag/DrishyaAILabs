@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { api, role, post } from "@/services/api";
 
@@ -98,24 +98,77 @@ function Research() {
     </section>
   );
 }
-export default function ModelPerformancePage() {
-  const [registry, setRegistry] = useState<{
-    updated_at?: string;
-    simulation?: boolean;
-    history?: Record<string, unknown>[];
-    selected_version?: string | null;
-    models?: Array<Record<string, unknown>>;
-  }>({});
-  const [drift, setDrift] = useState<Record<string, unknown>>({});
+type Registry = {
+  updated_at?: string;
+  simulation?: boolean;
+  history?: Record<string, unknown>[];
+  selected_version?: string | null;
+  models?: Array<Record<string, unknown>>;
+};
+
+type ResourceState<T> = {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+};
+
+/** Load one section on its own, so a failing endpoint cannot hide the other. */
+function useResource<T>(load: () => Promise<T>, key: string) {
+  const [state, setState] = useState<ResourceState<T>>({
+    data: null,
+    loading: true,
+    error: null,
+  });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    Promise.all([api.getModelRegistry(), api.getModelDrift()]).then(
-      ([r, d]) => {
-        setRegistry(r);
-        setDrift(d);
-      },
-    );
-  }, []);
+    let live = true;
+    setState({ data: null, loading: true, error: null });
+    load()
+      .then((data) => {
+        if (live) setState({ data, loading: false, error: null });
+      })
+      .catch(() => {
+        if (live) {
+          setState({
+            data: null,
+            loading: false,
+            error: "Unable to load this section.",
+          });
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [load, key, attempt]);
+
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
+
+function SectionError({
+  message,
+  retry,
+}: {
+  message: string;
+  retry: () => void;
+}) {
+  return (
+    <section className="panel text-xs" role="alert">
+      <p>{message}</p>
+      <button className="action mt-2" onClick={retry}>
+        Retry
+      </button>
+    </section>
+  );
+}
+
+export default function ModelPerformancePage() {
+  const loadRegistry = useCallback(() => api.getModelRegistry(), []);
+  const loadDrift = useCallback(() => api.getModelDrift(), []);
+  const registry = useResource<Registry>(loadRegistry, "model-registry");
+  const drift = useResource<Record<string, unknown>>(loadDrift, "model-drift");
+  const registryData = registry.data;
+  const driftData = drift.data;
 
   return (
     <div className="space-y-6">
@@ -131,11 +184,15 @@ export default function ModelPerformancePage() {
       </div>
 
       {role !== "operator" && <Research />}
-      {registry.simulation && role === "admin" && (
+      {registry.error && (
+        <SectionError message={registry.error} retry={registry.retry} />
+      )}
+      {registry.loading && <p role="status">Loading model registry…</p>}
+      {registryData?.simulation && role === "admin" && (
         <section className="panel">
           <h2>Sequence experiment</h2>
           <p>
-            Selected version {registry.selected_version || "disabled"}. To roll
+            Selected version {registryData.selected_version || "disabled"}. To roll
             back, select an earlier verified version. This affects simulation
             estimates only.
           </p>
@@ -160,10 +217,10 @@ export default function ModelPerformancePage() {
               aria-label="Sequence version"
               name="version"
               className="field"
-              defaultValue={registry.selected_version || ""}
+              defaultValue={registryData.selected_version || ""}
             >
               <option value="">Disable</option>
-              {registry.models
+              {registryData.models
                 ?.filter(
                   (m) =>
                     m.model_name === "next_alarm_markov_sequence" &&
@@ -189,7 +246,7 @@ export default function ModelPerformancePage() {
           </form>
           <details>
             <summary>Selection history</summary>
-            {registry.history?.map((h) => (
+            {registryData.history?.map((h) => (
               <Facts key={String(h.id)} items={h} />
             ))}
           </details>
@@ -199,11 +256,23 @@ export default function ModelPerformancePage() {
         <h2 className="text-sm font-semibold mb-2">
           Feedback and data freshness
         </h2>
+        {drift.error && (
+          <div role="alert" className="text-xs space-y-2">
+            <p>{drift.error}</p>
+            <button className="action" onClick={drift.retry}>
+              Retry monitoring
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
             <div className="text-[var(--text-secondary)]">Feedback status</div>
             <div className="text-base font-bold text-[#22C98A] mt-1">
-              {String(drift.drift_status || "Loading…")}
+              {String(
+                drift.loading
+                  ? "Loading…"
+                  : (driftData?.drift_status ?? "Unavailable"),
+              )}
             </div>
           </div>
           <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
@@ -211,7 +280,7 @@ export default function ModelPerformancePage() {
               False Alert Feedback Ratio
             </div>
             <div className="text-base font-bold mt-1">
-              {String(drift.false_alert_feedback_ratio ?? "Unavailable")}
+              {String(driftData?.false_alert_feedback_ratio ?? "Unavailable")}
             </div>
           </div>
           <div className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
@@ -219,17 +288,21 @@ export default function ModelPerformancePage() {
               Total Events Stored
             </div>
             <div className="text-base font-bold mt-1">
-              {String(drift.total_events_stored ?? "Loading…")}
+              {String(
+                drift.loading
+                  ? "Loading…"
+                  : (driftData?.total_events_stored ?? "Unavailable"),
+              )}
             </div>
           </div>
         </div>
         <p className="text-xs text-[var(--text-secondary)] mt-3">
-          {String(drift.retraining_policy || "")}
+          {String(driftData?.retraining_policy || "")}
         </p>
       </AnimatedCard>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {(registry.models || []).map((m) => (
+        {(registryData?.models || []).map((m) => (
           <AnimatedCard key={String(m.model_name) + m.model_version}>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-bold text-[var(--primary)]">
