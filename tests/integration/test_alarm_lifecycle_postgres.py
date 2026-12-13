@@ -11,6 +11,7 @@ point it at a database that holds records you want to keep.
 from __future__ import annotations
 
 import os
+import secrets
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,7 @@ from backend.core.database import current_site, database_engine, get_conn
 from backend.services.alarm_lifecycle import canonical_alarm_id, derive_instance
 
 URL = os.getenv("DRISHYA_TEST_POSTGRES_URL")
-PASSWORD = "pg-lifecycle-pass-2026"
+PASSWORD = secrets.token_hex(16)
 SITE = "sagd-demo-01"
 
 pytestmark = pytest.mark.skipif(
@@ -286,7 +287,7 @@ def test_timestamps_and_constraints_match_a_fresh_install():
     for name in ("activated_at", "cleared_at", "acknowledged_at"):
         assert columns[name] == "timestamp with time zone"
     assert constraint is not None
-    assert head == "0007_alarm_lifecycle_timestamps"
+    assert head == "0008_site_isolation_rls"
 
     # The database rejects a clearance that precedes its activation.
     tag = "PG-CONSTRAINT"

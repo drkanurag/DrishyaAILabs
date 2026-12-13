@@ -39,7 +39,7 @@ jobs:
           pip install -r requirements.txt
           pip install pytest pytest-cov ruff==0.12.0 bandit pip-audit detect-secrets
           detect-secrets scan --exclude-files "node_modules|[.]git/|[.]ipynb|[.]csv|[.]json|[.]joblib" > /tmp/secrets.json
-          python -c "import json; results=json.load(open('/tmp/secrets.json'))['results']; print(list(results)); assert not results"
+          python scripts/check_secrets.py /tmp/secrets.json .secrets.baseline
           ruff format --check backend database
           ruff check backend database --select F,E9
           bandit -r backend -lll
@@ -200,7 +200,7 @@ jobs:
 
       - name: Run PostgreSQL lifecycle tests
         run: |
-          python -m pytest tests/integration/test_alarm_lifecycle_postgres.py -v
+          python -m pytest tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_site_isolation_postgres.py -v
 
   # ==========================================
   # FRONTEND TESTS AND BUILD
@@ -256,7 +256,9 @@ jobs:
       - name: Create disposable simulation secrets
         run: |
           for key in AUTH_SECRET POSTGRES_PASSWORD DRISHYA_DEMO_PASSWORD; do
-            echo "$key=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+            value="$(openssl rand -hex 32)"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done
       - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 180
       - run: docker compose exec -T redis redis-cli ping | grep PONG
@@ -277,6 +279,15 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           npm run e2e
+      - name: Upload browser test artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: playwright-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
       - name: Check authenticated SSE replay after disconnection
         if: success() || failure()
         run: docker compose exec -T backend python - < tests/check_stream.py

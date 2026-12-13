@@ -14,6 +14,41 @@
 | History | notifications and notification_reads track recipients' read state. audit_logs rejects ordinary updates and deletes. |
 | Experiments | model_registry and model_evaluations store selection snapshots. model_choices records version changes by site. The file manifest is the source of approved experiment files. saved_dashboards is reserved. |
 
+## Site isolation
+
+Revision `0008_site_isolation_rls` enables PostgreSQL row-level security on every
+table that has a `site_id` column, including `alarm_instances` and
+`alarm_instance_events`. One policy, `site_isolation`, allows a row only when its
+`site_id` equals the `drishya.site_id` session setting. The same policy covers
+reads and writes.
+
+Two restricted roles exist. Neither can bypass row-level security:
+
+| Role | Access |
+| --- | --- |
+| `drishya_app` | SELECT, INSERT, UPDATE and DELETE on site tables; no access to `alembic_version`. |
+| `drishya_readonly` | SELECT on site tables only. |
+
+A connection that uses a restricted role must set the site at the start of each
+transaction:
+
+```sql
+SELECT set_config('drishya.site_id', 'sagd-demo-01', true);
+```
+
+The third argument `true` makes the setting transaction-local, so a pooled
+connection cannot leak one site's setting into the next request. Without the
+setting the restricted role sees no site rows, and a write to another site is
+rejected with a row-level security error.
+
+The table owner keeps its current access, because PostgreSQL applies RLS to an
+owner only when the table forces it. This migration does not force RLS, so the
+application login is unchanged. To enforce isolation for the application, give
+it a login that is a member of `drishya_app` and set `drishya.site_id` in
+`get_conn()` from the request's site.
+
+SQLite has no roles or row-level security. `0008` does nothing there.
+
 Indexes cover time, tag and asset searches within a site, incident status, replay position and selected history tables. The portable schema stores UTC ISO timestamps and serialized JSON as text. PostgreSQL ingestion locks the site row during insertion and stream allocation. This trades throughput on a busy site for ordered commits. Profile before increasing producer concurrency.
 
 ## Upgrade procedure

@@ -7,6 +7,13 @@ Status words: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED, VERIFIED, BLOCKED.
 "TESTED" means a test ran here. "VERIFIED" means the behaviour was seen on a real
 PostgreSQL database or the running Compose stack.
 
+## Phase 0 — Continuous integration recovery
+
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| C-001 | Secret scanning failed on test fixtures | VERIFIED | `detect-secrets` flagged four test fixtures: the `postgres:test` URLs in `ci.yml` and the two verify scripts, and the demo password in the lifecycle test. The hardcoded test passwords are now generated with `secrets.token_hex`. The remaining findings are audited as `is_secret: false` in `.secrets.baseline`. `scripts/check_secrets.py` fails the build on any finding that is not audited in the baseline; a temporary file with a fake password and token produced 3 findings and exit code 1. The deployment job now masks generated secrets with `::add-mask::`. |
+| C-002 | Responsive overflow in the browser test | VERIFIED | The real offender was the model version badge on `/models`: at 320 px it ended 5 px outside the viewport. The card header now wraps (`flex-wrap`, `min-w-0`, `break-words`) and the badge does not shrink. The e2e loop now prints the viewport, document width and the overflowing elements. The full workflow passes at 320, 360, 390, 430, 768, 1024 and 1440 px in the Linux Chromium container (`mcr.microsoft.com/playwright:v1.66.0-noble`), which matches the CI runner. |
+
 ## Phase 1 — Critical deployment recovery
 
 | ID | Requirement | Status | Evidence |
@@ -43,9 +50,15 @@ was overwritten.
 
 ## Phase 4 — Infrastructure and security
 
-P1-012 to P1-015 (RLS, restricted roles, durable workers, backup restoration) are
-NOT_STARTED. P1-016 branch protection and P1-017 branch deletion remain BLOCKED:
-no `gh` client or administration token in this environment.
+| ID | Requirement | Status | Evidence |
+|---|---|---|---|
+| P1-012 | Row-level security on site-owned tables | VERIFIED | `0008_site_isolation_rls` enables RLS on all 26 tables that have a `site_id` column, including `alarm_instances` and `alarm_instance_events`. One `site_isolation` policy compares `site_id` with the `drishya.site_id` setting. `tests/integration/test_site_isolation_postgres.py` read site A data only as site A, saw no rows without a site setting, and got a row-level security error on a write to site B. It also showed that an update or delete of another site's rows changed 0 rows. |
+| P1-013 | Restrictive database roles | VERIFIED | Roles `drishya_app` (DML) and `drishya_readonly` (SELECT) are `NOSUPERUSER NOBYPASSRLS`, and `alembic_version` is not readable by either. The test connects with real LOGIN roles that are members of these roles, not with the owner, and checks the catalogue. The owner login is unchanged, so RLS is not yet forced on the application. |
+| P1-014 | Durable workers | NOT_STARTED | |
+| P1-015 | Backup restoration | NOT_STARTED |
+
+P1-016 branch protection and P1-017 branch deletion remain BLOCKED: no `gh`
+client or administration token in this environment.
 
 ## Phase 5 — Product completion
 
@@ -54,9 +67,12 @@ approves and the service is available.
 
 ## Verification run (2026-12-13)
 
-- Backend: `python -m pytest tests/test_temporal_features.py tests/unit tests/integration -q` → 62 passed, 4 skipped (the PostgreSQL module without its URL).
-- PostgreSQL: `DRISHYA_TEST_POSTGRES_URL=... pytest tests/integration/test_alarm_lifecycle_postgres.py -v` → 4 passed.
-- Frontend: `npm run typecheck`, `npm run lint`, `npm test` (7 passed), `npm run build` all pass.
+- Backend: `python -m pytest tests/test_temporal_features.py tests/unit tests/integration -q` → 75 passed with `DRISHYA_TEST_POSTGRES_URL` set; both PostgreSQL modules skip without it.
+- PostgreSQL: `DRISHYA_TEST_POSTGRES_URL=... pytest tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_site_isolation_postgres.py -v` → 13 passed.
+- PostgreSQL upgrade path: a database at `0007` upgraded to `0008` with 26 policies, and `drishya_app` has `rolbypassrls = false`.
+- Frontend: `npm run typecheck`, `npm run lint`, `npm test` (7 passed) and `npm run build` pass.
+- Browser: the full workflow passed on a fresh Compose stack against the Linux Playwright 1.66 Chromium container, including every responsive width.
+- Secrets: `python scripts/check_secrets.py` reports `No new secrets found.` for the repository and exits 1 for a file with a new secret.
 - PostgreSQL: `scripts/verify_v52_p0.sh` against PostgreSQL 16: integer column reproduced the drift error, conversion returned a boolean column, drift query returned 1, two activations with one open, no duplicate open instances.
 - Schema parity: `scripts/verify_v52_schema_parity.sh` → `PARITY_OK` for fresh and legacy-text installs.
 - Compose: `docker compose -p drishya_v52_review up -d --build --wait` healthy; `/api/v1/models/drift` 200; `/api/v1/models/registry` 200; `/models` page rendered with both sections.
@@ -69,3 +85,7 @@ approves and the service is available.
   table yet.
 - Ambiguous late clearances are counted and left unmatched; they are not yet
   queued for human review.
+- The site-isolation policies do not apply to the table owner. The application
+  still connects as the owner, so RLS protects only connections that use
+  `drishya_app` or `drishya_readonly`. Moving the application login to
+  `drishya_app` and setting `drishya.site_id` in `get_conn()` is the next step.

@@ -143,12 +143,12 @@ export default function OverviewPage() {
               Backend Connected ({overview.environment})
             </span>
           </div>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
+          <p className="text-sm text-[var(--text-secondary)] mt-1 break-words">
             Intelligent industrial operations and predictive alarm management ·
             Last updated: {new Date(overview.last_updated).toLocaleTimeString()}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             hidden={role === "operator" || environment !== "SIMULATION"}
             onClick={handleSimulateBurst}
@@ -176,7 +176,7 @@ export default function OverviewPage() {
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
       >
         <AnimatedCard glow>
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Bell className="w-4 h-4 text-[#F05D70]" /> Active Alarms
             </span>
@@ -191,7 +191,7 @@ export default function OverviewPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Flame className="w-4 h-4 text-[#FFB547]" />{" "}
               <Link href="/floods">Flood Windows</Link>
@@ -207,7 +207,7 @@ export default function OverviewPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
               <Link href="/bad-actors">Chattering Tags</Link>
@@ -223,7 +223,7 @@ export default function OverviewPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-[#36A9F5]" />{" "}
               <Link href="/incidents">Open Incidents</Link>
@@ -564,7 +564,7 @@ export default function OverviewPage() {
               key={ev.event_id}
               className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
             >
-              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
                 <span>{new Date(ev.occurred_at).toLocaleTimeString()}</span>
                 <span className="text-[11px]">{ev.provenance}</span>
               </div>

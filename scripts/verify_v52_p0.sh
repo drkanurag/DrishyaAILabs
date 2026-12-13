@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify the P0 fixes against a disposable PostgreSQL 16 instance.
-set -u
+set -Eeuo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 NAME=drishya_v52_check
@@ -49,7 +49,12 @@ VALUES ('f1','sagd-demo-01','PREDICTION','p1','PREDICTION_CORRECT',NULL,1,'engin
 SQL
 
 echo "== reproduce the drift failure on the integer column =="
-psql -c "SELECT COUNT(*) FROM operator_feedback WHERE site_id='sagd-demo-01' AND target_type='PREDICTION' AND verified_outcome;" 2>&1 | tail -2
+if psql -c "SELECT COUNT(*) FROM operator_feedback WHERE site_id='sagd-demo-01' AND target_type='PREDICTION' AND verified_outcome;" >/tmp/drift_repro.txt 2>&1; then
+  echo "UNEXPECTED: the drift query succeeded on the integer column"
+  exit 1
+fi
+grep -m1 "argument of AND must be type boolean" /tmp/drift_repro.txt   || { cat /tmp/drift_repro.txt; exit 1; }
+echo "reproduced: AND verified_outcome is rejected on the integer column"
 
 echo "== upgrade to head (0004 buggy backfill, 0005 conversion, 0006 repair) =="
 DATABASE_URL="$URL" python -m alembic upgrade head 2>&1 | tail -6 || exit 1

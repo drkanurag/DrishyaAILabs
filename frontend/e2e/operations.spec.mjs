@@ -5,7 +5,9 @@ test.use({
   viewport: { width: 1500, height: 980 },
 });
 test("simulation operations and review", async ({ page }) => {
-  const base = "http://127.0.0.1:" + (process.env.DRISHYA_PORT || "3000");
+  const base =
+    process.env.DRISHYA_BASE ||
+    "http://127.0.0.1:" + (process.env.DRISHYA_PORT || "3000");
   page.on("pageerror", (error) =>
     console.error("Browser rendering error", error.message),
   );
@@ -182,19 +184,53 @@ test("simulation operations and review", async ({ page }) => {
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
   // Check every supported width for horizontal overflow.
+  const layout = async () =>
+    page.evaluate(() => {
+      const viewport = document.documentElement.clientWidth;
+      const offenders = [...document.querySelectorAll("body *")]
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            tag: element.tagName,
+            className:
+              typeof element.className === "string" ? element.className : "",
+            left: Math.round(rect.left),
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+          };
+        })
+        .filter(
+          (element) =>
+            element.right > window.innerWidth + 1 || element.left < -1,
+        )
+        .slice(0, 20);
+      return {
+        viewport,
+        documentWidth: document.documentElement.scrollWidth,
+        bodyWidth: document.body.scrollWidth,
+        offenders,
+      };
+    });
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
     await expect
-      .poll(async () =>
-        page.evaluate(
-          () =>
-            document.documentElement.scrollWidth <=
-            document.documentElement.clientWidth,
-        ),
+      .poll(
+        () =>
+          page.evaluate(
+            () =>
+              document.documentElement.scrollWidth <=
+              document.documentElement.clientWidth,
+          ),
+        { message: `Layout overflow at ${width}px` },
       )
       .toBe(true);
+    const measured = await layout();
+    expect(
+      measured.documentWidth,
+      `Layout overflow at ${width}px: ` + JSON.stringify(measured, null, 2),
+    ).toBeLessThanOrEqual(measured.viewport);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Open menu").click();
