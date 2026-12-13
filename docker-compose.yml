@@ -4,45 +4,59 @@ services:
     environment:
       POSTGRES_DB: drishya
       POSTGRES_USER: drishya
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drishya_dev_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
-      - ./database/migrations:/docker-entrypoint-initdb.d:ro
       - pg_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U drishya -d drishya"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
   backend:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
-    ports:
-      - "8000:8000"
     environment:
-      DRISHYA_ENV: ${DRISHYA_ENV:-SIMULATION}
-      DRISHYA_JWT_SECRET: ${DRISHYA_JWT_SECRET:-change-me-in-production}
-      DRISHYA_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
+      DRISHYA_SEED_DEMO: ${DRISHYA_SEED_DEMO:-0}
+      DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
+      DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
+      REDIS_URL: redis://redis:6379/0
+      DRISHYA_RAG_URL: ${DRISHYA_RAG_URL:-}
+      DRISHYA_RAG_KEY: ${DRISHYA_RAG_KEY:-}
+      DRISHYA_EMBED_URL: ${DRISHYA_EMBED_URL:-}
+      DRISHYA_EMBED_KEY: ${DRISHYA_EMBED_KEY:-}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 30s
     restart: unless-stopped
-
   frontend:
     build:
       context: .
       dockerfile: docker/Dockerfile.frontend
-      args:
-        NEXT_PUBLIC_API_URL: http://backend:8000
-    ports:
-      - "3000:3000"
     environment:
-      NEXT_PUBLIC_API_URL: http://backend:8000
+      HOSTNAME: 0.0.0.0
+    ports: ["127.0.0.1:${DRISHYA_PORT:-3000}:3000"]
     depends_on:
-      - backend
-    restart: unless-stopped
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
+      interval: 8s
+      timeout: 5s
+      retries: 15
 
 volumes:
   pg_data:

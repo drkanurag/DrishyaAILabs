@@ -1,59 +1,39 @@
-export interface UserProfile {
-  user_id: string;
-  username: string;
-  full_name: string;
-  role: "operator" | "engineer" | "admin";
-  site_ids: string[];
-}
-
-export interface SiteRecord {
-  site_id: string;
-  name: string;
-  region: string | null;
-  timezone: string;
-  environment: string;
-  flood_entry_threshold: number;
-  flood_exit_threshold: number;
-  chattering_min_repeats_30m: number;
-}
-
-export interface RiskFactor {
-  factor: string;
-  count: number;
-  weight: number;
-  contribution: number;
-}
-
 export interface OverviewMetrics {
+  activations: number;
+  previous_activations: number;
+  risk_contributions?: Record<string, number>;
   site_id: string;
   environment: string;
-  window_hours: number;
   last_updated: string;
   kpis: {
-    total_events: number;
+    critical_alarms?: number;
     active_alarms: number;
-    critical_alarms: number;
     flood_windows: number;
     chattering_tags: number;
     open_incidents: number;
-    plant_risk_score: number;
   };
-  risk_assessment: {
-    risk_score: number;
-    risk_level: string;
-    contributing_factors: RiskFactor[];
-    timestamp: string;
-    explanation: string;
-  };
-  priority_distribution: Record<string, number>;
-  console_workload: Array<{ console_id: string; alarms: number }>;
-  hourly_timeline: Array<{ time: string; total: number; high: number; medium: number; low: number }>;
-  top_bad_actors: BadActor[];
+  priority_distribution: Record<string, { count: number; pct: number }>;
+  timeline: Array<{
+    time: string;
+    total: number;
+    high: number;
+    medium: number;
+    low: number;
+  }>;
+  console_workload: Array<{
+    console_id: string;
+    total_alarms: number;
+    alarms_per_hour: number;
+    isa18_status: string;
+  }>;
+  plant_risk_score: number;
+  risk_explanation?: string;
+  plant_risk_level: string;
+  is_simulation?: boolean;
 }
 
 export interface AlarmEvent {
   event_id: string;
-  stream_seq?: number;
   source_event_id: string;
   site_id: string;
   asset_id: string | null;
@@ -71,20 +51,29 @@ export interface AlarmEvent {
 }
 
 export interface BadActor {
+  previous: number;
+  repeats: number;
+  repeat_ratio: number;
+  since_implementation: number | null;
+  closed_minutes: number | null;
   tag_name: string;
   asset_id: string | null;
   console_id: string | null;
+  alarm_type: string;
   occurrences: number;
-  repeated_occurrences: number;
-  repeat_ratio: number;
   volume_pct: number;
   cumulative_pct: number;
-  priority_distribution: Record<string, number>;
-  active_span_minutes: number;
-  avg_interval_minutes: number;
+  recurrence_rate_per_hour: number;
+  avg_recurrence_interval_min: number;
+  flood_contributor: boolean;
+  high_priority_count: number;
 }
 
 export interface FloodWindow {
+  active: boolean;
+  window_start: string;
+  episode: number;
+  priorities: Record<string, number>;
   console_id: string;
   start_time: string;
   end_time: string;
@@ -93,9 +82,6 @@ export interface FloodWindow {
   peak_10m_rate: number;
   affected_assets: string[];
   repeated_alarm_contribution_pct: number;
-  severity_distribution?: Record<string, number>;
-  operator_workload_alarms_per_min?: number;
-  is_active?: boolean;
 }
 
 export interface ChatteringPrediction {
@@ -103,9 +89,7 @@ export interface ChatteringPrediction {
   asset_id: string;
   prediction: string;
   is_chattering_predicted: boolean;
-  probability?: number;
-  confidence: number;
-  measured_test_roc_auc?: number | null;
+  confidence: number | null;
   threshold: number;
   prediction_horizon: string;
   contributing_features: Array<{ feature: string; value: number }>;
@@ -124,34 +108,12 @@ export interface NextAlarmPrediction {
   current_alarm_type: string;
   scope_used: string;
   training_transitions: number;
-  is_reliable: boolean;
-  confidence_level: string;
+  model_version: string;
+  predicted_next_alarm_type: string;
+  confidence: number;
   top_k: Array<{ alarm_type: string; probability: number }>;
+  switch_candidates: Array<{ alarm_type: string; probability: number }>;
   limitations: string;
-}
-
-export interface EvidenceItem {
-  source_id: string;
-  source_type: "SOP" | "ALARM" | "INCIDENT" | "ASSET" | "REPORT" | "INVESTIGATION";
-  title: string;
-  excerpt: string;
-  relevance_score: number;
-}
-
-export interface InvestigationRecord {
-  investigation_id: string;
-  site_id: string;
-  incident_id?: string | null;
-  question: string;
-  answer: string;
-  confidence: "HIGH" | "MEDIUM" | "LOW";
-  status: "ANSWERED" | "INSUFFICIENT_EVIDENCE" | "LLM_UNAVAILABLE";
-  llm_mode?: string;
-  citations: EvidenceItem[];
-  recommended_actions: string[];
-  hypotheses?: Array<Record<string, unknown>>;
-  created_by?: string;
-  created_at: string;
 }
 
 export interface IncidentRecord {
@@ -163,21 +125,22 @@ export interface IncidentRecord {
   status: string;
   asset_id: string | null;
   assigned_to: string | null;
-  root_cause_status?: string;
-  confirmed_root_cause?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export interface NotificationRecord {
-  notification_id: string;
+export interface InvestigationRecord {
+  investigation_id: string;
   site_id: string;
-  category: string;
-  priority: string;
-  title: string;
-  message: string;
-  resource_type: string | null;
-  resource_id: string | null;
-  is_read: boolean;
+  question: string;
+  answer: string;
+  relevant_assets?: string[];
+  relevant_alarms?: string[];
+  citations: Array<{
+    source_type: string;
+    reference_id: string;
+    excerpt: string;
+  }>;
+  confidence: string;
   created_at: string;
 }

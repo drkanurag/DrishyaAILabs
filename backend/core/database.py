@@ -1,153 +1,626 @@
-"""SQLAlchemy 2.0 database engine, session management, schema initialization, and seeding."""
+"""Shared SQLAlchemy Core transactions. All SQL values are bound parameters."""
 
 from __future__ import annotations
 
 import json
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Any, Iterator
+from functools import lru_cache
+from typing import Any
 
-from sqlalchemy import create_engine, event, func, select, text
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.pool import StaticPool
 
-from backend.app.config import settings
-from backend.core.models import (
-    AlarmEvent,
-    AlarmTag,
-    Asset,
-    AssetRelationship,
-    AuditLog,
-    Base,
-    DocumentChunk,
-    DocumentSource,
-    Incident,
-    ModelEvaluation,
-    ModelRegistry,
-    Notification,
-    ProcessUnit,
-    RationalizationRequest,
-    Role,
-    Site,
-    User,
-    UserSiteAccess,
-)
+from backend.app.config import ROOT_DIR, settings
+from alembic import command
+from alembic.config import Config
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
+current_site = ContextVar("site", default=None)
 
 
-def build_database_url(url: str) -> str:
-    if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql+psycopg://", 1)
-    if url.startswith("postgresql://"):
-        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+def build_database_url(url):
+    if url.startswith(("postgres://", "postgresql://")):
+        return "postgresql+psycopg://" + url.split("://", 1)[1]
+    if not url.startswith(("sqlite:///", "postgresql+psycopg://")):
+        raise RuntimeError("Unsupported database URL")
     return url
 
 
-def _create_sa_engine(raw_url: str) -> Engine:
-    db_url = build_database_url(raw_url)
-    engine_options: dict[str, Any] = {"pool_pre_ping": True}
-    if db_url.startswith("sqlite"):
-        if db_url.startswith("sqlite:///"):
-            sqlite_path = Path(db_url.replace("sqlite:///", "", 1))
-            sqlite_path.parent.mkdir(parents=True, exist_ok=True)
-        engine_options["connect_args"] = {"check_same_thread": False}
+@lru_cache(maxsize=8)
+def database_engine(url):
+    url = build_database_url(url)
+    opts = {"pool_pre_ping": True}
+    if url.startswith("sqlite"):
+        opts["connect_args"] = {"check_same_thread": False, "timeout": 15}
+        if url.endswith(":memory:"):
+            opts["poolclass"] = StaticPool
     else:
-        engine_options.update(
-            {
-                "pool_size": 10,
-                "max_overflow": 20,
-                "pool_recycle": 1800,
-            }
-        )
-    eng = create_engine(db_url, **engine_options)
-    if db_url.startswith("sqlite"):
-        @event.listens_for(eng, "connect")
-        def _set_sqlite_pragma(dbapi_connection, _connection_record):
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
-    return eng
+        opts.update(pool_size=10, max_overflow=20, pool_recycle=1800)
+    engine = create_engine(url, **opts)
+    if engine.dialect.name == "sqlite":
 
+        @event.listens_for(engine, "connect")
+        def foreign_keys(dbapi, _):
+            dbapi.execute("PRAGMA foreign_keys=ON")
 
-DATABASE_URL = build_database_url(settings.DATABASE_URL)
-engine: Engine = _create_sa_engine(DATABASE_URL)
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
-
-
-def ensure_engine() -> Engine:
-    """Ensure engine matches the current settings.DATABASE_URL (useful across isolated tests)."""
-    global DATABASE_URL, engine, SessionLocal
-    current_url = build_database_url(settings.DATABASE_URL)
-    if current_url != DATABASE_URL:
-        engine.dispose()
-        DATABASE_URL = current_url
-        engine = _create_sa_engine(DATABASE_URL)
-        SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
     return engine
 
 
-def get_db() -> Iterator[Session]:
-    ensure_engine()
-    db: Session = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+class Database:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, params=()):
+        query = text(sql)
+        result = self.conn.execute(query, {f"p{i}": v for i, v in enumerate(params)})
+        return result.mappings() if result.returns_rows else result
+
+    def executemany(self, sql, rows):
+        return self.conn.execute(
+            text(sql), [{f"p{i}": v for i, v in enumerate(row)} for row in rows]
+        )
 
 
 @contextmanager
-def session_scope() -> Iterator[Session]:
-    ensure_engine()
-    db: Session = SessionLocal()
-    try:
-        yield db
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
+def get_conn():
+    with database_engine(settings.DATABASE_URL).begin() as conn:
+        yield Database(conn)
 
 
-def _install_postgres_audit_immutability(db: Session) -> None:
-    """Install database-level trigger preventing UPDATE/DELETE on audit_logs in PostgreSQL."""
-    if db.bind is None or db.bind.dialect.name != "postgresql":
+def init_database():
+    settings.validate()
+    engine = database_engine(settings.DATABASE_URL)
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "database" / "alembic"))
+    with engine.begin() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))
+        else:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
+    if settings.SEED:
+        with get_conn() as conn:
+            if engine.dialect.name == "postgresql":
+                conn.execute("SELECT pg_advisory_xact_lock(725196)")
+            _seed_demo_data(conn)
+
+
+def _seed_demo_data(conn: Database) -> None:
+    from backend.core.security import hash_password
+
+    now = datetime.now(timezone.utc)
+    if (
+        conn.execute("SELECT COUNT(*) AS n FROM sites").fetchone()["n"]
+        or conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+    ):
         return
-    db.execute(
-        text(
-            """
-            CREATE OR REPLACE FUNCTION prevent_audit_log_mutation()
-            RETURNS TRIGGER AS $$
-            BEGIN
-                RAISE EXCEPTION 'audit_logs is append-only; % is not permitted', TG_OP;
-            END;
-            $$ LANGUAGE plpgsql;
-            """
-        )
+    if not settings.DEMO_PASSWORD:
+        raise RuntimeError("Set DRISHYA_DEMO_PASSWORD")
+    conn.execute(
+        "INSERT INTO sites (site_id, name, region, timezone, environment, created_at) VALUES (:p0, :p1, :p2, :p3, :p4, :p5)",
+        (
+            "sagd-demo-01",
+            "SAGD Demo Plant",
+            "North Operations",
+            "UTC",
+            "SIMULATION",
+            now.isoformat(),
+        ),
     )
-    db.execute(
-        text(
-            """
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM pg_trigger WHERE tgname = 'trg_audit_logs_immutable'
-                ) THEN
-                    CREATE TRIGGER trg_audit_logs_immutable
-                    BEFORE UPDATE OR DELETE ON audit_logs
-                    FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
-                END IF;
-            END $$;
-            """
+
+    if conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"] == 0:
+        demo_users = [
+            ("operator", "Control Room Operator", "operator", settings.DEMO_PASSWORD),
+            (
+                "engineer",
+                "Process Control Engineer",
+                "engineer",
+                settings.DEMO_PASSWORD,
+            ),
+            ("admin", "Plant Systems Admin", "admin", settings.DEMO_PASSWORD),
+        ]
+        for uname, fname, role, pwd in demo_users:
+            conn.execute(
+                "INSERT INTO users (user_id, username, full_name, role_name, password_hash, is_active, created_at) VALUES (:p0, :p1, :p2, :p3, :p4, 1, :p5)",
+                (
+                    str(uuid.uuid4()),
+                    uname,
+                    fname,
+                    role,
+                    hash_password(pwd),
+                    now.isoformat(),
+                ),
+            )
+
+    if conn.execute("SELECT COUNT(*) AS n FROM process_units").fetchone()["n"] == 0:
+        units = [
+            (
+                "unit-evap",
+                "sagd-demo-01",
+                "Evaporator Train A",
+                "CONSOLE-EVAP",
+                "Produced water evaporation and steam recovery",
+            ),
+            (
+                "unit-sep",
+                "sagd-demo-01",
+                "Separator & Treating",
+                "CONSOLE-SEP",
+                "Oil-water separation and emulsion treating",
+            ),
+            (
+                "unit-util",
+                "sagd-demo-01",
+                "Utilities & Boilers",
+                "CONSOLE-UTIL",
+                "Steam generation and cooling water circulation",
+            ),
+        ]
+        conn.executemany(
+            "INSERT INTO process_units VALUES (:p0, :p1, :p2, :p3, :p4)", units
         )
+
+    if conn.execute("SELECT COUNT(*) AS n FROM assets").fetchone()["n"] == 0:
+        assets = [
+            (
+                "P-204",
+                "sagd-demo-01",
+                "unit-evap",
+                "Centrifugal Pump P-204",
+                "Pump",
+                "HIGH",
+                '{"rated_pressure_bar": 48}',
+            ),
+            (
+                "HX-03",
+                "sagd-demo-01",
+                "unit-evap",
+                "Heat Exchanger HX-03",
+                "Heat Exchanger",
+                "HIGH",
+                '{"design_temp_c": 185}',
+            ),
+            (
+                "V-110",
+                "sagd-demo-01",
+                "unit-sep",
+                "Control Valve V-110",
+                "Valve",
+                "MEDIUM",
+                '{"fail_position": "CLOSED"}',
+            ),
+            (
+                "T-301",
+                "sagd-demo-01",
+                "unit-sep",
+                "Surge Tank T-301",
+                "Tank",
+                "MEDIUM",
+                '{"capacity_m3": 420}',
+            ),
+            (
+                "B-102",
+                "sagd-demo-01",
+                "unit-util",
+                "Steam Boiler B-102",
+                "Boiler",
+                "HIGH",
+                '{"steam_tph": 65}',
+            ),
+        ]
+        conn.executemany(
+            "INSERT INTO assets VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6)", assets
+        )
+
+    if (
+        conn.execute("SELECT COUNT(*) AS n FROM asset_relationships").fetchone()["n"]
+        == 0
+    ):
+        rels = [
+            (
+                "rel-1",
+                "sagd-demo-01",
+                "T-301",
+                "P-204",
+                "FEEDS",
+                "DOWNSTREAM",
+                "DEMO_FIXTURE",
+            ),
+            (
+                "rel-2",
+                "sagd-demo-01",
+                "P-204",
+                "HX-03",
+                "DISCHARGES_TO",
+                "DOWNSTREAM",
+                "DEMO_FIXTURE",
+            ),
+            (
+                "rel-3",
+                "sagd-demo-01",
+                "HX-03",
+                "V-110",
+                "REGULATED_BY",
+                "DOWNSTREAM",
+                "DEMO_FIXTURE",
+            ),
+            (
+                "rel-4",
+                "sagd-demo-01",
+                "B-102",
+                "HX-03",
+                "SUPPLIES_STEAM_TO",
+                "DOWNSTREAM",
+                "DEMO_FIXTURE",
+            ),
+        ]
+        conn.executemany(
+            "INSERT INTO asset_relationships VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6)",
+            rels,
+        )
+
+    if conn.execute("SELECT COUNT(*) AS n FROM alarm_tags").fetchone()["n"] == 0:
+        tags = [
+            (
+                "PI-204A",
+                "sagd-demo-01",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "HIGH",
+                "Pump P-204 discharge pressure high",
+                "SOP-EVAP-204: Verify suction valve alignment and check strainer differential pressure.",
+            ),
+            (
+                "TI-303",
+                "sagd-demo-01",
+                "HX-03",
+                "CONSOLE-EVAP",
+                "Temperature",
+                "MEDIUM",
+                "Heat Exchanger HX-03 outlet temperature high",
+                "SOP-EVAP-303: Inspect steam inlet control valve and cooling flow.",
+            ),
+            (
+                "FIC-207",
+                "sagd-demo-01",
+                "V-110",
+                "CONSOLE-SEP",
+                "Flow",
+                "LOW",
+                "Control Valve V-110 flow deviation",
+                "SOP-SEP-110: Check valve positioner feedback and upstream pressure.",
+            ),
+            (
+                "LI-301",
+                "sagd-demo-01",
+                "T-301",
+                "CONSOLE-SEP",
+                "Level",
+                "MEDIUM",
+                "Surge Tank T-301 level high",
+                "SOP-SEP-301: Confirm transfer pump P-204 run status and level transmitter calibration.",
+            ),
+            (
+                "PI-102",
+                "sagd-demo-01",
+                "B-102",
+                "CONSOLE-UTIL",
+                "Pressure",
+                "HIGH",
+                "Steam Boiler B-102 header pressure high",
+                "SOP-UTIL-102: Check fuel gas regulator and steam vent relief setpoint.",
+            ),
+        ]
+        conn.executemany(
+            "INSERT INTO alarm_tags VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7)",
+            tags,
+        )
+
+    if conn.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0:
+        # Seed realistic 24-hour simulated sequence with a localized chattering burst on PI-204A
+        demo_stream = [
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Discharge pressure high (simulated)",
+                18,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "CLEARED",
+                "HIGH",
+                "Discharge pressure cleared (simulated)",
+                17,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Discharge pressure high (simulated)",
+                15,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "CLEARED",
+                "HIGH",
+                "Discharge pressure cleared (simulated)",
+                14,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Discharge pressure high (simulated)",
+                12,
+            ),
+            (
+                "LI-301",
+                "T-301",
+                "CONSOLE-SEP",
+                "Level",
+                "ACTIVE",
+                "MEDIUM",
+                "Surge tank level high (simulated)",
+                45,
+            ),
+            (
+                "LI-301",
+                "T-301",
+                "CONSOLE-SEP",
+                "Level",
+                "ACKNOWLEDGED",
+                "MEDIUM",
+                "Level high acknowledged (simulated)",
+                40,
+            ),
+            (
+                "TI-303",
+                "HX-03",
+                "CONSOLE-EVAP",
+                "Temperature",
+                "ACTIVE",
+                "MEDIUM",
+                "Outlet temperature high (simulated)",
+                32,
+            ),
+            (
+                "FIC-207",
+                "V-110",
+                "CONSOLE-SEP",
+                "Flow",
+                "ACTIVE",
+                "LOW",
+                "Flow deviation low (simulated)",
+                28,
+            ),
+            (
+                "PI-102",
+                "B-102",
+                "CONSOLE-UTIL",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Boiler header pressure high (simulated)",
+                24,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Discharge pressure high (simulated)",
+                8,
+            ),
+            (
+                "TI-303",
+                "HX-03",
+                "CONSOLE-EVAP",
+                "Temperature",
+                "ACTIVE",
+                "MEDIUM",
+                "Outlet temperature high (simulated)",
+                6,
+            ),
+            (
+                "FIC-207",
+                "V-110",
+                "CONSOLE-SEP",
+                "Flow",
+                "ACTIVE",
+                "MEDIUM",
+                "Valve position deviation (simulated)",
+                5,
+            ),
+            (
+                "PI-204A",
+                "P-204",
+                "CONSOLE-EVAP",
+                "Pressure",
+                "ACTIVE",
+                "HIGH",
+                "Discharge pressure high (simulated)",
+                3,
+            ),
+        ]
+        # Add 18 earlier background events over the past 18 hours for trend charts
+        for h in range(1, 19):
+            ts = now - timedelta(hours=h)
+            tag, asset, console, atype, state, prio, msg = (
+                (
+                    "LI-301",
+                    "T-301",
+                    "CONSOLE-SEP",
+                    "Level",
+                    "CLEARED",
+                    "LOW",
+                    "Routine level fluctuation (simulated)",
+                )
+                if h % 2 == 0
+                else (
+                    "TI-303",
+                    "HX-03",
+                    "CONSOLE-EVAP",
+                    "Temperature",
+                    "CLEARED",
+                    "MEDIUM",
+                    "Exchanger temp drift (simulated)",
+                )
+            )
+            conn.execute(
+                """INSERT INTO alarm_events
+                   (event_id, source_event_id, site_id, asset_id, console_id, tag_name, alarm_type, state, priority, message, occurred_at, received_at, provenance, raw_payload)
+                   VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10, :p11, :p12, :p13)""",
+                (
+                    str(uuid.uuid4()),
+                    f"sim-bg-{h}",
+                    "sagd-demo-01",
+                    asset,
+                    console,
+                    tag,
+                    atype,
+                    state,
+                    prio,
+                    msg,
+                    ts.isoformat(),
+                    now.isoformat(),
+                    "SIMULATION",
+                    "{}",
+                ),
+            )
+
+        for idx, (tag, asset, console, atype, state, prio, msg, mins_ago) in enumerate(
+            demo_stream
+        ):
+            ts = now - timedelta(minutes=mins_ago)
+            conn.execute(
+                """INSERT INTO alarm_events
+                   (event_id, source_event_id, site_id, asset_id, console_id, tag_name, alarm_type, state, priority, message, occurred_at, received_at, provenance, raw_payload)
+                   VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10, :p11, :p12, :p13)""",
+                (
+                    str(uuid.uuid4()),
+                    f"sim-init-{idx}",
+                    "sagd-demo-01",
+                    asset,
+                    console,
+                    tag,
+                    atype,
+                    state,
+                    prio,
+                    msg,
+                    ts.isoformat(),
+                    now.isoformat(),
+                    "SIMULATION",
+                    "{}",
+                ),
+            )
+
+    if conn.execute("SELECT COUNT(*) AS n FROM incidents").fetchone()["n"] == 0:
+        incidents = [
+            (
+                str(uuid.uuid4()),
+                "sagd-demo-01",
+                "Pump P-204 Repeated Discharge Pressure Chattering",
+                "PI-204A triggered 6+ rapid transitions in 20 minutes on CONSOLE-EVAP.",
+                "HIGH",
+                "INVESTIGATING",
+                "P-204",
+                "Control Room Operator",
+                (now - timedelta(minutes=15)).isoformat(),
+                now.isoformat(),
+            ),
+            (
+                str(uuid.uuid4()),
+                "sagd-demo-01",
+                "Evaporator Train A Thermal Drift",
+                "HX-03 outlet temperature trending upward alongside P-204 instability.",
+                "MEDIUM",
+                "OPEN",
+                "HX-03",
+                "Process Control Engineer",
+                (now - timedelta(hours=2)).isoformat(),
+                now.isoformat(),
+            ),
+            (
+                str(uuid.uuid4()),
+                "sagd-demo-01",
+                "Boiler B-102 Header Pressure Excursion",
+                "Transient pressure spike during steam load shift.",
+                "MEDIUM",
+                "MITIGATED",
+                "B-102",
+                "Control Room Operator",
+                (now - timedelta(hours=5)).isoformat(),
+                now.isoformat(),
+            ),
+        ]
+        conn.executemany(
+            "INSERT INTO incidents VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9)",
+            incidents,
+        )
+
+    if (
+        conn.execute("SELECT COUNT(*) AS n FROM rationalization_requests").fetchone()[
+            "n"
+        ]
+        == 0
+    ):
+        conn.execute(
+            "INSERT INTO rationalization_requests VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10)",
+            (
+                str(uuid.uuid4()),
+                "sagd-demo-01",
+                "PI-204A",
+                "HIGH",
+                "HIGH (Add 10s On-Delay + Deadband)",
+                "Review the repeated PI-204A events in this simulation.",
+                "Impact has not been measured.",
+                "Process Control Engineer",
+                "PENDING_REVIEW",
+                json.dumps(
+                    [
+                        {
+                            "timestamp": now.isoformat(),
+                            "actor": "engineer",
+                            "action": "CREATED",
+                        }
+                    ]
+                ),
+                now.isoformat(),
+            ),
+        )
+
+    conn.execute(
+        "INSERT INTO memberships (user_id,site_id,role_name) SELECT user_id,'sagd-demo-01',role_name FROM users WHERE username IN ('operator','engineer','admin')"
+    )
+    conn.execute(
+        "INSERT INTO event_stream(site_id,event_id) SELECT site_id,event_id FROM alarm_events ORDER BY occurred_at,event_id"
     )
 
 
 def record_audit(
-    db: Session,
+    conn: Database,
     actor: str,
     role_name: str,
     action: str,
@@ -155,367 +628,18 @@ def record_audit(
     resource_id: str | None = None,
     details: dict[str, Any] | None = None,
     site_id: str | None = None,
-) -> AuditLog:
-    entry = AuditLog(
-        audit_id=str(uuid.uuid4()),
-        site_id=site_id,
-        actor=actor,
-        role_name=role_name,
-        action=action,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        details=details or {},
-        created_at=datetime.now(timezone.utc),
+) -> None:
+    conn.execute(
+        "INSERT INTO audit_logs (audit_id, site_id, actor, role_name, action, resource_type, resource_id, details, created_at) VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8)",
+        (
+            str(uuid.uuid4()),
+            site_id or current_site.get(),
+            actor,
+            role_name,
+            action,
+            resource_type,
+            resource_id,
+            json.dumps(details or {}),
+            datetime.now(timezone.utc).isoformat(),
+        ),
     )
-    db.add(entry)
-    return entry
-
-
-def next_stream_seq(db: Session) -> int:
-    current = db.execute(select(func.max(AlarmEvent.stream_seq))).scalar()
-    return int(current or 0) + 1
-
-
-def _chunk_text(text_value: str, chunk_size: int = 400) -> list[str]:
-    words = text_value.split()
-    chunks: list[str] = []
-    cur: list[str] = []
-    cur_len = 0
-    for w in words:
-        if cur_len + len(w) + 1 > chunk_size and cur:
-            chunks.append(" ".join(cur))
-            cur = [w]
-            cur_len = len(w)
-        else:
-            cur.append(w)
-            cur_len += len(w) + 1
-    if cur:
-        chunks.append(" ".join(cur))
-    return chunks or [text_value]
-
-
-def _seed_roles_and_users(db: Session) -> None:
-    from backend.core.security import ROLE_PERMISSIONS, hash_password
-
-    for role_name, perms in ROLE_PERMISSIONS.items():
-        if db.get(Role, f"role-{role_name}") is None:
-            db.add(
-                Role(
-                    role_id=f"role-{role_name}",
-                    role_name=role_name,
-                    description=f"Standard {role_name} role",
-                    permissions=sorted(perms),
-                )
-            )
-    db.flush()
-
-    if not settings.SEED_DEMO_ACCOUNTS:
-        return
-
-    demo_users = [
-        ("u-op-1", "operator", "Control Room Operator", "operator@drishya.local", "operator", "operator123", ["sagd-demo-01"]),
-        ("u-eng-1", "engineer", "Lead Alarm Engineer", "engineer@drishya.local", "engineer", "engineer123", ["sagd-demo-01", "refinery-west-02"]),
-        ("u-adm-1", "admin", "Plant Reliability Admin", "admin@drishya.local", "admin", "admin123", ["sagd-demo-01", "refinery-west-02"]),
-    ]
-    for uid, uname, fname, email, rname, pw, sites in demo_users:
-        existing = db.execute(select(User).where(User.username == uname)).scalar_one_or_none()
-        if existing is None:
-            db.add(
-                User(
-                    user_id=uid,
-                    username=uname,
-                    full_name=fname,
-                    email=email,
-                    role_id=f"role-{rname}",
-                    role_name=rname,
-                    password_hash=hash_password(pw),
-                    is_active=True,
-                    token_version=1,
-                )
-            )
-            db.flush()
-            for sid in sites:
-                if db.get(Site, sid) is not None:
-                    db.add(UserSiteAccess(user_id=uid, site_id=sid, access_level="READ_WRITE"))
-
-
-def _seed_model_registry(db: Session) -> None:
-    reg_path = ROOT_DIR / "models" / "registry" / "registry.json"
-    if not reg_path.exists():
-        return
-    try:
-        data = json.loads(reg_path.read_text(encoding="utf-8"))
-    except Exception:
-        return
-    for idx, item in enumerate(data.get("models", [])):
-        mname = str(item.get("model_name", f"model_{idx}"))
-        mver = str(item.get("model_version", "1.0.0"))
-        existing = db.execute(
-            select(ModelRegistry).where(ModelRegistry.model_name == mname, ModelRegistry.model_version == mver)
-        ).scalar_one_or_none()
-        if existing is not None:
-            continue
-        reg_id = f"reg-{mname}-{mver}".replace(".", "_")
-        db.add(
-            ModelRegistry(
-                registry_id=reg_id,
-                model_name=mname,
-                model_version=mver,
-                algorithm=str(item.get("algorithm", "unknown")),
-                artifact_path=str(item.get("artifact_path", "")),
-                dataset_name=item.get("training_dataset"),
-                dataset_hash=item.get("dataset_hash"),
-                deployment_status=str(item.get("deployment_status", "EXPERIMENTAL")),
-                threshold=float(item.get("threshold", 0.5) or 0.5),
-                feature_schema=list(item.get("feature_schema", [])),
-                metadata_json=item,
-            )
-        )
-        db.flush()
-        for split_key in ("validation_metrics", "test_metrics", "metrics"):
-            if isinstance(item.get(split_key), dict):
-                db.add(
-                    ModelEvaluation(
-                        evaluation_id=str(uuid.uuid4()),
-                        registry_id=reg_id,
-                        site_id="sagd-demo-01",
-                        split_name=split_key.replace("_metrics", ""),
-                        metrics=item[split_key],
-                        calibration=item.get("calibration") or {},
-                    )
-                )
-
-
-def seed_demo_data(db: Session) -> None:
-    """Populate initial demonstration plant topology, tags, events, SOP docs, and demo users."""
-    now = datetime.now(timezone.utc)
-    if db.get(Site, "sagd-demo-01") is None:
-        db.add(
-            Site(
-                site_id="sagd-demo-01",
-                name="SAGD Thermal Processing Complex (Demo)",
-                region="Alberta Oil Sands",
-                timezone="UTC",
-                environment="SIMULATION",
-                flood_entry_threshold=10,
-                flood_exit_threshold=5,
-                chattering_min_repeats_30m=3,
-                created_at=now,
-            )
-        )
-    if db.get(Site, "refinery-west-02") is None:
-        db.add(
-            Site(
-                site_id="refinery-west-02",
-                name="Western Hydrocracker & Sulfur Recovery (Sim)",
-                region="Gujarat Coast",
-                timezone="UTC",
-                environment="SIMULATION",
-                flood_entry_threshold=12,
-                flood_exit_threshold=6,
-                chattering_min_repeats_30m=3,
-                created_at=now,
-            )
-        )
-    db.flush()
-
-    units = [
-        ("UNIT-EVAP", "sagd-demo-01", "Evaporator & Steam Generation", "CONSOLE-EVAP", "Primary thermal evaporator train"),
-        ("UNIT-SEP", "sagd-demo-01", "Bitumen Separation & Treating", "CONSOLE-SEP", "High-pressure separator train"),
-        ("UNIT-HYDRO", "refinery-west-02", "Hydrocracker Reactor Train", "CONSOLE-HYDRO", "High-pressure hydrocracking unit"),
-    ]
-    for uid, sid, name, cid, desc in units:
-        if db.get(ProcessUnit, uid) is None:
-            db.add(ProcessUnit(unit_id=uid, site_id=sid, name=name, console_id=cid, description=desc))
-    db.flush()
-
-    assets = [
-        ("P-204", "sagd-demo-01", "UNIT-EVAP", "Boiler Feedwater Pump P-204", "Centrifugal Pump", "CRITICAL"),
-        ("EV-101", "sagd-demo-01", "UNIT-EVAP", "Evaporator Vessel EV-101", "Evaporator", "CRITICAL"),
-        ("HX-305", "sagd-demo-01", "UNIT-EVAP", "Steam Heat Exchanger HX-305", "Heat Exchanger", "HIGH"),
-        ("V-402", "sagd-demo-01", "UNIT-SEP", "HP Separator V-402", "Separator", "CRITICAL"),
-        ("C-109", "sagd-demo-01", "UNIT-SEP", "Vapor Recovery Compressor C-109", "Compressor", "HIGH"),
-        ("R-501", "refinery-west-02", "UNIT-HYDRO", "Hydrocracker Reactor R-501", "Reactor", "CRITICAL"),
-        ("K-502", "refinery-west-02", "UNIT-HYDRO", "Recycle Gas Compressor K-502", "Compressor", "CRITICAL"),
-    ]
-    for aid, sid, uid, name, atype, crit in assets:
-        if db.get(Asset, aid) is None:
-            db.add(
-                Asset(
-                    asset_id=aid,
-                    site_id=sid,
-                    unit_id=uid,
-                    name=name,
-                    asset_type=atype,
-                    criticality=crit,
-                    description=f"{name} ({atype}) monitored in {sid}",
-                )
-            )
-    db.flush()
-
-    rels = [
-        ("rel-1", "sagd-demo-01", "P-204", "EV-101", "FEEDS"),
-        ("rel-2", "sagd-demo-01", "EV-101", "HX-305", "SUPPLIES_STEAM"),
-        ("rel-3", "sagd-demo-01", "EV-101", "V-402", "FLOWS_TO"),
-        ("rel-4", "sagd-demo-01", "V-402", "C-109", "VAPOR_TO"),
-        ("rel-5", "refinery-west-02", "K-502", "R-501", "RECYCLES_HYDROGEN_TO"),
-    ]
-    for rid, sid, src, dst, rtype in rels:
-        if db.get(AssetRelationship, rid) is None:
-            db.add(
-                AssetRelationship(
-                    relationship_id=rid,
-                    site_id=sid,
-                    source_asset_id=src,
-                    target_asset_id=dst,
-                    relationship_type=rtype,
-                )
-            )
-    db.flush()
-
-    tags = [
-        ("PI-204A", "sagd-demo-01", "P-204", "CONSOLE-EVAP", "Pressure", "HIGH", "Pump P-204 discharge pressure high", "SOP-EVAP-12: Inspect P-204 suction strainer & discharge check valve; verify redundancy pump P-204B."),
-        ("LI-101B", "sagd-demo-01", "EV-101", "CONSOLE-EVAP", "Level", "CRITICAL", "Evaporator EV-101 level deviation", "SOP-EVAP-04: Verify level transmitter LI-101B against sight glass and LCV-101 valve travel."),
-        ("TI-305C", "sagd-demo-01", "HX-305", "CONSOLE-EVAP", "Temperature", "MEDIUM", "HX-305 outlet temperature drift", "SOP-HX-09: Check steam trap condensate return and fouling delta-T across HX-305."),
-        ("PI-402A", "sagd-demo-01", "V-402", "CONSOLE-SEP", "Pressure", "CRITICAL", "Separator V-402 overpressure warning", "SOP-SEP-01: Verify PCV-402 pressure control loop and flare header backpressure immediately."),
-        ("VI-109A", "sagd-demo-01", "C-109", "CONSOLE-SEP", "Vibration", "HIGH", "Compressor C-109 bearing vibration", "SOP-COMP-15: Inspect C-109 lube oil header pressure and bearing temperature trend."),
-        ("TI-501H", "refinery-west-02", "R-501", "CONSOLE-HYDRO", "Temperature", "CRITICAL", "Reactor R-501 bed hotspot", "SOP-HYD-03: Increase quench hydrogen flow and verify catalyst bed thermocouples."),
-    ]
-    for tname, sid, aid, cid, atype, prio, desc, sop in tags:
-        if db.get(AlarmTag, tname) is None:
-            db.add(
-                AlarmTag(
-                    tag_name=tname,
-                    site_id=sid,
-                    asset_id=aid,
-                    console_id=cid,
-                    alarm_type=atype,
-                    default_priority=prio,
-                    description=desc,
-                    sop_reference=sop,
-                )
-            )
-        doc_id = f"doc-sop-{tname}"
-        if db.get(DocumentSource, doc_id) is None:
-            db.add(
-                DocumentSource(
-                    document_id=doc_id,
-                    site_id=sid,
-                    source_type="SOP",
-                    title=f"Standard Operating Procedure: {tname}",
-                    asset_id=aid,
-                    tag_name=tname,
-                    content=f"{desc}. {sop}",
-                    approved=True,
-                )
-            )
-            db.flush()
-            for idx_c, chunk in enumerate(_chunk_text(f"{desc}. {sop}")):
-                db.add(
-                    DocumentChunk(
-                        chunk_id=f"{doc_id}-c{idx_c}",
-                        document_id=doc_id,
-                        site_id=sid,
-                        chunk_index=idx_c,
-                        text_content=chunk,
-                        keywords=sorted({w.strip(".,:;()").lower() for w in chunk.split() if len(w) > 3}),
-                        embedding=[],
-                    )
-                )
-    db.flush()
-
-    existing_events = db.execute(select(func.count()).select_from(AlarmEvent)).scalar() or 0
-    if existing_events == 0:
-        sample_sequence = [
-            ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "ACTIVE", "HIGH", 110, "sagd-demo-01"),
-            ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "CLEARED", "HIGH", 104, "sagd-demo-01"),
-            ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "ACTIVE", "HIGH", 98, "sagd-demo-01"),
-            ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "ACTIVE", "HIGH", 92, "sagd-demo-01"),
-            ("LI-101B", "EV-101", "CONSOLE-EVAP", "Level", "ACTIVE", "CRITICAL", 85, "sagd-demo-01"),
-            ("TI-305C", "HX-305", "CONSOLE-EVAP", "Temperature", "ACTIVE", "MEDIUM", 70, "sagd-demo-01"),
-            ("PI-402A", "V-402", "CONSOLE-SEP", "Pressure", "ACTIVE", "CRITICAL", 45, "sagd-demo-01"),
-            ("VI-109A", "C-109", "CONSOLE-SEP", "Vibration", "ACTIVE", "HIGH", 25, "sagd-demo-01"),
-            ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "ACTIVE", "HIGH", 12, "sagd-demo-01"),
-            ("TI-501H", "R-501", "CONSOLE-HYDRO", "Temperature", "ACTIVE", "CRITICAL", 18, "refinery-west-02"),
-        ]
-        for idx, (tname, aid, cid, atype, st, prio, mins_ago, sid) in enumerate(sample_sequence, start=1):
-            ts = now - timedelta(minutes=mins_ago)
-            db.add(
-                AlarmEvent(
-                    event_id=str(uuid.uuid4()),
-                    stream_seq=idx,
-                    source_event_id=f"seed-{sid}-{idx}",
-                    site_id=sid,
-                    asset_id=aid,
-                    console_id=cid,
-                    tag_name=tname,
-                    alarm_type=atype,
-                    state=st,
-                    priority=prio,
-                    message=f"Seeded {atype} alarm on {tname} ({aid})",
-                    occurred_at=ts,
-                    received_at=ts,
-                    provenance="SIMULATION",
-                    raw_payload={"seeded": True},
-                )
-            )
-
-    if db.execute(select(func.count()).select_from(Incident)).scalar() == 0:
-        db.add(
-            Incident(
-                incident_id="inc-seed-001",
-                site_id="sagd-demo-01",
-                title="EV-101 Level Oscillation Following P-204 Chattering",
-                summary="Repeated PI-204A discharge spikes preceded LI-101B level trip warning on Evaporator EV-101.",
-                severity="HIGH",
-                status="INVESTIGATING",
-                asset_id="EV-101",
-                assigned_to="engineer",
-                root_cause_status="HYPOTHESIS",
-                created_at=now - timedelta(hours=2),
-                updated_at=now - timedelta(minutes=30),
-            )
-        )
-
-    if db.execute(select(func.count()).select_from(RationalizationRequest)).scalar() == 0:
-        db.add(
-            RationalizationRequest(
-                request_id="rat-seed-001",
-                site_id="sagd-demo-01",
-                tag_name="TI-305C",
-                current_priority="MEDIUM",
-                proposed_priority="LOW",
-                justification="Repeated minor condensate drift without safety impact; recommend deadband tuning.",
-                impact_analysis="Estimated 18% reduction in non-actionable CONSOLE-EVAP alarms.",
-                status="PENDING_REVIEW",
-                submitted_by="engineer",
-            )
-        )
-
-    if db.execute(select(func.count()).select_from(Notification)).scalar() == 0:
-        db.add(
-            Notification(
-                notification_id="notif-seed-001",
-                site_id="sagd-demo-01",
-                category="CHATTERING_WARNING",
-                priority="HIGH",
-                title="Chattering detected on PI-204A",
-                message="PI-204A triggered repeated high-pressure alarms on Boiler Feedwater Pump P-204.",
-                resource_type="ALARM_TAG",
-                resource_id="PI-204A",
-                is_read=False,
-            )
-        )
-
-    _seed_roles_and_users(db)
-    _seed_model_registry(db)
-
-
-def init_database() -> None:
-    """Initialize schema (via SQLAlchemy metadata for local/dev + PG triggers) and seed baseline data."""
-    settings.validate_startup()
-    eng = ensure_engine()
-    Base.metadata.create_all(bind=eng)
-    with session_scope() as db:
-        _install_postgres_audit_immutability(db)
-        seed_demo_data(db)

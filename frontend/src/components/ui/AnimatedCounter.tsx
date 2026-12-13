@@ -1,18 +1,26 @@
 "use client";
 
 import { useReducedMotion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 
-export function AnimatedCounter({ value, suffix = "" }: { value: number; suffix?: string }) {
+export function AnimatedCounter({
+  value,
+  suffix = "",
+}: {
+  value: number;
+  suffix?: string;
+}) {
   const reduceMotion = useReducedMotion();
+  const current = useRef(value);
   const [display, setDisplay] = useState(value);
 
   useEffect(() => {
     if (reduceMotion) {
+      current.current = value;
       setDisplay(value);
       return;
     }
-    const start = display;
+    const start = current.current;
     const diff = value - start;
     if (diff === 0) return;
     const duration = 350;
@@ -22,14 +30,14 @@ export function AnimatedCounter({ value, suffix = "" }: { value: number; suffix?
     const tick = (now: number) => {
       const elapsed = Math.min((now - startTime) / duration, 1);
       const eased = 1 - Math.pow(1 - elapsed, 3);
-      setDisplay(Math.round(start + diff * eased));
+      current.current = Math.round(start + diff * eased);
+      setDisplay(current.current);
       if (elapsed < 1) {
         frame = requestAnimationFrame(tick);
       }
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, reduceMotion]);
 
   return (

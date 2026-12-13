@@ -1,4 +1,4 @@
-"""Backend-derived operational analytics using SQLAlchemy 2.0: KPIs, O(n) floods, chattering, risk index, What-If, and Shift Reports."""
+"""Backend-derived operational analytics: KPIs, ISA-18.2 floods, Bad Actors, What-If, Shift Reports."""
 
 from __future__ import annotations
 
@@ -7,529 +7,554 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from backend.core.database import session_scope
-from backend.core.models import (
-    AlarmEvent,
-    Asset,
-    Incident,
-    Investigation,
-    RationalizationRequest,
-    Site,
-)
+from backend.core.database import get_conn
 
 
-def rolling_window_counts(times: list[datetime], window: timedelta):
-    """O(n) two-pointer sliding window count yielding (right_idx, left_idx, count)."""
-    left = 0
-    for right, current in enumerate(times):
-        while left <= right and current - times[left] > window:
-            left += 1
-        yield right, left, right - left + 1
-
-
-def _ensure_utc_dt(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-    dt = pd.to_datetime(value, utc=True)
-    return dt.to_pydatetime()
-
-
-def _site_thresholds(db: Session, site_id: str) -> dict[str, Any]:
-    site = db.get(Site, site_id)
-    if site is None:
-        return {
-            "flood_entry_threshold": 10,
-            "flood_exit_threshold": 5,
-            "chattering_min_repeats_30m": 3,
-            "environment": "SIMULATION",
-        }
-    return {
-        "flood_entry_threshold": int(site.flood_entry_threshold or 10),
-        "flood_exit_threshold": int(site.flood_exit_threshold or 5),
-        "chattering_min_repeats_30m": int(site.chattering_min_repeats_30m or 3),
-        "environment": site.environment,
-    }
-
-
-def _load_events_df(site_id: str, hours: int = 24, db: Session | None = None) -> pd.DataFrame:
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-
-    def _query(session: Session) -> list[dict[str, Any]]:
-        rows = (
-            session.execute(
-                select(AlarmEvent)
-                .where(AlarmEvent.site_id == site_id, AlarmEvent.occurred_at >= cutoff)
-                .order_by(AlarmEvent.occurred_at.asc())
-            )
-            .scalars()
-            .all()
-        )
-        return [
-            {
-                "event_id": r.event_id,
-                "source_event_id": r.source_event_id,
-                "site_id": r.site_id,
-                "asset_id": r.asset_id,
-                "console_id": r.console_id,
-                "tag_name": r.tag_name,
-                "alarm_type": r.alarm_type,
-                "state": r.state,
-                "priority": r.priority,
-                "message": r.message,
-                "acknowledged_by": r.acknowledged_by,
-                "acknowledged_at": r.acknowledged_at,
-                "occurred_at": _ensure_utc_dt(r.occurred_at),
-                "received_at": _ensure_utc_dt(r.received_at),
-                "provenance": r.provenance,
-            }
-            for r in rows
-        ]
-
-    if db is not None:
-        records = _query(db)
-    else:
-        with session_scope() as s:
-            records = _query(s)
-
-    if not records:
+def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
+    end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = (end - timedelta(hours=hours)).isoformat()
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT event_id, source_event_id, site_id, asset_id, console_id, tag_name,
+                      alarm_type, state, priority, message, acknowledged_by, acknowledged_at,
+                      occurred_at, received_at, provenance
+               FROM alarm_events
+               WHERE site_id = :p0 AND occurred_at >= :p1 AND occurred_at <= :p2
+               ORDER BY occurred_at ASC, received_at ASC, event_id ASC""",
+            (site_id, cutoff, end.isoformat()),
+        ).fetchall()
+    if not rows:
         return pd.DataFrame()
-    df = pd.DataFrame(records)
-    df["occurred_at_dt"] = pd.to_datetime(df["occurred_at"], errors="coerce", utc=True)
-    return df.dropna(subset=["occurred_at_dt"]).sort_values("occurred_at_dt").reset_index(drop=True)
+    df = pd.DataFrame([dict(r) for r in rows])
+    df["occurred_at_dt"] = pd.to_datetime(
+        df["occurred_at"], errors="coerce", utc=True, format="mixed"
+    )
+    return (
+        df.dropna(subset=["occurred_at_dt"])
+        .sort_values("occurred_at_dt", kind="stable")
+        .reset_index(drop=True)
+    )
 
 
-def _finalize_flood_slice(sub: pd.DataFrame, console: str, peak_rate: int, is_active: bool = False) -> dict[str, Any]:
-    tag_counts = sub["tag_name"].value_counts()
-    repeated = int((tag_counts[tag_counts > 1] - 1).sum())
-    sev_counts = Counter(sub["priority"].fillna("MEDIUM").str.upper().tolist())
-    duration_min = max((sub["occurred_at_dt"].iloc[-1] - sub["occurred_at_dt"].iloc[0]).total_seconds() / 60.0, 0.0)
-    return {
-        "console_id": str(console),
-        "start_time": sub["occurred_at_dt"].iloc[0].isoformat(),
-        "end_time": sub["occurred_at_dt"].iloc[-1].isoformat(),
-        "duration_minutes": round(duration_min, 2),
-        "alarm_count": int(len(sub)),
-        "peak_10m_rate": int(peak_rate),
-        "affected_assets": sorted(sub["asset_id"].dropna().unique().tolist()),
-        "repeated_alarm_contribution_pct": round((repeated / max(len(sub), 1)) * 100.0, 1),
-        "severity_distribution": dict(sev_counts),
-        "operator_workload_alarms_per_min": round(len(sub) / max(duration_min, 1.0), 2),
-        "is_active": is_active,
-    }
+def activations(df):
+    return df[df.state == "ACTIVE"].copy() if "state" in df else df.copy()
+
+
+def policies(site):
+    with get_conn() as db:
+        return {
+            r["console_id"]: (r["entry"], r["exit_count"])
+            for r in db.execute("SELECT * FROM policies WHERE site_id=:p0", (site,))
+        }
+
+
+def rolling(times, minutes):
+    left = 0
+    width = timedelta(minutes=minutes)
+    for right, now in enumerate(times):
+        while now - times[left] > width:
+            left += 1
+        yield left, right, right - left + 1
 
 
 def compute_flood_windows(
-    df: pd.DataFrame,
-    entry_threshold: int = 10,
-    exit_threshold: int = 5,
-    *,
-    threshold_per_10m: int | None = None,
+    df, threshold_per_10m=10, exit_threshold=None, configuration=None, as_of=None
+):
+    """Closed trailing interval. Exit when count falls below exit_count even during silence."""
+    work = activations(df)
+    if work.empty:
+        return []
+    now = as_of or datetime.now(timezone.utc)
+    output = []
+    settings = configuration or {}
+    default = settings.get(
+        "*", (threshold_per_10m, exit_threshold or max(1, threshold_per_10m // 2))
+    )
+    for console, g in work.groupby(work.console_id.fillna("UNASSIGNED")):
+        entry, leave = settings.get(console, default)
+        g = g.sort_values("occurred_at_dt", kind="stable")
+        times = g.occurred_at_dt.tolist()
+        start = None
+        peak = episodes = 0
+        for left, i, count in rolling(times, 10):
+            if start is None and count >= entry:
+                start = i
+                first = left
+                peak = 0
+            if start is None:
+                continue
+            peak = max(peak, count)
+            expires = times[i - leave + 1] + timedelta(minutes=10)
+            if i + 1 < len(times) and times[i + 1] <= expires:
+                continue
+            ongoing = expires >= now
+            end = min(expires, now)
+            window = g.iloc[first : i + 1]
+            episodes += 1
+            output.append(
+                dict(
+                    console_id=str(console),
+                    start_time=times[start].isoformat(),
+                    window_start=times[first].isoformat(),
+                    end_time=end.isoformat(),
+                    active=ongoing,
+                    duration_minutes=round(
+                        max(0, (end - times[start]).total_seconds()) / 60, 2
+                    ),
+                    alarm_count=len(window),
+                    peak_10m_rate=peak,
+                    entry=entry,
+                    exit_count=leave,
+                    episode=episodes,
+                    affected_tags=sorted(window.tag_name.unique().tolist()),
+                    affected_assets=sorted(window.asset_id.dropna().unique().tolist()),
+                    priorities=dict(Counter(window.priority.fillna("MEDIUM")))
+                    if "priority" in window
+                    else {},
+                    repeated_alarm_contribution_pct=round(
+                        100 * (1 - window.tag_name.nunique() / len(window)), 1
+                    ),
+                )
+            )
+            start = None
+    return sorted(output, key=lambda f: f["start_time"], reverse=True)
+
+
+def site_floods(df, site):
+    return compute_flood_windows(df, configuration=policies(site))
+
+
+def compute_chattering_tags(
+    df: pd.DataFrame, min_repeats_30m: int = 2
 ) -> list[dict[str, Any]]:
-    """O(n) ISA-18.2 per-console rolling 10-minute alarm flood detection with entry/exit hysteresis."""
-    if threshold_per_10m is not None:
-        entry_threshold = threshold_per_10m
-        exit_threshold = min(exit_threshold, max(1, entry_threshold // 2))
+    """Identify tags exhibiting >= min_repeats_30m repetitions after the first occurrence within any 30-minute window."""
     if df.empty:
         return []
-
-    work = df.copy()
-    work["console"] = work["console_id"].fillna("UNASSIGNED_CONSOLE")
-    floods: list[dict[str, Any]] = []
-    window = timedelta(minutes=10)
-
-    for console, group in work.groupby("console"):
-        g = group.sort_values("occurred_at_dt").reset_index(drop=True)
-        times = g["occurred_at_dt"].tolist()
-        in_flood = False
-        start_idx = 0
-        peak_rate = 0
-
-        for right, left, count_10m in rolling_window_counts(times, window):
-            if count_10m >= entry_threshold:
-                if not in_flood:
-                    in_flood = True
-                    start_idx = left
-                    peak_rate = count_10m
-                else:
-                    peak_rate = max(peak_rate, count_10m)
-            elif in_flood and count_10m < exit_threshold:
-                floods.append(_finalize_flood_slice(g.iloc[start_idx : right + 1], str(console), peak_rate, is_active=False))
-                in_flood = False
-                peak_rate = 0
-
-        if in_flood:
-            floods.append(_finalize_flood_slice(g.iloc[start_idx:], str(console), peak_rate, is_active=True))
-
-    return floods
-
-
-def compute_chattering_tags(df: pd.DataFrame, min_repeats_30m: int = 3) -> list[dict[str, Any]]:
-    """Standardized chattering definition: >= min_repeats_30m occurrences within any 30-min rolling window.
-    Initial occurrence does NOT count as a repeat (repeated_occurrences = total_events - 1).
-    """
-    if df.empty:
-        return []
+    df = activations(df)
     chattering: list[dict[str, Any]] = []
-    window = timedelta(minutes=30)
     for tag, grp in df.groupby("tag_name"):
-        g = grp.sort_values("occurred_at_dt")
+        g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
-        max_30m = 0
-        for _, _, cnt in rolling_window_counts(times, window):
-            if cnt > max_30m:
-                max_30m = cnt
+        max_30m = max(count for _, _, count in rolling(times, 30)) - 1
         if max_30m >= min_repeats_30m:
             intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
-            total_events = int(len(g))
             chattering.append(
                 {
                     "tag_name": str(tag),
-                    "asset_id": str(g["asset_id"].dropna().iloc[-1]) if not g["asset_id"].dropna().empty else None,
-                    "console_id": str(g["console_id"].dropna().iloc[-1]) if not g["console_id"].dropna().empty else None,
-                    "total_events": total_events,
-                    "repeated_occurrences": max(total_events - 1, 0),
+                    "asset_id": str(g["asset_id"].dropna().iloc[-1])
+                    if not g["asset_id"].dropna().empty
+                    else None,
+                    "console_id": str(g["console_id"].dropna().iloc[-1])
+                    if not g["console_id"].dropna().empty
+                    else None,
+                    "total_events": int(len(g)),
                     "peak_30m_repeats": int(max_30m),
-                    "avg_interval_minutes": round(float(intervals.mean()), 2) if not intervals.empty else 0.0,
-                    "chattering_classification": "SEVERE_CHATTER" if max_30m >= min_repeats_30m * 2 else "CHATTERING",
+                    "avg_interval_minutes": round(float(intervals.mean()), 2)
+                    if not intervals.empty
+                    else 0.0,
                 }
             )
     return sorted(chattering, key=lambda x: x["peak_30m_repeats"], reverse=True)
 
 
-def compute_plant_risk_score(
-    *,
-    active_critical: int,
-    active_high: int,
-    flood_count: int,
-    chattering_count: int,
-    open_incidents: int,
-    critical_asset_alarms: int,
-) -> dict[str, Any]:
-    """Configurable operational exposure index (0-100). Not a validated probability of plant failure."""
-    factors = [
-        {"factor": "Active Critical Alarms", "count": active_critical, "weight": 8, "contribution": min(32, active_critical * 8)},
-        {"factor": "Active High Alarms", "count": active_high, "weight": 3, "contribution": min(18, active_high * 3)},
-        {"factor": "Alarm Flood Windows", "count": flood_count, "weight": 15, "contribution": min(25, flood_count * 15)},
-        {"factor": "Chattering Tags", "count": chattering_count, "weight": 5, "contribution": min(15, chattering_count * 5)},
-        {"factor": "Open Incidents", "count": open_incidents, "weight": 5, "contribution": min(10, open_incidents * 5)},
-        {"factor": "Critical Asset Involvement", "count": critical_asset_alarms, "weight": 1, "contribution": min(10, critical_asset_alarms)},
-    ]
-    score = int(min(100, sum(f["contribution"] for f in factors)))
-    if score >= 75:
-        level = "CRITICAL"
-    elif score >= 45:
-        level = "ELEVATED"
-    elif score >= 20:
-        level = "MODERATE"
-    else:
-        level = "LOW"
-    return {
-        "risk_score": score,
-        "risk_level": level,
-        "contributing_factors": factors,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "explanation": (
-            "Operational alarm-load and exposure index computed from active high-priority alarms, "
-            "flood windows, chattering frequency, critical-asset involvement, and open incidents. "
-            "This is an operational workload indicator, not a validated probability of equipment failure."
-        ),
+def unresolved_alarms(site):
+    """Activation state carries across shift boundaries, independent of acknowledgement."""
+    with get_conn() as conn:
+        return [
+            dict(r)
+            for r in conn.execute(
+                """SELECT asset_id,tag_name,priority,message,occurred_at,acknowledged_at
+            FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY tag_name ORDER BY occurred_at DESC,received_at DESC,event_id DESC) AS rn
+            FROM alarm_events WHERE site_id=:p0 AND state IN ('ACTIVE','CLEARED') AND occurred_at<=:p1) a
+            WHERE rn=1 AND state='ACTIVE' ORDER BY occurred_at DESC""",
+                (site, datetime.now(timezone.utc).isoformat()),
+            )
+        ]
+
+
+def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
+    df = _load_events_df(site_id, hours=hours)
+    with get_conn() as conn:
+        open_incidents = conn.execute(
+            "SELECT COUNT(*) AS n FROM incidents WHERE site_id = :p0 AND status != 'CLOSED'",
+            (site_id,),
+        ).fetchone()["n"]
+        site_row = conn.execute(
+            "SELECT environment FROM sites WHERE site_id = :p0", (site_id,)
+        ).fetchone()
+        env = site_row["environment"] if site_row else "SIMULATION"
+
+        prev = conn.execute(
+            "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE'",
+            (
+                site_id,
+                (datetime.now(timezone.utc) - timedelta(hours=hours * 2)).isoformat(),
+                (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
+            ),
+        ).fetchone()["n"]
+    active = unresolved_alarms(site_id)
+    active_df = pd.DataFrame(active, columns=["asset_id", "priority"])
+    if df.empty:
+        df = pd.DataFrame(columns=["console_id", "state", "priority", "tag_name"])
+        df["occurred_at_dt"] = pd.Series(dtype="datetime64[ns, UTC]")
+    df = activations(df)
+    active_count = int(len(active_df))
+
+    floods = site_floods(df, site_id)
+    chattering = compute_chattering_tags(df, min_repeats_30m=2)
+
+    prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper())
+    total_ev = max(len(df), 1)
+    prio_dist = {
+        k: {"count": int(v), "pct": round((v / total_ev) * 100.0, 1)}
+        for k, v in prio_counts.items()
     }
 
-
-def get_overview_metrics(site_id: str = "sagd-demo-01", hours: int = 24) -> dict[str, Any]:
-    with session_scope() as db:
-        cfg = _site_thresholds(db, site_id)
-        df = _load_events_df(site_id=site_id, hours=hours, db=db)
-        open_incidents = (
-            db.execute(
-                select(func.count())
-                .select_from(Incident)
-                .where(Incident.site_id == site_id, Incident.status != "CLOSED")
-            ).scalar()
-            or 0
-        )
-        critical_assets = set(
-            db.execute(select(Asset.asset_id).where(Asset.site_id == site_id, Asset.criticality == "CRITICAL")).scalars().all()
-        )
-
-    floods = compute_flood_windows(df, entry_threshold=cfg["flood_entry_threshold"], exit_threshold=cfg["flood_exit_threshold"])
-    chattering = compute_chattering_tags(df, min_repeats_30m=cfg["chattering_min_repeats_30m"])
-
-    if df.empty:
-        risk = compute_plant_risk_score(
-            active_critical=0, active_high=0, flood_count=0, chattering_count=0, open_incidents=int(open_incidents), critical_asset_alarms=0
-        )
-        return {
-            "site_id": site_id,
-            "environment": cfg["environment"],
-            "window_hours": hours,
-            "last_updated": datetime.now(timezone.utc).isoformat(),
-            "kpis": {
-                "total_events": 0,
-                "active_alarms": 0,
-                "critical_alarms": 0,
-                "flood_windows": 0,
-                "chattering_tags": 0,
-                "open_incidents": int(open_incidents),
-                "plant_risk_score": risk["risk_score"],
-            },
-            "risk_assessment": risk,
-            "priority_distribution": {},
-            "console_workload": [],
-            "hourly_timeline": [],
-            "top_bad_actors": [],
-        }
-
-    active_df = df[df["state"] == "ACTIVE"]
-    prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper().tolist())
-    active_critical = int((active_df["priority"].fillna("").str.upper() == "CRITICAL").sum())
-    active_high = int((active_df["priority"].fillna("").str.upper() == "HIGH").sum())
-    critical_asset_alarms = int(active_df["asset_id"].isin(critical_assets).sum()) if critical_assets else 0
-
+    # Hourly timeline
     df["hour_bucket"] = df["occurred_at_dt"].dt.floor("h")
     timeline = []
-    for hour, group in df.groupby("hour_bucket", sort=True):
-        priority_counts = group["priority"].fillna("MEDIUM").str.upper().value_counts()
+    for hour, grp in df.groupby("hour_bucket", sort=True):
+        p_grp = grp["priority"].fillna("MEDIUM").str.upper().value_counts().to_dict()
         timeline.append(
             {
                 "time": hour.isoformat(),
-                "total": int(len(group)),
-                "high": int(priority_counts.get("HIGH", 0) + priority_counts.get("CRITICAL", 0)),
-                "medium": int(priority_counts.get("MEDIUM", 0)),
-                "low": int(priority_counts.get("LOW", 0)),
+                "total": int(len(grp)),
+                "high": int(p_grp.get("HIGH", 0) + p_grp.get("CRITICAL", 0)),
+                "medium": int(p_grp.get("MEDIUM", 0)),
+                "low": int(p_grp.get("LOW", 0)),
             }
         )
 
-    console_workload = [
-        {"console_id": str(cid), "alarms": int(cnt)}
-        for cid, cnt in df["console_id"].fillna("UNASSIGNED").value_counts().items()
-    ]
-    bad_actors = get_bad_actors(site_id=site_id, hours=hours)[:5]
+    # Console workload
+    console_workload = []
+    for console, grp in df.groupby(df["console_id"].fillna("UNASSIGNED")):
+        rate_hr = round(len(grp) / max(hours, 1), 2)
+        console_workload.append(
+            {
+                "console_id": str(console),
+                "total_alarms": int(len(grp)),
+                "alarms_per_hour": rate_hr,
+                "isa18_status": "OVERLOADED"
+                if rate_hr > 12
+                else ("ELEVATED" if rate_hr > 6 else "MANAGEABLE"),
+            }
+        )
 
-    risk = compute_plant_risk_score(
-        active_critical=active_critical,
-        active_high=active_high,
-        flood_count=len(floods),
-        chattering_count=len(chattering),
+    high_active = int(
+        (active_df["priority"].fillna("").str.upper().isin(["HIGH", "CRITICAL"])).sum()
+    )
+    with get_conn() as db:
+        critical = {
+            r["asset_id"]
+            for r in db.execute(
+                "SELECT asset_id FROM assets WHERE site_id=:p0 AND criticality IN ('HIGH','CRITICAL')",
+                (site_id,),
+            )
+        }
+    factors = dict(
+        high_active=high_active,
+        peak_excess=sum(1 + f["peak_10m_rate"] - f["entry"] for f in floods),
+        chattering=len(chattering),
+        critical_assets=len(set(active_df.asset_id) & critical),
         open_incidents=int(open_incidents),
-        critical_asset_alarms=critical_asset_alarms,
+        repeat_floods=sum(f["episode"] > 1 for f in floods),
+    )
+    import os
+
+    contributions = {
+        k: v * int(os.getenv("RISK_" + k.upper(), w))
+        for (k, v), w in zip(factors.items(), [10, 4, 6, 8, 5, 4])
+    }
+    risk_score = min(100, sum(contributions.values()))
+    risk_level = (
+        "Elevated"
+        if risk_score >= 60
+        else ("Moderate" if risk_score >= 30 else "Nominal")
     )
 
     return {
         "site_id": site_id,
-        "environment": cfg["environment"],
-        "window_hours": hours,
+        "environment": env,
         "last_updated": datetime.now(timezone.utc).isoformat(),
         "kpis": {
-            "total_events": int(len(df)),
-            "active_alarms": int(len(active_df)),
-            "critical_alarms": int(prio_counts.get("CRITICAL", 0)),
-            "flood_windows": len(floods),
-            "chattering_tags": len(chattering),
+            "active_alarms": active_count,
+            "critical_alarms": int((active_df.priority == "CRITICAL").sum()),
+            "flood_windows": int(len(floods)),
+            "chattering_tags": int(len(chattering)),
             "open_incidents": int(open_incidents),
-            "plant_risk_score": risk["risk_score"],
         },
-        "risk_assessment": risk,
-        "priority_distribution": dict(prio_counts),
+        "priority_distribution": prio_dist,
+        "timeline": timeline,
         "console_workload": console_workload,
-        "hourly_timeline": timeline,
-        "top_bad_actors": bad_actors,
+        "plant_risk_score": int(risk_score),
+        "risk_contributions": contributions,
+        "previous_activations": prev,
+        "activations": len(df),
+        "risk_explanation": "Configurable workload points capped at 100. No failure probability is implied.",
+        "plant_risk_level": risk_level
+        if len(df) or active or open_incidents
+        else "No observations",
+        "is_simulation": env == "SIMULATION",
     }
 
 
-def get_bad_actors(site_id: str = "sagd-demo-01", hours: int = 24) -> list[dict[str, Any]]:
-    df = _load_events_df(site_id=site_id, hours=hours)
+def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
+    df = _load_events_df(site_id, hours=hours)
     if df.empty:
         return []
+    end = datetime.now(timezone.utc)
+    with get_conn() as db:
+        previous = {
+            r["tag_name"]: r["n"]
+            for r in db.execute(
+                "SELECT tag_name,COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE' GROUP BY tag_name",
+                (
+                    site_id,
+                    (end - timedelta(hours=2 * hours)).isoformat(),
+                    (end - timedelta(hours=hours)).isoformat(),
+                ),
+            )
+        }
+        changes = {}
+        import json
+
+        for r in db.execute(
+            "SELECT tag_name,revision_history FROM rationalization_requests WHERE site_id=:p0 AND status='IMPLEMENTED_MANUALLY'",
+            (site_id,),
+        ):
+            for revision in json.loads(r["revision_history"] or "[]"):
+                if revision.get("action") == "IMPLEMENTED_MANUALLY":
+                    timestamp = pd.to_datetime(revision["timestamp"], utc=True)
+                    changes[r["tag_name"]] = max(
+                        timestamp, changes.get(r["tag_name"], timestamp)
+                    )
+    observed = {}
+    for name, g in df.groupby("tag_name"):
+        start = None
+        minutes = 0
+        complete = False
+        for r in g.itertuples():
+            if r.state == "ACTIVE" and start is None:
+                start = r.occurred_at_dt
+            if r.state == "CLEARED" and start is not None:
+                minutes += (r.occurred_at_dt - start).total_seconds() / 60
+                start = None
+                complete = True
+        observed[name] = round(minutes, 2) if complete else None
+    df = activations(df)
     total = len(df)
+    floods = site_floods(df, site_id)
+    flood_tags = {tag for f in floods for tag in f["affected_tags"]}
+
     actors = []
     for tag, grp in df.groupby("tag_name"):
-        g = grp.sort_values("occurred_at_dt")
+        g = grp.sort_values("occurred_at_dt", kind="stable")
         intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
-        occurrences = int(len(g))
-        repeats = max(occurrences - 1, 0)
-        prio_dist = dict(Counter(g["priority"].fillna("MEDIUM").str.upper().tolist()))
-        active_span_min = max((g["occurred_at_dt"].iloc[-1] - g["occurred_at_dt"].iloc[0]).total_seconds() / 60.0, 0.0)
+        asset_id = (
+            str(g["asset_id"].dropna().iloc[-1])
+            if not g["asset_id"].dropna().empty
+            else None
+        )
+        count = int(len(g))
         actors.append(
             {
                 "tag_name": str(tag),
-                "asset_id": str(g["asset_id"].dropna().iloc[-1]) if not g["asset_id"].dropna().empty else None,
-                "console_id": str(g["console_id"].dropna().iloc[-1]) if not g["console_id"].dropna().empty else None,
-                "occurrences": occurrences,
-                "repeated_occurrences": repeats,
-                "repeat_ratio": round(repeats / max(occurrences, 1), 3),
-                "volume_pct": round((occurrences / total) * 100.0, 1),
-                "priority_distribution": prio_dist,
-                "active_span_minutes": round(active_span_min, 2),
-                "avg_interval_minutes": round(float(intervals.mean()), 2) if not intervals.empty else 0.0,
+                "asset_id": asset_id,
+                "console_id": str(g["console_id"].dropna().iloc[-1])
+                if not g["console_id"].dropna().empty
+                else None,
+                "alarm_type": str(g["alarm_type"].iloc[-1]),
+                "occurrences": count,
+                "repeats": count - 1,
+                "repeat_ratio": round((count - 1) / count, 3),
+                "priorities": dict(Counter(g.priority)),
+                "volume_pct": round((count / total) * 100.0, 1),
+                "recurrence_rate_per_hour": round(count / max(hours, 1), 2),
+                "avg_recurrence_interval_min": round(float(intervals.mean()), 2)
+                if not intervals.empty
+                else 0.0,
+                "flood_contributor": tag in flood_tags,
+                "previous": previous.get(tag, 0),
+                "closed_minutes": observed[tag],
+                "since_implementation": int((g.occurred_at_dt > changes[tag]).sum())
+                if tag in changes
+                else None,
+                "high_priority_count": int(
+                    g["priority"]
+                    .fillna("")
+                    .str.upper()
+                    .isin(["HIGH", "CRITICAL"])
+                    .sum()
+                ),
             }
         )
     actors.sort(key=lambda x: x["occurrences"], reverse=True)
     cum = 0.0
     for a in actors:
-        cum = round(min(100.0, cum + a["volume_pct"]), 1)
-        a["cumulative_pct"] = cum
-    return actors[:20]
+        cum += a["occurrences"]
+        a["cumulative_pct"] = round(100 * cum / total, 1)
+    return actors
 
 
-def run_what_if_simulation(
-    site_id: str = "sagd-demo-01",
-    suppress_chattering_window_minutes: int = 5,
-    min_on_delay_seconds: int = 10,
-    exclude_tags: list[str] | None = None,
-    group_by_asset: bool = False,
-    response_strategy: str = "STANDARD",
-    hours: int = 24,
+def simulate_what_if(
+    site_id: str,
+    suppress_chattering_window_minutes: int,
+    min_on_delay_seconds: int,
+    exclude_tags: list[str],
+    hours: int,
+    group_seconds=0,
+    baseline_seconds=None,
+    proposed_seconds=None,
+    end=None,
 ) -> dict[str, Any]:
-    df = _load_events_df(site_id=site_id, hours=hours)
+    end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    df = _load_events_df(site_id, hours=hours, end=end)
     if df.empty:
         return {
-            "is_simulated": True,
-            "site_id": site_id,
+            "is_simulation": True,
+            "events_suppressed": 0,
+            "disclaimer": "SIMULATION ONLY — Not an actual operational outcome.",
             "baseline_events": 0,
             "simulated_events": 0,
             "reduction_pct": 0.0,
-            "baseline_floods": 0,
-            "simulated_floods": 0,
-            "assumptions": ["No events recorded in the selected window."],
         }
 
-    excluded = set(exclude_tags or [])
-    sim = df[~df["tag_name"].isin(excluded)].copy()
+    # An on-delay only excludes activations with an observed, prompt clear.
+    clear = df.occurred_at_dt.where(df.state == "CLEARED").groupby(df.tag_name).bfill()
+    short = (clear - df.occurred_at_dt).dt.total_seconds() < min_on_delay_seconds
+    df = activations(df)
+    baseline_count = int(len(df))
+    sim_df = df[~df["tag_name"].isin(exclude_tags) & ~short.loc[df.index]].copy()
 
-    if response_strategy == "SUPPRESS_LOW":
-        sim = sim[sim["priority"].fillna("MEDIUM").str.upper() != "LOW"]
-
-    if suppress_chattering_window_minutes > 0 and not sim.empty:
+    # Simulate debounce / chattering suppression window per tag
+    if suppress_chattering_window_minutes > 0:
         kept_indices = []
         last_seen: dict[str, pd.Timestamp] = {}
-        for idx, row in sim.iterrows():
-            key = str(row["asset_id"] or row["tag_name"]) if group_by_asset else str(row["tag_name"])
+        window = timedelta(minutes=suppress_chattering_window_minutes)
+        for idx, row in sim_df.iterrows():
+            tag = str(row["tag_name"])
             ts = row["occurred_at_dt"]
-            prev = last_seen.get(key)
-            if prev is None or (ts - prev).total_seconds() >= suppress_chattering_window_minutes * 60:
+            if tag not in last_seen or (ts - last_seen[tag]) >= window:
                 kept_indices.append(idx)
-                last_seen[key] = ts
-        sim = sim.loc[kept_indices]
+                last_seen[tag] = ts
+        sim_df = sim_df.loc[kept_indices]
 
-    if min_on_delay_seconds >= 10 and not sim.empty:
-        # Simulate transient spike suppression for momentary active/clear pairs shorter than min_on_delay_seconds
-        sim = sim.reset_index(drop=True)
-
-    baseline_floods = compute_flood_windows(df)
-    simulated_floods = compute_flood_windows(sim)
-    baseline_count = int(len(df))
-    sim_count = int(len(sim))
-    reduction_pct = round(((baseline_count - sim_count) / max(baseline_count, 1)) * 100.0, 1)
-
+    before_group = len(sim_df)
+    if group_seconds:
+        # Preserve priority boundaries and unassigned assets. Count the first annunciation of each group.
+        group_starts = {}
+        keep = []
+        for r in sim_df.itertuples():
+            key = (r.console_id, r.asset_id, r.priority)
+            if (
+                not r.asset_id
+                or not r.console_id
+                or key not in group_starts
+                or (r.occurred_at_dt - group_starts[key]).total_seconds()
+                >= group_seconds
+            ):
+                keep.append(r.Index)
+                group_starts[key] = r.occurred_at_dt
+        sim_df = sim_df.loc[keep]
+    config = policies(site_id)
+    before = compute_flood_windows(df, configuration=config, as_of=end)
+    after = compute_flood_windows(sim_df, configuration=config, as_of=end)
+    sim_count = int(len(sim_df))
+    reduction = round(
+        ((baseline_count - sim_count) / max(baseline_count, 1)) * 100.0, 1
+    )
     return {
-        "is_simulated": True,
-        "disclaimer": "SIMULATION ONLY: No live plant alarm configuration or suppression rules were modified.",
-        "site_id": site_id,
-        "window_hours": hours,
-        "parameters": {
-            "suppress_chattering_window_minutes": suppress_chattering_window_minutes,
-            "min_on_delay_seconds": min_on_delay_seconds,
-            "exclude_tags": sorted(excluded),
-            "group_by_asset": group_by_asset,
-            "response_strategy": response_strategy,
-        },
+        "is_simulation": True,
+        "disclaimer": "SIMULATION ONLY — Estimated impact under proposed alarm-rationalization rules; not an actual plant outcome.",
         "baseline_events": baseline_count,
         "simulated_events": sim_count,
-        "events_reduced": baseline_count - sim_count,
-        "reduction_pct": reduction_pct,
-        "baseline_floods": len(baseline_floods),
-        "simulated_floods": len(simulated_floods),
-        "simulated_priority_distribution": dict(Counter(sim["priority"].fillna("MEDIUM").str.upper().tolist())) if not sim.empty else {},
-        "assumptions": [
-            f"De-duplicates same-{'asset' if group_by_asset else 'tag'} repeats within {suppress_chattering_window_minutes}m.",
-            f"Excludes tags: {', '.join(sorted(excluded)) or 'None'}.",
-            f"Response strategy: {response_strategy}.",
-        ],
+        "events_suppressed": baseline_count - sim_count,
+        "grouped": before_group - sim_count,
+        "handling_minutes_before": round(baseline_count * baseline_seconds / 60, 2)
+        if baseline_seconds
+        else None,
+        "handling_minutes_after": round(sim_count * proposed_seconds / 60, 2)
+        if proposed_seconds
+        else None,
+        "period_end": end.isoformat(),
+        "reduction_pct": reduction,
+        "priorities_before": dict(Counter(df.priority)),
+        "priorities_after": dict(Counter(sim_df.priority)),
+        "repeat_reduction": baseline_count
+        - df.tag_name.nunique()
+        - sim_count
+        + sim_df.tag_name.nunique(),
+        "minutes_before": sum(f["duration_minutes"] for f in before),
+        "minutes_after": sum(f["duration_minutes"] for f in after),
+        "baseline_floods": len(before),
+        "simulated_floods": len(after),
     }
 
 
-def generate_shift_report(site_id: str = "sagd-demo-01", shift_name: str = "Day Shift (06:00-14:00)", hours: int = 8) -> dict[str, Any]:
+def build_shift_report(
+    site_id: str, shift_name: str = "Day Shift (06:00-14:00)", hours: int = 8
+) -> dict[str, Any]:
     overview = get_overview_metrics(site_id=site_id, hours=hours)
-    df = _load_events_df(site_id=site_id, hours=hours)
-    critical_unresolved = (
-        df[(df["state"] == "ACTIVE") & (df["priority"].fillna("").str.upper() == "CRITICAL")][
-            ["tag_name", "asset_id", "message", "occurred_at"]
-        ]
-        .head(10)
-        .to_dict(orient="records")
-        if not df.empty
-        else []
-    )
-    for row in critical_unresolved:
-        if hasattr(row.get("occurred_at"), "isoformat"):
-            row["occurred_at"] = row["occurred_at"].isoformat()
+    df = _load_events_df(site_id, hours=hours)
+    bad_actors = get_bad_actors(site_id=site_id, hours=hours)[:5]
+    floods = site_floods(df, site_id)
 
-    with session_scope() as db:
-        incidents = (
-            db.execute(select(Incident).where(Incident.site_id == site_id).order_by(Incident.created_at.desc()).limit(10))
-            .scalars()
-            .all()
-        )
-        pending_rat = (
-            db.execute(
-                select(RationalizationRequest).where(
-                    RationalizationRequest.site_id == site_id,
-                    RationalizationRequest.status == "PENDING_REVIEW",
-                )
-            )
-            .scalars()
-            .all()
-        )
-        active_investigations = (
-            db.execute(
-                select(Investigation)
-                .where(Investigation.site_id == site_id)
-                .order_by(Investigation.created_at.desc())
-                .limit(5)
-            )
-            .scalars()
-            .all()
-        )
-        inc_items = [
-            {"incident_id": i.incident_id, "title": i.title, "severity": i.severity, "status": i.status, "asset_id": i.asset_id}
-            for i in incidents
+    with get_conn() as conn:
+        incidents = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT incident_id, title, severity, status, asset_id, assigned_to, created_at FROM incidents WHERE site_id = :p0 AND status!='CLOSED' ORDER BY created_at DESC LIMIT 10",
+                (site_id,),
+            ).fetchall()
         ]
-        rat_items = [
-            {"request_id": r.request_id, "tag_name": r.tag_name, "proposed_priority": r.proposed_priority}
-            for r in pending_rat
-        ]
-        inv_items = [
-            {"investigation_id": v.investigation_id, "question": v.question, "confidence": v.confidence}
-            for v in active_investigations
+        investigations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT investigation_id, question, answer, confidence, created_at FROM investigations WHERE site_id = :p0 ORDER BY created_at DESC LIMIT 5",
+                (site_id,),
+            ).fetchall()
         ]
 
-    recommendations = []
-    if critical_unresolved:
-        recommendations.append(f"Review {len(critical_unresolved)} unresolved CRITICAL alarm(s) before shift sign-off.")
-    if overview["top_bad_actors"]:
-        top = overview["top_bad_actors"][0]
-        recommendations.append(f"Investigate top bad actor {top['tag_name']} ({top['occurrences']} occurrences).")
-    if rat_items:
-        recommendations.append(f"Review {len(rat_items)} pending alarm rationalization request(s).")
-    if not recommendations:
-        recommendations.append("No anomalous alarm bursts observed; continue standard console monitoring.")
+    unresolved = unresolved_alarms(site_id)
+    major_events = []
+    if not df.empty:
+        major_events = (
+            df[df["priority"].fillna("").str.upper().isin(["HIGH", "CRITICAL"])][
+                ["tag_name", "asset_id", "state", "priority", "message", "occurred_at"]
+            ]
+            .tail(15)
+            .to_dict(orient="records")
+        )
 
+    now = datetime.now(timezone.utc)
     return {
         "site_id": site_id,
         "shift_name": shift_name,
-        "window_hours": hours,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "period_start": (now - timedelta(hours=hours)).isoformat(),
+        "period_end": now.isoformat(),
+        "environment": overview["environment"],
         "kpis": overview["kpis"],
-        "risk_assessment": overview["risk_assessment"],
-        "top_bad_actors": overview["top_bad_actors"],
-        "critical_unresolved_alarms": critical_unresolved,
-        "console_workload": overview["console_workload"],
-        "recent_incidents": inc_items,
-        "pending_rationalizations": rat_items,
-        "recent_investigations": inv_items,
-        "recommended_actions": recommendations,
+        "workload": overview["console_workload"],
+        "chattering": compute_chattering_tags(df),
+        "major_alarm_events": major_events,
+        "unresolved_alarms": unresolved,
+        "review_actions": [
+            {
+                "task": "Review unresolved critical alarms with the outgoing operator",
+                "count": sum(r["priority"] == "CRITICAL" for r in unresolved),
+            },
+            {
+                "task": "Review active flood episodes by console",
+                "count": sum(f["active"] for f in floods),
+            },
+            {
+                "task": "Confirm ownership of listed open incidents",
+                "count": len(incidents),
+            },
+        ],
+        "repeated_tags": bad_actors,
+        "flood_periods": floods,
+        "incidents_requiring_followup": incidents,
+        "ai_investigation_summaries": investigations,
     }

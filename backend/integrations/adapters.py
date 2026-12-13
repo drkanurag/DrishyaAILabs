@@ -26,20 +26,58 @@ class SimulationAdapter:
     mode = "SIMULATION"
 
     _TEMPLATES = [
-        ("PI-204A", "P-204", "CONSOLE-EVAP", "Pressure", "HIGH", "Pump P-204 discharge pressure high (simulated)"),
-        ("TI-303", "HX-03", "CONSOLE-EVAP", "Temperature", "MEDIUM", "Heat Exchanger HX-03 outlet temperature high (simulated)"),
-        ("FIC-207", "V-110", "CONSOLE-SEP", "Flow", "LOW", "Control Valve V-110 flow deviation (simulated)"),
-        ("LI-301", "T-301", "CONSOLE-SEP", "Level", "MEDIUM", "Surge Tank T-301 level high (simulated)"),
-        ("PI-102", "B-102", "CONSOLE-UTIL", "Pressure", "HIGH", "Boiler B-102 steam header pressure high (simulated)"),
+        (
+            "PI-204A",
+            "P-204",
+            "CONSOLE-EVAP",
+            "Pressure",
+            "HIGH",
+            "Pump P-204 discharge pressure high (simulated)",
+        ),
+        (
+            "TI-303",
+            "HX-03",
+            "CONSOLE-EVAP",
+            "Temperature",
+            "MEDIUM",
+            "Heat Exchanger HX-03 outlet temperature high (simulated)",
+        ),
+        (
+            "FIC-207",
+            "V-110",
+            "CONSOLE-SEP",
+            "Flow",
+            "LOW",
+            "Control Valve V-110 flow deviation (simulated)",
+        ),
+        (
+            "LI-301",
+            "T-301",
+            "CONSOLE-SEP",
+            "Level",
+            "MEDIUM",
+            "Surge Tank T-301 level high (simulated)",
+        ),
+        (
+            "PI-102",
+            "B-102",
+            "CONSOLE-UTIL",
+            "Pressure",
+            "HIGH",
+            "Boiler B-102 steam header pressure high (simulated)",
+        ),
     ]
 
     def generate_event(
         self,
-        site_id: str = "sagd-demo-01",
+        site_id: str,
         tag_override: str | None = None,
         state: str = "ACTIVE",
     ) -> AlarmEventInput:
-        chosen = self._TEMPLATES[0] if tag_override == "PI-204A" else random.choice(self._TEMPLATES)
+        chosen = next(
+            (t for t in self._TEMPLATES if t[0] == tag_override),
+            random.choice(self._TEMPLATES),
+        )
         tag, asset, console, atype, prio, msg = chosen
         return AlarmEventInput(
             source_event_id=f"sim-{uuid.uuid4().hex[:12]}",

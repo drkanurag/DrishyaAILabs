@@ -3,9 +3,7 @@
 import { BookOpen, Bot, Send, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { EvidencePanel } from "@/components/ui/StateComponents";
-import { useAuthSite } from "@/context/AuthSiteContext";
-import { api } from "@/services/api";
+import { api, environment } from "@/services/api";
 import type { InvestigationRecord } from "@/types/plant";
 
 const QUICK_PROMPTS = [
@@ -16,24 +14,26 @@ const QUICK_PROMPTS = [
 ];
 
 export default function CopilotPage() {
-  const { activeSiteId } = useAuthSite();
-  const [question, setQuestion] = useState("");
+  const [question, setQuestion] = useState(() => {
+    const asset = new URLSearchParams(location.search).get("asset");
+    return asset ? "Investigate related alarms for " + asset : "";
+  });
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState<InvestigationRecord | null>(null);
   const [history, setHistory] = useState<InvestigationRecord[]>([]);
 
   useEffect(() => {
-    api.getInvestigations(activeSiteId).then((r) => {
+    api.getInvestigations().then((r) => {
       setHistory(r.items);
       if (r.items.length > 0) setActive(r.items[0]);
-    }).catch(() => {});
-  }, [activeSiteId]);
+    });
+  }, []);
 
   const submitQuestion = async (q: string) => {
     if (!q.trim()) return;
     setLoading(true);
     try {
-      const res = await api.askCopilot(activeSiteId, q);
+      const res = await api.askCopilot(q);
       setActive(res);
       setHistory((prev) => [res, ...prev]);
       setQuestion("");
@@ -49,12 +49,41 @@ export default function CopilotPage() {
           <Bot className="w-5 h-5 text-[var(--primary)]" /> Drishya AI Copilot
         </h1>
         <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-          Evidence-backed industrial investigation · Cites approved SOPs, asset graph, and historical records · Read-only (no PLC/DCS write access)
+          Retrieval-only by default · Inspect cited records before drawing
+          conclusions
         </p>
       </div>
 
+      {active && (
+        <div className="flex gap-4 text-xs">
+          <button
+            onClick={() =>
+              navigator.clipboard.writeText(JSON.stringify(active, null, 2))
+            }
+          >
+            Copy evidence
+          </button>
+          {["USEFUL_RECOMMENDATION", "MISSING_CONTEXT"].map((v) => (
+            <button
+              key={v}
+              onClick={() =>
+                api.submitFeedback({
+                  target_type: "COPILOT",
+                  target_id: active.investigation_id,
+                  feedback_category: v,
+                })
+              }
+            >
+              {v.replaceAll("_", " ")}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
-        {QUICK_PROMPTS.map((p) => (
+        {(environment === "SIMULATION"
+          ? QUICK_PROMPTS
+          : [QUICK_PROMPTS[1]]
+        ).map((p) => (
           <button
             key={p}
             onClick={() => submitQuestion(p)}
@@ -86,7 +115,8 @@ export default function CopilotPage() {
                 disabled={loading}
                 className="px-4 py-2.5 rounded-lg bg-[var(--primary)] text-[#07111B] font-semibold text-xs inline-flex items-center gap-1.5"
               >
-                <Send className="w-3.5 h-3.5" /> {loading ? "Investigating..." : "Investigate"}
+                <Send className="w-3.5 h-3.5" />{" "}
+                {loading ? "Investigating..." : "Investigate"}
               </button>
             </form>
           </AnimatedCard>
@@ -105,16 +135,33 @@ export default function CopilotPage() {
 
               <div className="mt-5 pt-4 border-t border-[var(--border)]">
                 <h3 className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5 mb-2.5">
-                  <BookOpen className="w-3.5 h-3.5 text-[var(--primary)]" /> Cited Source Records ({active.citations.length})
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--primary)]" />{" "}
+                  Cited Source Records ({active.citations.length})
                 </h3>
-                <EvidencePanel citations={active.citations} />
+                <div className="space-y-2">
+                  {active.citations.map((c, idx) => (
+                    <div
+                      key={idx}
+                      className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+                    >
+                      <span className="font-semibold text-[var(--primary)] mr-2">
+                        [{c.source_type}] {c.reference_id}
+                      </span>
+                      <span className="text-[var(--text-secondary)]">
+                        {c.excerpt}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </AnimatedCard>
           )}
         </div>
 
         <AnimatedCard className="lg:col-span-4">
-          <h2 className="text-sm font-semibold mb-3">Investigation History ({history.length})</h2>
+          <h2 className="text-sm font-semibold mb-3">
+            Investigation History ({history.length})
+          </h2>
           <div className="space-y-2 max-h-[480px] overflow-y-auto">
             {history.map((item) => (
               <button

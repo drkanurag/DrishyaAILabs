@@ -1,3 +1,5 @@
+> Historical document from before the transformation. See the [current implementation report](IMPLEMENTATION_REPORT.md) and [architecture](ARCHITECTURE.md) for current behavior.
+
 # Alarm Intelligence system design
 
 ## Boundaries

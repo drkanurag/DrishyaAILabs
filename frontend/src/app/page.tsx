@@ -32,12 +32,12 @@ import { staggerContainer } from "@/animations/variants";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
-import { api } from "@/services/api";
+import { api, site, hours, role, environment } from "@/services/api";
 import type { AlarmEvent, BadActor, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
   CRITICAL: "#F05D70",
-  HIGH: "#F05D70",
+  HIGH: "#FF875F",
   MEDIUM: "#FFB547",
   LOW: "#18D7CB",
 };
@@ -53,9 +53,9 @@ export default function OverviewPage() {
   const loadData = useCallback(async () => {
     try {
       const [ov, ev, ba] = await Promise.all([
-        api.getOverview("sagd-demo-01", 24),
-        api.getEvents({ site_id: "sagd-demo-01", limit: 8 }),
-        api.getBadActors("sagd-demo-01", 24),
+        api.getOverview(site, hours),
+        api.getEvents({ site_id: site, hours, limit: 8 }),
+        api.getBadActors(site, hours),
       ]);
       setOverview(ov);
       setEvents(ev.items);
@@ -69,12 +69,21 @@ export default function OverviewPage() {
 
   useEffect(() => {
     loadData();
+    const refresh = () => {
+      void loadData();
+    };
+    window.addEventListener("alarm-update", refresh);
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("alarm-update", refresh);
+    };
   }, [loadData]);
 
   const handleSimulateBurst = async () => {
     setSimulating(true);
     try {
-      await api.simulateEvent("sagd-demo-01", "PI-204A", 2);
+      await api.simulateEvent(site, "PI-204A", 2);
       await loadData();
     } finally {
       setSimulating(false);
@@ -86,6 +95,12 @@ export default function OverviewPage() {
     await loadData();
   };
 
+  if (!loading && !overview)
+    return (
+      <p role="alert">
+        Overview unavailable. <button onClick={loadData}>Retry</button>
+      </p>
+    );
   if (loading || !overview) {
     return (
       <div className="space-y-6">
@@ -103,14 +118,16 @@ export default function OverviewPage() {
     );
   }
 
-  const pieData = Object.entries(overview.priority_distribution).map(([name, val]) => ({
-    name,
-    value: val.count,
-    pct: val.pct,
-    color: PRIORITY_COLORS[name] || "#36A9F5",
-  }));
+  const pieData = Object.entries(overview.priority_distribution).map(
+    ([name, val]) => ({
+      name,
+      value: val.count,
+      pct: val.pct,
+      color: PRIORITY_COLORS[name] || "#36A9F5",
+    }),
+  );
 
-  const topActor = badActors[0];
+  const topActor = badActors.find((a) => a.occurrences > 1);
 
   return (
     <div className="space-y-6">
@@ -118,19 +135,22 @@ export default function OverviewPage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-bold tracking-tight">DRISHYA PLANT INTELLIGENCE</h1>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Operations overview
+            </h1>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[rgba(34,201,138,0.14)] text-[#22C98A] border border-[rgba(34,201,138,0.3)]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#22C98A]" />
               Backend Connected ({overview.environment})
             </span>
           </div>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Intelligent industrial operations and predictive alarm management · Last updated:{" "}
-            {new Date(overview.last_updated).toLocaleTimeString()}
+            Intelligent industrial operations and predictive alarm management ·
+            Last updated: {new Date(overview.last_updated).toLocaleTimeString()}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
           <button
+            hidden={role === "operator" || environment !== "SIMULATION"}
             onClick={handleSimulateBurst}
             disabled={simulating}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[rgba(24,215,203,0.14)] text-[var(--primary)] border border-[rgba(24,215,203,0.35)] hover:bg-[rgba(24,215,203,0.22)] transition-colors disabled:opacity-50"
@@ -160,51 +180,62 @@ export default function OverviewPage() {
             <span className="flex items-center gap-1.5">
               <Bell className="w-4 h-4 text-[#F05D70]" /> Active Alarms
             </span>
-            <span className="text-[11px] text-[#F05D70]">Live State</span>
+            <span className="text-[11px] text-[#F05D70]">Current state</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.active_alarms} />
           </div>
-          <div className="text-xs text-[var(--text-secondary)] mt-1">Currently un-cleared tags</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-1">
+            Uncleared tags · {overview.kpis.critical_alarms ?? 0} critical
+          </div>
         </AnimatedCard>
 
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-[#FFB547]" /> Flood Windows
+              <Flame className="w-4 h-4 text-[#FFB547]" />{" "}
+              <Link href="/floods">Flood Windows</Link>
             </span>
-            <span className="text-[11px] text-[#FFB547]">ISA-18.2</span>
+            <span className="text-[11px] text-[#FFB547]">{hours}h window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.flood_windows} />
           </div>
-          <div className="text-xs text-[var(--text-secondary)] mt-1">Per-console 10-min peaks</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-1">
+            Per-console 10-min peaks
+          </div>
         </AnimatedCard>
 
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#18D7CB]" /> Chattering Tags
+              <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
+              <Link href="/bad-actors">Chattering Tags</Link>
             </span>
             <span className="text-[11px] text-[#18D7CB]">30m Window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.chattering_tags} />
           </div>
-          <div className="text-xs text-[var(--text-secondary)] mt-1">Tags with ≥3 repeats / 30m</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-1">
+            3 activations in 30 min · 2 repeats
+          </div>
         </AnimatedCard>
 
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" /> Open Incidents
+              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" />{" "}
+              <Link href="/incidents">Open Incidents</Link>
             </span>
             <span className="text-[11px] text-[#36A9F5]">Workflow</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.open_incidents} />
           </div>
-          <div className="text-xs text-[var(--text-secondary)] mt-1">Active operational investigations</div>
+          <div className="text-xs text-[var(--text-secondary)] mt-1">
+            Active operational investigations
+          </div>
         </AnimatedCard>
       </motion.div>
 
@@ -213,8 +244,13 @@ export default function OverviewPage() {
         <AnimatedCard className="lg:col-span-6">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-semibold">Alarm Activity Timeline (24h)</h2>
-              <p className="text-xs text-[var(--text-secondary)]">Derived from stored events ({overview.environment})</p>
+              <h2 className="text-sm font-semibold">
+                Alarm Activity Timeline ({hours}h)
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {overview.activations} activations ·{" "}
+                {overview.previous_activations} in the preceding {hours}h
+              </p>
             </div>
           </div>
           <div className="h-60">
@@ -230,8 +266,22 @@ export default function OverviewPage() {
                     <stop offset="95%" stopColor="#18D7CB" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(150,190,210,0.08)" />
-                <XAxis dataKey="time" stroke="#91A5B8" fontSize={11} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke="rgba(150,190,210,0.08)"
+                />
+                <XAxis
+                  dataKey="time"
+                  tickFormatter={(v) =>
+                    new Date(v).toLocaleString(undefined, {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                    })
+                  }
+                  stroke="#91A5B8"
+                  fontSize={11}
+                />
                 <YAxis stroke="#91A5B8" fontSize={11} />
                 <Tooltip
                   contentStyle={{
@@ -241,20 +291,49 @@ export default function OverviewPage() {
                     fontSize: 12,
                   }}
                 />
-                <Area type="monotone" dataKey="total" stroke="#18D7CB" fill="url(#gradLow)" strokeWidth={2} />
-                <Area type="monotone" dataKey="high" stroke="#F05D70" fill="url(#gradHigh)" strokeWidth={2} />
+                <Area
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
+                  type="monotone"
+                  dataKey="total"
+                  stroke="#18D7CB"
+                  fill="url(#gradLow)"
+                  strokeWidth={2}
+                />
+                <Area
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
+                  type="monotone"
+                  dataKey="high"
+                  stroke="#F05D70"
+                  fill="url(#gradHigh)"
+                  strokeWidth={2}
+                />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </AnimatedCard>
 
         <AnimatedCard className="lg:col-span-3">
-          <h2 className="text-sm font-semibold mb-1">Alarm Priority Distribution</h2>
-          <p className="text-xs text-[var(--text-secondary)] mb-3">Share across 24h events</p>
+          <h2 className="text-sm font-semibold mb-1">
+            Alarm Priority Distribution
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] mb-3">
+            Share across {hours}h events
+          </p>
           <div className="h-44">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={pieData} dataKey="value" nameKey="name" innerRadius={48} outerRadius={70} paddingAngle={3}>
+                <Pie
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
+                  data={pieData}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={48}
+                  outerRadius={70}
+                  paddingAngle={3}
+                >
                   {pieData.map((entry) => (
                     <Cell key={entry.name} fill={entry.color} />
                   ))}
@@ -272,9 +351,15 @@ export default function OverviewPage() {
           </div>
           <div className="space-y-1.5 mt-2">
             {pieData.map((d) => (
-              <div key={d.name} className="flex items-center justify-between text-xs">
+              <div
+                key={d.name}
+                className="flex items-center justify-between text-xs"
+              >
                 <span className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                  <span
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: d.color }}
+                  />
                   {d.name}
                 </span>
                 <span className="text-[var(--text-secondary)] tabular-nums">
@@ -287,22 +372,33 @@ export default function OverviewPage() {
 
         <AnimatedCard className="lg:col-span-3 flex flex-col justify-between">
           <div>
-            <h2 className="text-sm font-semibold">Plant Risk Outlook</h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">Composite alarm &amp; flood indicator</p>
+            <h2 className="text-sm font-semibold">Workload risk index</h2>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              {Object.entries(overview.risk_contributions || {})
+                .filter(([, v]) => v)
+                .map(([key, v]) => key.replaceAll("_", " ") + " +" + v)
+                .join(" · ") || "No contributing signals"}
+            </p>
           </div>
           <div className="my-4 flex flex-col items-center justify-center">
             <div className="w-32 h-32 rounded-full border-4 border-[rgba(24,215,203,0.3)] flex flex-col items-center justify-center bg-[rgba(24,215,203,0.06)]">
               <span className="text-[10px] tracking-widest text-[var(--primary)] font-semibold">
                 {overview.environment}
               </span>
-              <span className="text-3xl font-bold tabular-nums mt-0.5">{overview.plant_risk_score}</span>
-              <span className="text-xs text-[var(--text-secondary)]">/ 100</span>
+              <span className="text-3xl font-bold tabular-nums mt-0.5">
+                {overview.plant_risk_score}
+              </span>
+              <span className="text-xs text-[var(--text-secondary)]">
+                / 100
+              </span>
             </div>
           </div>
           <div className="flex items-center justify-between text-xs border-t border-[var(--border)] pt-3">
-            <span className="text-[var(--text-secondary)]">Status</span>
+            <span className="text-[var(--text-secondary)] max-w-[65%]">
+              {overview.risk_explanation || "No data"}
+            </span>
             <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547] font-semibold">
-              {overview.plant_risk_level}
+              {overview.plant_risk_level}{" "}
             </span>
           </div>
         </AnimatedCard>
@@ -314,9 +410,14 @@ export default function OverviewPage() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-sm font-semibold">Priority Alarm Queue</h2>
-              <p className="text-xs text-[var(--text-secondary)]">Most recent alarm events with operator acknowledgement</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Most recent alarm events with operator acknowledgement
+              </p>
             </div>
-            <Link href="/alarms" className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1">
+            <Link
+              href="/alarms"
+              className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1"
+            >
               View all alarms <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -333,29 +434,46 @@ export default function OverviewPage() {
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
                 {events.slice(0, 6).map((ev) => (
-                  <tr key={ev.event_id} className="hover:bg-[var(--surface-elevated)]/40">
+                  <tr
+                    key={ev.event_id}
+                    className="hover:bg-[var(--surface-elevated)]/40"
+                  >
                     <td className="py-2.5 pr-3">
                       <span
                         className="px-2 py-0.5 rounded text-[11px] font-semibold"
                         style={{
                           backgroundColor: `${PRIORITY_COLORS[(ev.priority || "MEDIUM").toUpperCase()] || "#36A9F5"}22`,
-                          color: PRIORITY_COLORS[(ev.priority || "MEDIUM").toUpperCase()] || "#36A9F5",
+                          color:
+                            PRIORITY_COLORS[
+                              (ev.priority || "MEDIUM").toUpperCase()
+                            ] || "#36A9F5",
                         }}
                       >
                         {ev.priority || "MEDIUM"}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 font-medium">
-                      {ev.tag_name} <span className="text-[var(--text-secondary)]">({ev.asset_id || "N/A"})</span>
+                      {ev.tag_name}{" "}
+                      <span className="text-[var(--text-secondary)]">
+                        ({ev.asset_id || "N/A"})
+                      </span>
                     </td>
-                    <td className="py-2.5 pr-3 text-[var(--text-secondary)] max-w-[220px] truncate">{ev.message}</td>
+                    <td className="py-2.5 pr-3 text-[var(--text-secondary)] max-w-[220px] truncate">
+                      {ev.message}
+                    </td>
                     <td className="py-2.5 pr-3">
-                      <span className={ev.state === "ACTIVE" ? "text-[#F05D70] font-medium" : "text-[#22C98A]"}>
+                      <span
+                        className={
+                          ev.state === "ACTIVE"
+                            ? "text-[#F05D70] font-medium"
+                            : "text-[#22C98A]"
+                        }
+                      >
                         {ev.state}
                       </span>
                     </td>
                     <td className="py-2.5 text-right">
-                      {ev.state === "ACTIVE" ? (
+                      {ev.state === "ACTIVE" && !ev.acknowledged_at ? (
                         <button
                           onClick={() => handleAcknowledge(ev.event_id)}
                           className="px-2.5 py-1 rounded bg-[rgba(24,215,203,0.12)] text-[var(--primary)] hover:bg-[rgba(24,215,203,0.22)] font-medium"
@@ -364,7 +482,8 @@ export default function OverviewPage() {
                         </button>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#22C98A]" /> Done
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#22C98A]" />{" "}
+                          Done
                         </span>
                       )}
                     </td>
@@ -375,12 +494,17 @@ export default function OverviewPage() {
           </div>
         </AnimatedCard>
 
-        <AnimatedCard className="lg:col-span-5 flex flex-col justify-between" glow>
+        <AnimatedCard
+          className="lg:col-span-5 flex flex-col justify-between"
+          glow
+        >
           <div>
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <Bot className="w-4 h-4 text-[var(--primary)]" />
-                <h2 className="text-sm font-semibold">AI Investigation Summary</h2>
+                <h2 className="text-sm font-semibold">
+                  Recurring alarm summary
+                </h2>
               </div>
               <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[#36A9F5]">
                 Evidence-Backed
@@ -388,20 +512,24 @@ export default function OverviewPage() {
             </div>
             <p className="text-sm leading-relaxed text-[var(--text-primary)]">
               {topActor
-                ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of 24h volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
-                : "No repeated alarm clusters detected in the current 24h window."}
+                ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of the selected period volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
+                : "No repeated alarm clusters detected in the selected window."}
             </p>
             <div className="grid grid-cols-2 gap-2.5 mt-4 text-xs">
               <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
                 <div className="text-[var(--text-secondary)]">Console Load</div>
                 <div className="font-semibold mt-0.5">
-                  {overview.console_workload[0]?.console_id || "CONSOLE-EVAP"} (
+                  {overview.console_workload[0]?.console_id || "Unavailable"} (
                   {overview.console_workload[0]?.alarms_per_hour || 0}/hr)
                 </div>
               </div>
               <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
-                <div className="text-[var(--text-secondary)]">Data Provenance</div>
-                <div className="font-semibold mt-0.5">{overview.environment}</div>
+                <div className="text-[var(--text-secondary)]">
+                  Data Provenance
+                </div>
+                <div className="font-semibold mt-0.5">
+                  {overview.environment}
+                </div>
               </div>
             </div>
           </div>
@@ -410,7 +538,8 @@ export default function OverviewPage() {
             href="/copilot"
             className="mt-5 w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-gradient-to-r from-[#18D7CB] to-[#36A9F5] text-[#07111B] font-semibold text-xs hover:opacity-95 transition-opacity"
           >
-            Investigate with Drishya AI Copilot <ArrowRight className="w-4 h-4" />
+            Investigate with Drishya AI Copilot{" "}
+            <ArrowRight className="w-4 h-4" />
           </Link>
         </AnimatedCard>
       </div>
@@ -419,15 +548,22 @@ export default function OverviewPage() {
       <AnimatedCard>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent Operational Events
+            <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent
+            Operational Events
           </h2>
-          <Link href="/replay" className="text-xs text-[var(--primary)] hover:underline">
+          <Link
+            href="/replay"
+            className="text-xs text-[var(--primary)] hover:underline"
+          >
             Open Incident Replay →
           </Link>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {events.slice(0, 3).map((ev) => (
-            <div key={ev.event_id} className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+            <div
+              key={ev.event_id}
+              className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
+            >
               <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                 <span>{new Date(ev.occurred_at).toLocaleTimeString()}</span>
                 <span className="text-[11px]">{ev.provenance}</span>
@@ -436,7 +572,9 @@ export default function OverviewPage() {
                 <AlertCircle className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
                 {ev.tag_name} — {ev.state}
               </div>
-              <div className="text-xs text-[var(--text-secondary)] mt-1 truncate">{ev.message}</div>
+              <div className="text-xs text-[var(--text-secondary)] mt-1 truncate">
+                {ev.message}
+              </div>
             </div>
           ))}
         </div>

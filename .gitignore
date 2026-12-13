@@ -30,3 +30,11 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 database/*.db
+
+.env
+.env.*
+!.env.example
+.coverage
+frontend/test-results/
+frontend/playwright-report/
+frontend/screens/
