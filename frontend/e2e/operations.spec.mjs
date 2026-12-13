@@ -181,16 +181,26 @@ test("simulation operations and review", async ({ page }) => {
   await expect(page.getByText("Test outage")).toBeVisible();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  // Check every supported width for horizontal overflow.
+  for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(base, { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(
+          () =>
+            document.documentElement.scrollWidth <=
+            document.documentElement.clientWidth,
+        ),
+      )
+      .toBe(true);
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Open menu").click();
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBeTruthy();
   await capture("mobile-overview");
   await page.getByText("Sign out", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
