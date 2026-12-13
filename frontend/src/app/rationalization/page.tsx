@@ -186,10 +186,31 @@ export default function RationalizationPage() {
                   <span className="text-[11px] text-[var(--text-secondary)]">
                     Engineer: {String(item.engineer)}
                   </span>
-                  {item.status==="APPROVED" && item.engineer!==username && (role==="admin" || (role==="engineer" && profile.engineer_review)) && <button className="action" onClick={()=>{if(confirm("Record a completed manual implementation? This does not change plant equipment."))void handleReview(String(item.request_id),"IMPLEMENTED_MANUALLY")}}>Record manual implementation</button>}
+                  {item.status === "APPROVED" &&
+                    item.engineer !== username &&
+                    (role === "admin" ||
+                      (role === "engineer" && profile.engineer_review)) && (
+                      <button
+                        className="action"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Record a completed manual implementation? This does not change plant equipment.",
+                            )
+                          )
+                            void handleReview(
+                              String(item.request_id),
+                              "IMPLEMENTED_MANUALLY",
+                            );
+                        }}
+                      >
+                        Record manual implementation
+                      </button>
+                    )}
                   <div
                     hidden={
-                      (role !== "admin" && !(role==="engineer" && profile.engineer_review)) ||
+                      (role !== "admin" &&
+                        !(role === "engineer" && profile.engineer_review)) ||
                       item.engineer === username ||
                       item.status !== "PENDING_REVIEW"
                     }

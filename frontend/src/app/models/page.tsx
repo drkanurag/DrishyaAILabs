@@ -27,7 +27,9 @@ function Research() {
       validation_permutation_importance: Record<string, number>;
     };
     audit: { rows: number; two_more_within_30m: number };
-    validation: Record<string,unknown>; baseline: Record<string,unknown>; calibration: Record<string,unknown>;
+    validation: Record<string, unknown>;
+    baseline: Record<string, unknown>;
+    calibration: Record<string, unknown>;
     test: Record<string, unknown>;
     sequence: Record<string, unknown>;
   }>("models/evaluation");
@@ -42,7 +44,9 @@ function Research() {
       </p>
       <Facts
         items={{
-          validation:data.validation, majority_baseline:data.baseline, calibration:data.calibration,
+          validation: data.validation,
+          majority_baseline: data.baseline,
+          calibration: data.calibration,
           specificity: data.test.specificity,
           recall: data.test.recall,
           balanced_accuracy: data.test.balanced_accuracy,
@@ -97,9 +101,9 @@ function Research() {
 export default function ModelPerformancePage() {
   const [registry, setRegistry] = useState<{
     updated_at?: string;
-    simulation?:boolean;
-    history?: Record<string,unknown>[];
-    selected_version?:string|null;
+    simulation?: boolean;
+    history?: Record<string, unknown>[];
+    selected_version?: string | null;
     models?: Array<Record<string, unknown>>;
   }>({});
   const [drift, setDrift] = useState<Record<string, unknown>>({});
@@ -127,27 +131,70 @@ export default function ModelPerformancePage() {
       </div>
 
       {role !== "operator" && <Research />}
-      {registry.simulation && role==="admin" && <section className="panel">
-        <h2>Sequence experiment</h2>
-        <p>Selected version {registry.selected_version || "disabled"}. To roll back, select an earlier verified version. This affects simulation estimates only.</p>
-        <form className="flex flex-wrap gap-3" onSubmit={async e=>{
-          e.preventDefault();
-          const fields=new FormData(e.currentTarget);
-          if(!confirm("Change this site's simulation estimate?"))return;
-          try {
-            await post("models/sequence",{version:fields.get("version")||null,reason:fields.get("reason")});
-            location.reload();
-          } catch { return; }
-        }}>
-          <select aria-label="Sequence version" name="version" className="field" defaultValue={registry.selected_version || ""}>
-            <option value="">Disable</option>
-            {registry.models?.filter(m=>m.model_name==="next_alarm_markov_sequence" && m.artifact_verified && m.dataset_verified && m.deployment_status==="EXPERIMENTAL").map(m=><option key={String(m.model_version)}>{String(m.model_version)}</option>)}
-          </select>
-          <input required minLength={5} maxLength={300} className="field grow" name="reason" placeholder="Reason for comparison or rollback"/>
-          <button className="action">Save experiment</button>
-        </form>
-        <details><summary>Selection history</summary>{registry.history?.map(h=><Facts key={String(h.id)} items={h}/>)}</details>
-      </section>}
+      {registry.simulation && role === "admin" && (
+        <section className="panel">
+          <h2>Sequence experiment</h2>
+          <p>
+            Selected version {registry.selected_version || "disabled"}. To roll
+            back, select an earlier verified version. This affects simulation
+            estimates only.
+          </p>
+          <form
+            className="flex flex-wrap gap-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const fields = new FormData(e.currentTarget);
+              if (!confirm("Change this site's simulation estimate?")) return;
+              try {
+                await post("models/sequence", {
+                  version: fields.get("version") || null,
+                  reason: fields.get("reason"),
+                });
+                location.reload();
+              } catch {
+                return;
+              }
+            }}
+          >
+            <select
+              aria-label="Sequence version"
+              name="version"
+              className="field"
+              defaultValue={registry.selected_version || ""}
+            >
+              <option value="">Disable</option>
+              {registry.models
+                ?.filter(
+                  (m) =>
+                    m.model_name === "next_alarm_markov_sequence" &&
+                    m.artifact_verified &&
+                    m.dataset_verified &&
+                    m.deployment_status === "EXPERIMENTAL",
+                )
+                .map((m) => (
+                  <option key={String(m.model_version)}>
+                    {String(m.model_version)}
+                  </option>
+                ))}
+            </select>
+            <input
+              required
+              minLength={5}
+              maxLength={300}
+              className="field grow"
+              name="reason"
+              placeholder="Reason for comparison or rollback"
+            />
+            <button className="action">Save experiment</button>
+          </form>
+          <details>
+            <summary>Selection history</summary>
+            {registry.history?.map((h) => (
+              <Facts key={String(h.id)} items={h} />
+            ))}
+          </details>
+        </section>
+      )}
       <AnimatedCard glow>
         <h2 className="text-sm font-semibold mb-2">
           Feedback and data freshness
@@ -183,7 +230,7 @@ export default function ModelPerformancePage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {(registry.models || []).map((m) => (
-          <AnimatedCard key={String(m.model_name)+m.model_version}>
+          <AnimatedCard key={String(m.model_name) + m.model_version}>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-sm font-bold text-[var(--primary)]">
                 {String(m.model_name)}
@@ -215,7 +262,9 @@ export default function ModelPerformancePage() {
                 <div className="mb-1">
                   Artifact {m.artifact_verified ? "verified" : "unverified"} ·
                   Training data{" "}
-                  {m.dataset_verified ? "verified" : "unverified or unavailable"}
+                  {m.dataset_verified
+                    ? "verified"
+                    : "unverified or unavailable"}
                 </div>
                 <pre className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px]">
                   {JSON.stringify(

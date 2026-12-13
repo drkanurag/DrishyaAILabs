@@ -16,6 +16,27 @@ import {
 } from "@/services/api";
 import type { AlarmEvent } from "@/types/plant";
 
+import { useData } from "@/components/ui/Workspace";
+function LinkedCases({ eventId }: { eventId: string }) {
+  const { data } = useData<{
+    incidents: { incident_id: string; title: string; status: string }[];
+  }>("alarms/" + encodeURIComponent(eventId));
+  if (!data) return <p role="status">Checking linked incidents...</p>;
+  return (
+    <section className="text-xs space-y-2">
+      <h3>Linked incidents ({data.incidents.length})</h3>
+      {data.incidents.map((i) => (
+        <a
+          className="block text-teal-300"
+          key={i.incident_id}
+          href={"/incidents?id=" + encodeURIComponent(i.incident_id)}
+        >
+          {i.title} &middot; {i.status}
+        </a>
+      ))}
+    </section>
+  );
+}
 export default function LiveAlarmFeedPage() {
   const [events, setEvents] = useState<AlarmEvent[]>([]);
   const params = new URLSearchParams(location.search);
@@ -331,6 +352,10 @@ export default function LiveAlarmFeedPage() {
               >
                 View tag history
               </a>
+              <LinkedCases
+                key={selected.event_id}
+                eventId={selected.event_id}
+              />
               <a
                 className="block text-teal-300"
                 href={

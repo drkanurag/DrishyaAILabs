@@ -55,7 +55,17 @@ def get_alarm(alarm_id: str) -> dict[str, Any]:
             "SELECT * FROM alarm_tags WHERE tag_name = :p0 AND site_id = :p1",
             (row["tag_name"], current_site.get()),
         ).fetchone()
-    return {"alarm": dict(row), "tag_metadata": dict(tag_info) if tag_info else None}
+        cases = conn.execute(
+            """SELECT i.incident_id,i.title,i.status FROM incident_events ie
+            JOIN incidents i ON i.incident_id=ie.incident_id
+            WHERE i.site_id=:p0 AND ie.event_id=:p1 ORDER BY i.created_at DESC LIMIT 25""",
+            (current_site.get(), alarm_id),
+        ).fetchall()
+    return {
+        "alarm": dict(row),
+        "tag_metadata": dict(tag_info) if tag_info else None,
+        "incidents": [dict(i) for i in cases],
+    }
 
 
 @router.post("/alarms/{alarm_id}/acknowledge")

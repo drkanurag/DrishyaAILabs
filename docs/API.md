@@ -61,3 +61,5 @@ Use the [event dictionary](DATA_DICTIONARY.md). Send the same site in the body a
 | GET incidents?incident_id=... | Load the selected case within the authorized site. |
 | POST models/sequence | Simulation administrator supplies version and reason. A null version disables estimates. Reselect a verified prior version to roll back. GET models/registry includes history for administrators. |
 | POST simulations/what-if | Optional end with UTC offset, group_seconds, baseline_seconds and proposed_seconds. Historical results include priority counts, grouping and handling minutes. |
+
+Alarm detail now returns up to 25 linked incidents. Asset relationships include first_activations for each registered one-hop neighbor in the requested hours. A positive lag_seconds means the relationship source activated first, a negative value means the target activated first, zero means equal source timestamps and null means insufficient observations. Event IDs and timestamps support review. The calculation does not establish causation or propagation.

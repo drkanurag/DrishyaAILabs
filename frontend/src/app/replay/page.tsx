@@ -13,10 +13,10 @@ export default function IncidentReplayPage() {
   const [speedMs, setSpeedMs] = useState(700);
 
   // What-if lab state
-  const [end,setEnd]=useState("");
-  const [group,setGroup]=useState(0);
-  const [baseline,setBaseline]=useState("");
-  const [proposal,setProposal]=useState("");
+  const [end, setEnd] = useState("");
+  const [group, setGroup] = useState(0);
+  const [baseline, setBaseline] = useState("");
+  const [proposal, setProposal] = useState("");
   const [excluded, setExcluded] = useState("");
   const [windowMin, setWindowMin] = useState(5);
   const [onDelaySec, setOnDelaySec] = useState(10);
@@ -26,17 +26,24 @@ export default function IncidentReplayPage() {
   > | null>(null);
 
   useEffect(() => {
-    let valid=true;
+    let valid = true;
     setWhatIfResult(null);
     setPlaying(false);
-    const bounds=end?{start:new Date(Date.parse(end)-hours*3600000).toISOString(),end:new Date(end).toISOString()}:{hours};
+    const bounds = end
+      ? {
+          start: new Date(Date.parse(end) - hours * 3600000).toISOString(),
+          end: new Date(end).toISOString(),
+        }
+      : { hours };
     api.getEvents({ site_id: site, ...bounds, limit: 500 }).then((r) => {
-      if(!valid)return;
+      if (!valid) return;
       const chronological = [...r.items].reverse();
       setEvents(chronological);
       setCursor(Math.min(5, chronological.length));
     });
-    return ()=>{valid=false};
+    return () => {
+      valid = false;
+    };
   }, [end]);
 
   useEffect(() => {
@@ -50,10 +57,10 @@ export default function IncidentReplayPage() {
   const runSimulation = async () => {
     const res = await api.runWhatIf({
       suppress_chattering_window_minutes: windowMin,
-      end:end?new Date(end).toISOString():undefined,
-      group_seconds:group,
-      baseline_seconds:Number(baseline)||undefined,
-      proposed_seconds:Number(proposal)||undefined,
+      end: end ? new Date(end).toISOString() : undefined,
+      group_seconds: group,
+      baseline_seconds: Number(baseline) || undefined,
+      proposed_seconds: Number(proposal) || undefined,
       min_on_delay_seconds: onDelaySec,
       exclude_tags: excluded
         .split(",")
@@ -78,10 +85,19 @@ export default function IncidentReplayPage() {
         </p>
       </div>
 
-      <label className="text-xs block">End of {hours}h window (local time, blank for now){" "}
-        <input type="datetime-local" className="field" value={end} onChange={e=>setEnd(e.target.value)}/>
+      <label className="text-xs block">
+        End of {hours}h window (local time, blank for now){" "}
+        <input
+          type="datetime-local"
+          className="field"
+          value={end}
+          onChange={(e) => setEnd(e.target.value)}
+        />
       </label>
-      <p className="text-xs">Replay shows the latest 500 records. Simulation uses all activations in the period.</p>
+      <p className="text-xs">
+        Replay shows the latest 500 records. Simulation uses all activations in
+        the period.
+      </p>
       <label className="text-xs">
         Exclude tags in simulation{" "}
         <input
@@ -198,13 +214,46 @@ export default function IncidentReplayPage() {
                 className="w-full accent-[#18D7CB]"
               />
             </div>
-            <label className="block">Group messages on the same console, asset and priority for {group} seconds
-              <input className="w-full accent-teal-400" type="range" min={0} max={600} step={10} value={group} onChange={e=>setGroup(Number(e.target.value))}/>
+            <label className="block">
+              Group messages on the same console, asset and priority for {group}{" "}
+              seconds
+              <input
+                className="w-full accent-teal-400"
+                type="range"
+                min={0}
+                max={600}
+                step={10}
+                value={group}
+                onChange={(e) => setGroup(Number(e.target.value))}
+              />
             </label>
-            <p>Assume a fixed handling time per displayed message. Leave blank to omit effort estimates.</p>
+            <p>
+              Assume a fixed handling time per displayed message. Leave blank to
+              omit effort estimates.
+            </p>
             <div className="flex gap-3">
-              <label>Current seconds<input type="number" className="field w-full" min={1} max={3600} value={baseline} onChange={e=>setBaseline(e.target.value)} /></label>
-              <label>Proposed seconds<input type="number" className="field w-full" min={1} max={3600} value={proposal} onChange={e=>setProposal(e.target.value)} /></label>
+              <label>
+                Current seconds
+                <input
+                  type="number"
+                  className="field w-full"
+                  min={1}
+                  max={3600}
+                  value={baseline}
+                  onChange={(e) => setBaseline(e.target.value)}
+                />
+              </label>
+              <label>
+                Proposed seconds
+                <input
+                  type="number"
+                  className="field w-full"
+                  min={1}
+                  max={3600}
+                  value={proposal}
+                  onChange={(e) => setProposal(e.target.value)}
+                />
+              </label>
             </div>
             <button
               onClick={runSimulation}
@@ -227,11 +276,20 @@ export default function IncidentReplayPage() {
                 <div>
                   Fewer repeats · {String(whatIfResult.repeat_reduction ?? 0)}
                 </div>
+                <div>Messages grouped {String(whatIfResult.grouped ?? 0)}</div>
                 <div>
-                  Messages grouped {String(whatIfResult.grouped??0)}
+                  Handling minutes{" "}
+                  {String(
+                    whatIfResult.handling_minutes_before ?? "unavailable",
+                  )}{" "}
+                  to{" "}
+                  {String(whatIfResult.handling_minutes_after ?? "unavailable")}
                 </div>
-                <div>Handling minutes {String(whatIfResult.handling_minutes_before??"unavailable")} to {String(whatIfResult.handling_minutes_after??"unavailable")}</div>
-                <div className="col-span-2">Priority totals {JSON.stringify(whatIfResult.priorities_before??{})} to {JSON.stringify(whatIfResult.priorities_after??{})}</div>
+                <div className="col-span-2">
+                  Priority totals{" "}
+                  {JSON.stringify(whatIfResult.priorities_before ?? {})} to{" "}
+                  {JSON.stringify(whatIfResult.priorities_after ?? {})}
+                </div>
                 <div>
                   Baseline Events:{" "}
                   <strong>{String(whatIfResult.baseline_events)}</strong>

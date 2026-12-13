@@ -2,9 +2,17 @@
 
 ## Verification branch
 
-On Windows with Python 3.13 and the local licensed workbook, 40 tests passed with 59% statement coverage across backend and src. One Starlette TestClient deprecation warning remained. The first run of the new support checks failed two sequence tests because Pressure had zero observations. The API now maps that legacy input to Pressure_Alarm and rejects unsupported categories. A missing JSX delimiter was corrected before the production build. TypeScript, ESLint, four Vitest cases and the production npm audit passed. The earlier PostCSS audit findings cleared after dependency resolution was pinned.
+The final local revision passed all 41 Python tests, including eight workbook tests, in 147.72 seconds with 60% statement coverage and one Starlette TestClient deprecation warning. All seven Vitest cases passed. No tests failed or were skipped locally. Ruff, ESLint and TypeScript passed. The four freshly built or pulled Compose services were healthy on port 3317 through the frontend. The full Chrome journey with the activation-order panel passed in 32.5 seconds and saved 17 screenshots. [Hosted runs for this branch](https://github.com/drkanurag/DrishyaAILabs/actions/workflows/ci.yml?query=branch%3Afeat%2Fdrishya-intelligence-verification) give the result for each push.
+
+### Earlier checks
+
+On Windows with Python 3.13 and the local licensed workbook, 40 tests passed on the first verified push with 59% statement coverage across backend and src. One Starlette TestClient deprecation warning remained. The first run of the new support checks failed two sequence tests because Pressure had zero observations. The API now maps that legacy input to Pressure_Alarm and rejects unsupported categories. A missing JSX delimiter was corrected before the production build. TypeScript, ESLint, four Vitest cases and the production npm audit passed. The earlier PostCSS audit findings cleared after dependency resolution was pinned.
 
 Docker Desktop built both application images, started all four services and retained 32 records from Alembic 0001 to 0002. A second PostgreSQL database passed the legacy upgrade rehearsal. A transaction attempting an empty audit update was rejected. Redis returned PONG. Authenticated stream replay delivered three inserted records in order. Installed Chrome passed the extended Playwright journey including version selection, rollback and global search. The bundled Windows headless shell could not launch. Use DRISHYA_BROWSER=chrome for the installed browser. The hosted workflow uses bundled Chromium. The deployment job captures the simulation without exporting credentials. A stricter capture check then exposed proxy compression delaying events. The stream now requests identity encoding and forbids transformation. The browser must receive the connected event on each route.
+
+The [first verification push](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353) passed all three hosted jobs. The backend ran 32 public tests with 54% coverage and pip-audit reported no known vulnerabilities. A separate read-only backup of the original local SQLite installation retained every original table count including 32 events after two initializations. The final refinement adds cases for incident links, registered-neighbor timing, client filter encoding, scope and timeout.
+
+The second local browser capture attempt timed out while the proxy compressed the stream. With identity encoding the full journey passed in 12.5 seconds. A final pass also checks for the timing panel. The expected 401 and deliberately injected 503 remain part of the browser test.
 
 ## Previous branch evidence
 
@@ -26,7 +34,7 @@ The [integrated run at 2798231](https://github.com/drkanurag/DrishyaAILabs/actio
 1. Follow [deployment](DEPLOYMENT.md) and install pytest and pytest-cov. Use an isolated environment without a configured operational test database. Run `python -m pytest --cov=backend --cov=src tests/test_temporal_features.py tests/unit tests/integration -v`.
 2. With the licensed workbook available locally in `data/IM009B-XLS-ENG.xlsx`, run `python -m pytest -q`. CI excludes the eight tests in `tests/test_sagd_pipeline.py` because the workbook is private. Local checks cover dimensions, case counts, leakage, saved models, Markov reconciliation and orientation, charts and notebook outputs.
 3. Inside `frontend`, run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`.
-4. Use a new local simulation with the demo password exported in the test process environment. In `frontend` run `npx playwright install chromium` and `npm run e2e`. This changes simulation records, creates QA-EMPTY and writes PNGs under `frontend/screens`. Run only against an isolated, freshly seeded instance at 127.0.0.1:3000.
+4. Use a new local simulation with the demo password exported in the test process environment. In `frontend` run `npx playwright install chromium` and `npm run e2e`. This changes simulation records, creates QA-EMPTY and writes PNGs under `frontend/screens`. Run only against an isolated, freshly seeded instance at 127.0.0.1:3000 or set DRISHYA_PORT to match the mapped loopback port.
 5. The [workflow](../.github/workflows/ci.yml) shows the two container-only checks. The legacy upgrade test requires its own second database. The stream test creates three additional events.
 
 ## Performance measurements
@@ -37,6 +45,8 @@ Run `python -m tests.benchmark_api` where the local tests directory resolves as 
 | --- | ---: | ---: | ---: |
 | 24-hour overview | 13.26 ms | 18.06 ms | 500 ms |
 | Events, limit 50 | 3.86 ms | 5.25 ms | 1,000 ms |
+
+A second measurement through the Next.js proxy on 127.0.0.1, Docker Desktop, PostgreSQL 16 and Redis 7 used 35 simulation rows and one signed-in operator with an HTTPX keep-alive client. The same sample design gave median/p95 of 45.39/53.99 ms for overview and 30.55/36.45 ms for events. All timings describe small local fixtures.
 
 Both samples fall below the targets on this small fixture. Production latency and capacity remain unverified.
 

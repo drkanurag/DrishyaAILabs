@@ -208,10 +208,10 @@ export const api = {
     suppress_chattering_window_minutes: number;
     min_on_delay_seconds: number;
     exclude_tags: string[];
-    group_seconds:number;
-    baseline_seconds?:number;
-    proposed_seconds?:number;
-    end?:string;
+    group_seconds: number;
+    baseline_seconds?: number;
+    proposed_seconds?: number;
+    end?: string;
     hours: number;
   }) =>
     request<Record<string, unknown>>("/api/v1/simulations/what-if", {

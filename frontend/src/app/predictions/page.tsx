@@ -59,7 +59,9 @@ export default function PredictiveIntelligencePage() {
   const [chatteringRes, setChatteringRes] =
     useState<ChatteringPrediction | null>(null);
 
-  const {data:registry}=useData<{selected_version:string|null}>("models/registry");
+  const { data: registry } = useData<{ selected_version: string | null }>(
+    "models/registry",
+  );
   const [alarmType, setAlarmType] = useState("Pressure_Alarm");
   const [seqRes, setSeqRes] = useState<NextAlarmPrediction | null>(null);
   const [fbMsg, setFbMsg] = useState("");
@@ -226,7 +228,20 @@ export default function PredictiveIntelligencePage() {
               onChange={(e) => setAlarmType(e.target.value)}
               className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
             >
-              {["Pressure_Alarm","Flow_Deviation","Motor_Overheat","Temperature_High","Network_Outage","Power_Failure","Safety_Interlock","Valve_Open"].map(category=><option key={category} value={category}>{category.replaceAll("_"," ")}</option>)}
+              {[
+                "Pressure_Alarm",
+                "Flow_Deviation",
+                "Motor_Overheat",
+                "Temperature_High",
+                "Network_Outage",
+                "Power_Failure",
+                "Safety_Interlock",
+                "Valve_Open",
+              ].map((category) => (
+                <option key={category} value={category}>
+                  {category.replaceAll("_", " ")}
+                </option>
+              ))}
             </select>
             <input
               value={assetId}
@@ -236,7 +251,9 @@ export default function PredictiveIntelligencePage() {
             />
           </div>
           <button
-            disabled={environment!=="SIMULATION" || !registry?.selected_version}
+            disabled={
+              environment !== "SIMULATION" || !registry?.selected_version
+            }
             onClick={runSequence}
             className="w-full py-2.5 rounded-lg bg-[#36A9F5] text-[#07111B] font-semibold text-xs"
           >

@@ -69,10 +69,15 @@ export default function OverviewPage() {
 
   useEffect(() => {
     loadData();
-    const refresh=()=>{void loadData()};
-    window.addEventListener("alarm-update",refresh);
-    const timer=setInterval(refresh,60000);
-    return ()=>{clearInterval(timer);window.removeEventListener("alarm-update",refresh)};
+    const refresh = () => {
+      void loadData();
+    };
+    window.addEventListener("alarm-update", refresh);
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("alarm-update", refresh);
+    };
   }, [loadData]);
 
   const handleSimulateBurst = async () => {
@@ -175,7 +180,7 @@ export default function OverviewPage() {
             <span className="flex items-center gap-1.5">
               <Bell className="w-4 h-4 text-[#F05D70]" /> Active Alarms
             </span>
-            <span className="text-[11px] text-[#F05D70]">{hours}h window</span>
+            <span className="text-[11px] text-[#F05D70]">Current state</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.active_alarms} />
@@ -188,9 +193,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-[#FFB547]" /> Flood Windows
+              <Flame className="w-4 h-4 text-[#FFB547]" />{" "}
+              <Link href="/floods">Flood Windows</Link>
             </span>
-            <span className="text-[11px] text-[#FFB547]">ISA-18.2</span>
+            <span className="text-[11px] text-[#FFB547]">{hours}h window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.flood_windows} />
@@ -203,7 +209,8 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#18D7CB]" /> Chattering Tags
+              <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
+              <Link href="/bad-actors">Chattering Tags</Link>
             </span>
             <span className="text-[11px] text-[#18D7CB]">30m Window</span>
           </div>
@@ -218,7 +225,8 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" /> Open Incidents
+              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" />{" "}
+              <Link href="/incidents">Open Incidents</Link>
             </span>
             <span className="text-[11px] text-[#36A9F5]">Workflow</span>
           </div>
@@ -283,14 +291,18 @@ export default function OverviewPage() {
                     fontSize: 12,
                   }}
                 />
-                <Area isAnimationActive={!reduceMotion} animationDuration={350}
+                <Area
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
                   type="monotone"
                   dataKey="total"
                   stroke="#18D7CB"
                   fill="url(#gradLow)"
                   strokeWidth={2}
                 />
-                <Area isAnimationActive={!reduceMotion} animationDuration={350}
+                <Area
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
                   type="monotone"
                   dataKey="high"
                   stroke="#F05D70"
@@ -312,7 +324,9 @@ export default function OverviewPage() {
           <div className="h-44">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie isAnimationActive={!reduceMotion} animationDuration={350}
+                <Pie
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
                   data={pieData}
                   dataKey="value"
                   nameKey="name"

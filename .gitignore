@@ -37,3 +37,4 @@ database/*.db
 .coverage
 frontend/test-results/
 frontend/playwright-report/
+frontend/screens/

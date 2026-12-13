@@ -52,6 +52,8 @@ The separate pandas and scikit-learn research pipeline uses chronological featur
 
 ## Verification and screenshots
 
+The [verification run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353) includes [17 running-application screenshots](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353/artifacts/16673229136). Later runs capture the corresponding revision. See [the branch workflow](https://github.com/drkanurag/DrishyaAILabs/actions/workflows/ci.yml?query=branch%3Afeat%2Fdrishya-intelligence-verification).
+
 Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.py` and, inside `frontend`, `npm ci`, `npm test`, `npm run typecheck` and `npm run build`. See [testing](docs/TESTING.md) for lint, data requirements, browser tests, results and measured timings. The deployment job captures the running simulation in the **simulation-screens** archive. [Screenshot index](docs/IMPLEMENTATION_REPORT.md#screenshots).
 
 ## Documentation

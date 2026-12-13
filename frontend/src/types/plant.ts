@@ -54,7 +54,7 @@ export interface BadActor {
   previous: number;
   repeats: number;
   repeat_ratio: number;
-  since_implementation:number|null;
+  since_implementation: number | null;
   closed_minutes: number | null;
   tag_name: string;
   asset_id: string | null;

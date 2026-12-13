@@ -60,12 +60,27 @@ export default function ShiftReportsPage() {
         </div>
       </div>
 
-      {report ? <section className="panel">
-        <h2>Shift totals and follow-up</h2>
-        <Facts items={report.kpis as Record<string,unknown>}/>
-        {["review_actions","workload","chattering","flood_periods"].map(k=><details open={k==="review_actions"} key={k}><summary>{k.replaceAll("_"," ")} ({(report[k] as unknown[])?.length||0})</summary>
-          {(report[k] as Record<string,unknown>[])?.map((r,i)=><Facts key={i} items={r}/>)}</details>)}
-      </section>:<p role="status">Loading shift records...</p>}
+      {report ? (
+        <section className="panel">
+          <h2>Shift totals and follow-up</h2>
+          <Facts items={report.kpis as Record<string, unknown>} />
+          {["review_actions", "workload", "chattering", "flood_periods"].map(
+            (k) => (
+              <details open={k === "review_actions"} key={k}>
+                <summary>
+                  {k.replaceAll("_", " ")} (
+                  {(report[k] as unknown[])?.length || 0})
+                </summary>
+                {(report[k] as Record<string, unknown>[])?.map((r, i) => (
+                  <Facts key={i} items={r} />
+                ))}
+              </details>
+            ),
+          )}
+        </section>
+      ) : (
+        <p role="status">Loading shift records...</p>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <AnimatedCard>
           <h2 className="text-sm font-semibold mb-3">

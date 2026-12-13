@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.core.database import current_site, get_conn
 from backend.core.security import selected_site
@@ -164,7 +165,9 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
 
 
 @router.get("/{asset_id}/relationships")
-def get_asset_relationships(asset_id: str) -> dict[str, Any]:
+def get_asset_relationships(
+    asset_id: str, hours: int = Query(24, ge=1, le=720)
+) -> dict[str, Any]:
     with get_conn() as conn:
         asset = conn.execute(
             "SELECT * FROM assets WHERE asset_id = :p0 AND site_id = :p1",
@@ -181,10 +184,57 @@ def get_asset_relationships(asset_id: str) -> dict[str, Any]:
             (asset_id, current_site.get()),
         ).fetchall()
         incidents = conn.execute(
-            "SELECT * FROM incidents WHERE asset_id = :p0 AND site_id = :p1 ORDER BY created_at DESC",
+            "SELECT * FROM incidents WHERE asset_id = :p0 AND site_id = :p1 ORDER BY created_at DESC LIMIT 50",
             (asset_id, current_site.get()),
         ).fetchall()
+        end = datetime.now(timezone.utc)
+        # A single first observation per registered neighbor. The order is descriptive only.
+        first = {
+            r["asset_id"]: dict(r)
+            for r in conn.execute(
+                """
+        WITH neighbors AS (
+            SELECT asset_id FROM assets WHERE site_id=:p0 AND asset_id=:p1
+            UNION SELECT source_asset_id FROM asset_relationships WHERE site_id=:p0 AND target_asset_id=:p1
+            UNION SELECT target_asset_id FROM asset_relationships WHERE site_id=:p0 AND source_asset_id=:p1
+        ), ranked AS (
+            SELECT e.asset_id,e.tag_name,e.event_id,e.occurred_at,
+                   ROW_NUMBER() OVER(PARTITION BY e.asset_id ORDER BY e.occurred_at,e.received_at,e.event_id) AS rn
+            FROM alarm_events e JOIN neighbors n ON e.asset_id=n.asset_id
+            JOIN assets a ON a.site_id=e.site_id AND a.asset_id=e.asset_id
+            WHERE e.site_id=:p0 AND e.occurred_at BETWEEN :p2 AND :p3 AND e.state='ACTIVE'
+        ) SELECT asset_id,tag_name,event_id,occurred_at FROM ranked WHERE rn=1""",
+                (
+                    current_site.get(),
+                    asset_id,
+                    (end - timedelta(hours=hours)).isoformat(),
+                    end.isoformat(),
+                ),
+            )
+        }
+    comparisons = []
+    for rel in rels:
+        src = first.get(rel["source_asset_id"])
+        dst = first.get(rel["target_asset_id"])
+        lag = None
+        if src and dst:
+            lag = (
+                datetime.fromisoformat(dst["occurred_at"])
+                - datetime.fromisoformat(src["occurred_at"])
+            ).total_seconds()
+        comparisons.append(
+            dict(
+                source=rel["source_asset_id"],
+                target=rel["target_asset_id"],
+                relationship=rel["relationship_type"],
+                source_event=src,
+                target_event=dst,
+                lag_seconds=lag,
+            )
+        )
     return {
+        "first_activations": comparisons,
+        "hours": hours,
         "asset": dict(asset),
         "relationships": [dict(r) for r in rels],
         "alarm_tags": [dict(t) for t in tags],

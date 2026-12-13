@@ -4,7 +4,7 @@
 
 ## What changed for the operator
 
-The operator can select an authorized plant, inspect a recurring tag, acknowledge a specific activation and associate it with an incident. The graph and Twin connect equipment to recorded conditions. The investigation view shows retrieved excerpts with source identifiers. The shift team can save a summary, check outstanding proposals and request independent review. Application acknowledgements, approvals and simulations never write to a controller.
+The operator can select an authorized plant, inspect a recurring tag, acknowledge a specific activation and associate it with an incident. The alarm list links directly to associated incidents. The graph and Twin connect equipment to recorded conditions and compare first activations on registered neighbors. The timing panel flags missing observations and cannot establish causation. The investigation view shows retrieved excerpts with source identifiers. The shift team can save a summary, check outstanding proposals and request independent review. Application acknowledgements, approvals and simulations never write to a controller.
 
 ## Defects and verification
 
@@ -48,13 +48,13 @@ Reviewed the deployed API boundary, site filters, production guards, data source
 
 ## Screenshots
 
-[Download the 13 PNG files from the verified simulation run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49030148516/artifacts/16639839282). These are Chromium captures against the running Docker stack, with synthetic records and a disposable admin. GitHub may require repository sign-in. The archive is scheduled to expire on 12 March 2027. Later CI runs produce their own archives.
+[Download the 17 PNG files from the first verification run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353/artifacts/16673229136). These are Chromium captures against the running Docker stack, with synthetic records and a disposable admin. GitHub may require repository sign-in. Each deployment job publishes an archive for that revision. Use the latest successful run for the activation-order panel.
 
 | Workflow | Files |
 | --- | --- |
 | Access and overview | login.png, overview.png, mobile-overview.png |
-| Operations | alarms.png, floods.png, predictions.png, twin.png |
-| Investigation | copilot.png, incidents.png |
+| Operations | alarms.png, floods.png, bad-actors.png, predictions.png, twin.png, asset-graph.png |
+| Investigation | copilot.png, incidents.png, replay.png, reports.png |
 | Review and administration | handover.png, models.png, settings.png, notifications.png |
 
 ## What remains

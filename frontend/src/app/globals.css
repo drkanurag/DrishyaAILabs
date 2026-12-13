@@ -231,14 +231,44 @@ header > div {
 }
 
 @media (max-width: 640px) {
-  header > div { gap: 6px !important; }
-  header .field { padding: 7px; font-size: 12px; }
-  .panel { padding: 16px; }
-  .glass-card { overflow-wrap: break-word; }
-  main table { min-width: 620px; overflow-wrap: normal; }
-  main th, main td { white-space: nowrap; padding-right: 12px; }
-  main input, main select, main textarea, main form > * { min-width: 0; max-width: 100%; }
+  header > div {
+    gap: 6px !important;
+  }
+  header .field {
+    padding: 7px;
+    font-size: 12px;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .glass-card {
+    overflow-wrap: break-word;
+  }
+  main table {
+    min-width: 620px;
+    overflow-wrap: normal;
+  }
+  main th,
+  main td {
+    white-space: nowrap;
+    padding-right: 12px;
+  }
+  main input,
+  main select,
+  main textarea,
+  main form > * {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
-.react-flow__edge-textbg {fill: #08131f !important}
-.react-flow__controls-button { background:#152e40 !important; fill:#e1ffff; border-color:#25435c !important}
-.react-flow__controls-button svg { fill:#e1ffff !important }
+.react-flow__edge-textbg {
+  fill: #08131f !important;
+}
+.react-flow__controls-button {
+  background: #152e40 !important;
+  fill: #e1ffff;
+  border-color: #25435c !important;
+}
+.react-flow__controls-button svg {
+  fill: #e1ffff !important;
+}

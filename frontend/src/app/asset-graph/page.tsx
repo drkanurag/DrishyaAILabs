@@ -12,7 +12,7 @@ import "@xyflow/react/dist/style.css";
 import { GitBranch, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api, site } from "@/services/api";
+import { api, site, hours } from "@/services/api";
 
 const TYPE_COLORS: Record<string, string> = {
   plant: "#18D7CB",
@@ -23,7 +23,58 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 import { usePathname } from "next/navigation";
-import { Facts } from "@/components/ui/Workspace";
+import { Facts, useData } from "@/components/ui/Workspace";
+type Activation = { event_id: string; occurred_at: string; tag_name: string };
+function Timing({ asset }: { asset: string }) {
+  const { data } = useData<{
+    first_activations: {
+      source: string;
+      target: string;
+      relationship: string;
+      source_event: Activation | null;
+      target_event: Activation | null;
+      lag_seconds: number | null;
+    }[];
+  }>("assets/" + encodeURIComponent(asset) + "/relationships?hours=" + hours);
+  if (!data) return <p role="status">Loading event order...</p>;
+  return (
+    <div className="space-y-3">
+      <h3 className="font-semibold">First activations in {hours}h</h3>
+      {!data.first_activations.length && <p>No registered neighbors.</p>}
+      {data.first_activations.map((pair, i) => (
+        <details key={i}>
+          <summary className="text-teal-300">
+            {pair.source} {pair.relationship.replaceAll("_", " ").toLowerCase()}{" "}
+            {pair.target}
+          </summary>
+          <p>
+            {pair.lag_seconds === null
+              ? "Missing one or both activations"
+              : pair.lag_seconds === 0
+                ? "Same timestamp"
+                : (pair.lag_seconds > 0 ? pair.source : pair.target) +
+                  " first by " +
+                  Math.abs(pair.lag_seconds) +
+                  " seconds"}
+          </p>
+          {[pair.source_event, pair.target_event].map(
+            (e) =>
+              e && (
+                <a
+                  className="block text-teal-300"
+                  key={e.event_id}
+                  href={"/alarms?tag=" + encodeURIComponent(e.tag_name)}
+                >
+                  {e.tag_name} &middot;{" "}
+                  {new Date(e.occurred_at).toLocaleString()}
+                </a>
+              ),
+          )}
+        </details>
+      ))}
+    </div>
+  );
+}
 export default function AssetGraphPage() {
   const twin = usePathname() === "/twin";
   const [rawNodes, setRawNodes] = useState<Array<Record<string, unknown>>>([]);
@@ -33,7 +84,7 @@ export default function AssetGraphPage() {
     unknown
   > | null>(null);
   const [search, setSearch] = useState("");
-  const [relation,setRelation]=useState("");
+  const [relation, setRelation] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
 
   useEffect(() => {
@@ -57,7 +108,7 @@ export default function AssetGraphPage() {
       if (twin && ["tag", "incident", "plant"].includes(String(n.type)))
         return false;
       const t = String(n.type || "asset");
-      const label = (String(n.id)+" "+String(n.label || "")).toLowerCase();
+      const label = (String(n.id) + " " + String(n.label || "")).toLowerCase();
       return (
         (typeFilter === "ALL" || t === typeFilter) &&
         (!search || label.includes(search.toLowerCase()))
@@ -89,7 +140,9 @@ export default function AssetGraphPage() {
     const flowEdges: Edge[] = rawEdges
       .filter(
         (e) =>
-          (!relation || e.label===relation) && visibleIds.has(String(e.source)) && visibleIds.has(String(e.target)),
+          (!relation || e.label === relation) &&
+          visibleIds.has(String(e.source)) &&
+          visibleIds.has(String(e.target)),
       )
       .map((e) => ({
         id: String(e.id),
@@ -102,7 +155,7 @@ export default function AssetGraphPage() {
       }));
 
     return { nodes: flowNodes, edges: flowEdges };
-  }, [rawNodes, rawEdges, search, typeFilter,relation,twin]);
+  }, [rawNodes, rawEdges, search, typeFilter, relation, twin]);
 
   return (
     <div className="space-y-4">
@@ -118,9 +171,22 @@ export default function AssetGraphPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select aria-label="Relationship" className="field" value={relation} onChange={e=>setRelation(e.target.value)}>
+          <select
+            aria-label="Relationship"
+            className="field"
+            value={relation}
+            onChange={(e) => setRelation(e.target.value)}
+          >
             <option value="">All relationships</option>
-            {[...new Set(rawEdges.filter(e=>!twin || e.provenance || e.label==="HOUSES").map(e=>String(e.label)))].map(r=><option key={r}>{r}</option>)}
+            {[
+              ...new Set(
+                rawEdges
+                  .filter((e) => !twin || e.provenance || e.label === "HOUSES")
+                  .map((e) => String(e.label)),
+              ),
+            ].map((r) => (
+              <option key={r}>{r}</option>
+            ))}
           </select>
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
             <Search className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
@@ -162,10 +228,12 @@ export default function AssetGraphPage() {
           >
             <Background color="rgba(150,190,210,0.12)" gap={20} />
             <Controls />
-            {!twin && <MiniMap
-              style={{ backgroundColor: "#07111B" }}
-              nodeColor="#18D7CB"
-            />}
+            {!twin && (
+              <MiniMap
+                style={{ backgroundColor: "#07111B" }}
+                nodeColor="#18D7CB"
+              />
+            )}
           </ReactFlow>
         </AnimatedCard>
 
@@ -173,9 +241,26 @@ export default function AssetGraphPage() {
           <h2 className="text-sm font-semibold mb-3">
             Selected Node Inspector
           </h2>
-          <select className="field w-full mb-3" aria-label="Inspect equipment" value={selectedNode?.type==="asset"?String(selectedNode.id):""} onChange={e=>setSelectedNode(rawNodes.find(n=>n.id===e.target.value)||null)}>
+          <select
+            className="field w-full mb-3"
+            aria-label="Inspect equipment"
+            value={
+              selectedNode?.type === "asset" ? String(selectedNode.id) : ""
+            }
+            onChange={(e) =>
+              setSelectedNode(
+                rawNodes.find((n) => n.id === e.target.value) || null,
+              )
+            }
+          >
             <option value="">Choose equipment</option>
-            {rawNodes.filter(n=>n.type==="asset").map(n=><option value={String(n.id)} key={String(n.id)}>{String(n.id)}</option>)}
+            {rawNodes
+              .filter((n) => n.type === "asset")
+              .map((n) => (
+                <option value={String(n.id)} key={String(n.id)}>
+                  {String(n.id)}
+                </option>
+              ))}
           </select>
           {selectedNode ? (
             <div className="space-y-2 text-xs">
@@ -186,11 +271,36 @@ export default function AssetGraphPage() {
                 {String(selectedNode.label)}
               </div>
               <Facts items={selectedNode.data as Record<string, unknown>} />
-              {selectedNode.type==="asset" && <div className="space-y-2">
-                <a className="text-teal-300 block" href={"/predictions?asset="+encodeURIComponent(String(selectedNode.id))}>Review recurrence</a>
-                <a className="text-teal-300 block" href={"/copilot?asset="+encodeURIComponent(String(selectedNode.id))}>Investigate dependencies</a>
-                <p>Registry paths show possible connections. Timing alone cannot establish propagation.</p>
-              </div>}
+              {selectedNode.type === "asset" && (
+                <div className="space-y-2">
+                  <a
+                    className="text-teal-300 block"
+                    href={
+                      "/predictions?asset=" +
+                      encodeURIComponent(String(selectedNode.id))
+                    }
+                  >
+                    Review recurrence
+                  </a>
+                  <a
+                    className="text-teal-300 block"
+                    href={
+                      "/copilot?asset=" +
+                      encodeURIComponent(String(selectedNode.id))
+                    }
+                  >
+                    Investigate dependencies
+                  </a>
+                  <Timing
+                    key={String(selectedNode.id)}
+                    asset={String(selectedNode.id)}
+                  />
+                  <p>
+                    Registry paths show possible connections. Timing alone
+                    cannot establish propagation.
+                  </p>
+                </div>
+              )}
               {selectedNode.type === "asset" && (
                 <a
                   className="text-teal-300"

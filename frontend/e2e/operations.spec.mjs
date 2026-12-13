@@ -1,5 +1,9 @@
 import { test, expect } from "@playwright/test";
-test.use({channel:process.env.DRISHYA_BROWSER || undefined,reducedMotion:"reduce",viewport:{width:1500,height:980}});
+test.use({
+  channel: process.env.DRISHYA_BROWSER || undefined,
+  reducedMotion: "reduce",
+  viewport: { width: 1500, height: 980 },
+});
 test("simulation operations and review", async ({ page }) => {
   const base = "http://127.0.0.1:" + (process.env.DRISHYA_PORT || "3000");
   page.on("pageerror", (error) =>
@@ -16,10 +20,13 @@ test("simulation operations and review", async ({ page }) => {
   const capture = async (name) => {
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main")).toHaveCSS("opacity", "1");
-    if(name!=="login"){
+    if (name !== "login") {
       await expect(page.getByText(/^Event stream.*Connected$/i)).toBeAttached();
       await expect(page.locator("main .animate-pulse")).toHaveCount(0);
-      if(name.includes("overview")) await expect(page.locator(".recharts-pie-sector").first()).toBeVisible();
+      if (name.includes("overview"))
+        await expect(
+          page.locator(".recharts-pie-sector").first(),
+        ).toBeVisible();
     }
     await page.screenshot({
       path: "screens/" + name + ".png",
@@ -40,12 +47,16 @@ test("simulation operations and review", async ({ page }) => {
   await page.getByLabel("Password").fill(process.env.DRISHYA_DEMO_PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Operations overview")).toBeVisible();
-  await expect(page.getByLabel("Plant", { exact: true })).toHaveValue("sagd-demo-01");
+  await expect(page.getByLabel("Plant", { exact: true })).toHaveValue(
+    "sagd-demo-01",
+  );
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
   await capture("overview");
   await page.keyboard.press("Control+k");
   await page.getByPlaceholder(/Search modules/).fill("PI-204");
-  await expect(page.getByRole("button",{name:/tag.*PI-204A/i}).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /tag.*PI-204A/i }).first(),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByLabel("Toggle sidebar").click();
   await page.getByLabel("Toggle sidebar").click();
@@ -104,9 +115,13 @@ test("simulation operations and review", async ({ page }) => {
     await expect(
       page.getByText(new RegExp(ready)).filter({ visible: true }).first(),
     ).toBeVisible();
-    if(path==="twin"){
-      await page.getByText(/Centrifugal Pump/).first().click();
+    if (path === "twin") {
+      await page
+        .getByText(/Centrifugal Pump/)
+        .first()
+        .click();
       await expect(page.getByText("Inspect alarm history")).toBeVisible();
+      await expect(page.getByText(/First activations in/)).toBeVisible();
     }
     if (path === "replay") {
       await page
@@ -123,14 +138,18 @@ test("simulation operations and review", async ({ page }) => {
       await page.getByText("Predict Next-Alarm Distribution").click();
       await expect(page.getByText(/Experimental ranking/)).toBeVisible();
     }
-    if(path==="models"){
-      const select=page.getByLabel("Sequence version");
-      for(const version of ["2.1.0","2.0.0"]){
+    if (path === "models") {
+      const select = page.getByLabel("Sequence version");
+      for (const version of ["2.1.0", "2.0.0"]) {
         await select.selectOption(version);
-        await page.getByPlaceholder("Reason for comparison or rollback").fill("Simulation version comparison");
-        page.once("dialog",dialog=>dialog.accept());
+        await page
+          .getByPlaceholder("Reason for comparison or rollback")
+          .fill("Simulation version comparison");
+        page.once("dialog", (dialog) => dialog.accept());
         await page.getByText("Save experiment").click();
-        await expect(page.getByText("Selected version "+version,{exact:false})).toBeVisible();
+        await expect(
+          page.getByText("Selected version " + version, { exact: false }),
+        ).toBeVisible();
       }
     }
     if (path === "handover") {
@@ -167,7 +186,11 @@ test("simulation operations and review", async ({ page }) => {
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
   await capture("mobile-overview");
   await page.getByText("Sign out", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();

@@ -89,7 +89,9 @@ function Shell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [results,setResults]=useState<{kind:string;label:string;key_value:string}[]>([]);
+  const [results, setResults] = useState<
+    { kind: string; label: string; key_value: string }[]
+  >([]);
   const [cmdQuery, setCmdQuery] = useState("");
   const [error, setError] = useState("");
   const [stream, setStream] = useState("Connecting");
@@ -103,9 +105,13 @@ function Shell({
       setStream("Connected");
       window.dispatchEvent(new Event("alarm-update"));
     });
-    let timer: ReturnType<typeof setTimeout>|undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     es.addEventListener("alarm_event", () => {
-      if(!timer)timer=setTimeout(()=>{timer=undefined;window.dispatchEvent(new Event("alarm-update"));},1500);
+      if (!timer)
+        timer = setTimeout(() => {
+          timer = undefined;
+          window.dispatchEvent(new Event("alarm-update"));
+        }, 1500);
     });
     es.onerror = () => setStream("Reconnecting");
     const fail = (e: Event) => {
@@ -133,16 +139,24 @@ function Shell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  useEffect(()=>{
+  useEffect(() => {
     setResults([]);
-    if(!cmdOpen || cmdQuery.trim().length<2)return;
-    let valid=true;
-    const timer=setTimeout(()=>{
-      request<{items:typeof results}>("/api/v1/search?q="+encodeURIComponent(cmdQuery.trim()))
-        .then(r=>{if(valid)setResults(r.items)}).catch(()=>{});
-    },250);
-    return ()=>{valid=false; clearTimeout(timer)};
-  },[cmdQuery,cmdOpen]);
+    if (!cmdOpen || cmdQuery.trim().length < 2) return;
+    let valid = true;
+    const timer = setTimeout(() => {
+      request<{ items: typeof results }>(
+        "/api/v1/search?q=" + encodeURIComponent(cmdQuery.trim()),
+      )
+        .then((r) => {
+          if (valid) setResults(r.items);
+        })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      valid = false;
+      clearTimeout(timer);
+    };
+  }, [cmdQuery, cmdOpen]);
   const filteredNav = NAV_ITEMS.filter((item) =>
     item.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
@@ -305,7 +319,9 @@ function Shell({
               ))}
             </select>
             <span className="text-xs text-amber-300">{environment}</span>
-            <span className="text-xs hidden xl:block">Event stream &middot; {stream}</span>
+            <span className="text-xs hidden xl:block">
+              Event stream &middot; {stream}
+            </span>
             <select
               aria-label="Time range"
               className="field"
@@ -415,10 +431,24 @@ function Shell({
                 </button>
               </div>
               <div className="max-h-72 overflow-y-auto p-2 space-y-1">
-                {results.map(r=><button key={r.kind+r.key_value} className="block w-full text-left rounded-lg px-3 py-2 hover:bg-[var(--surface-elevated)] text-sm" onClick={()=>{
-                  const path=r.kind==="equipment"?"/alarms?asset=":r.kind==="tag"?"/alarms?tag=":"/incidents?id=";
-                  location.assign(path+encodeURIComponent(r.key_value));
-                }}><span className="text-teal-300 mr-3">{r.kind}</span>{r.label}</button>)}
+                {results.map((r) => (
+                  <button
+                    key={r.kind + r.key_value}
+                    className="block w-full text-left rounded-lg px-3 py-2 hover:bg-[var(--surface-elevated)] text-sm"
+                    onClick={() => {
+                      const path =
+                        r.kind === "equipment"
+                          ? "/alarms?asset="
+                          : r.kind === "tag"
+                            ? "/alarms?tag="
+                            : "/incidents?id=";
+                      location.assign(path + encodeURIComponent(r.key_value));
+                    }}
+                  >
+                    <span className="text-teal-300 mr-3">{r.kind}</span>
+                    {r.label}
+                  </button>
+                ))}
                 {filteredNav.map((item) => {
                   const Icon = item.icon;
                   return (

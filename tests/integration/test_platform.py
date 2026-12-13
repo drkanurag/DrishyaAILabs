@@ -545,3 +545,22 @@ def test_muted_notifications_and_unsupported_category(client):
         ).status_code
         == 400
     )
+
+
+def test_incident_links_and_neighbor_timing(client):
+    login(client)
+    details = client.get("/api/v1/assets/P-204/relationships").json()
+    pairs = details["first_activations"]
+    assert len(pairs) == 2
+    for pair in pairs:
+        source = pair["source_event"]
+        target = pair["target_event"]
+        assert source and target and pair["lag_seconds"] is not None
+        event = source["event_id"]
+        case = client.post(
+            "/api/v1/incidents",
+            json=dict(site_id=SITE, title="Review order", event_ids=[event]),
+        ).json()
+        alarm = client.get("/api/v1/alarms/" + event).json()
+        assert case["incident_id"] in {i["incident_id"] for i in alarm["incidents"]}
+        assert alarm["alarm"]["asset_id"] == pair["source"]
