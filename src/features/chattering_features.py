@@ -102,7 +102,15 @@ def build_chattering_features(events, cutoff, tag_name, asset_id, console_id=Non
     frame = events.copy()
     frame["occurred_at"] = pd.to_datetime(frame.occurred_at, utc=True, format="mixed")
     ts = pd.to_datetime(cutoff, utc=True)
-    frame = frame[frame.occurred_at < ts]
+    available = frame["occurred_at"] < ts
+    if "received_at" in frame.columns:
+        # Point-in-time inference must also exclude events that arrived after the
+        # cutoff, otherwise a late record leaks future knowledge into the result.
+        received = pd.to_datetime(
+            frame["received_at"], utc=True, format="mixed", errors="coerce"
+        )
+        available &= received <= ts
+    frame = frame[available]
     sites = frame.site_id.unique() if "site_id" in frame else []
     if len(sites) > 1:
         raise ValueError("Provide one site at a time")

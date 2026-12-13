@@ -64,3 +64,32 @@ Reviewed the deployed API boundary, site filters, production guards, data source
 - Handover jobs run in-process. Claims can be recovered after five minutes. Long-running or repeatedly interrupted tasks still need monitoring. Shift names are labels over rolling hours. A durable scheduler, production retention, aggregate caching and enterprise identity management remain open.
 - Replay shows up to 500 recent events. What-if covers tag exclusions, historical end time, delay, debounce, grouping and optional handling-time assumptions. Queueing strategies, optimization, roster-based reports and all-plant comparisons remain open.
 - Database and browser tests used small fixtures. No real production database, industrial workload, complete visual accessibility audit or cross-browser certification was available. See the [roadmap](PRODUCT_ROADMAP.md) for acceptance evidence.
+
+## Session update — 2026-12-13
+
+Inspected the reference repositories in
+[docs/ENGINEERING_REFERENCES.md](ENGINEERING_REFERENCES.md) and added the shared
+engineering rules to `AGENTS.md`, `CLAUDE.md`, the Cursor rule and the Copilot
+instructions. Paperclip is documented but not installed: it needs owner
+approval, a reviewed release and WSL2 on Windows. Free tiers are evaluated in
+[docs/FREE_RESOURCE_EVALUATION.md](FREE_RESOURCE_EVALUATION.md); none were
+activated.
+
+Two P0 items were addressed:
+
+- **DR-002 historical receipt-time leakage.** `predict_chattering_for_tag`
+  filtered only by `occurred_at`, so an event that arrived after the cutoff
+  could leak into historical inference. The query now also requires
+  `received_at <= cutoff`, and `build_chattering_features` drops late arrivals
+  when `received_at` is present. Three regression tests were added in
+  `tests/unit/test_receipt_time_leakage.py`. Targeted backend run: 22 passed.
+- **DR-001 mobile layout.** Added targeted grid, table and text utilities;
+  the overview chart container now uses `min-w-0` and
+  `ResponsiveContainer minWidth={0}`; the browser test checks widths 320, 360,
+  390, 430, 768, 1024 and 1440 for horizontal overflow. Frontend lint,
+  typecheck, 7 Vitest tests and the production build passed. The Playwright
+  journey was not run because it needs the full Compose stack.
+
+DR-003 (main branch protection) is blocked: `gh` is not installed and this
+environment has no GitHub admin credentials. The remaining backlog is tracked
+in [docs/V4_1_IMPLEMENTATION_TRACKER.md](V4_1_IMPLEMENTATION_TRACKER.md).

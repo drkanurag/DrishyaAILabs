@@ -253,8 +253,8 @@ export default function OverviewPage() {
               </p>
             </div>
           </div>
-          <div className="h-60">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-60 w-full min-w-0 max-w-full">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart data={overview.timeline}>
                 <defs>
                   <linearGradient id="gradHigh" x1="0" y1="0" x2="0" y2="1">
@@ -421,7 +421,7 @@ export default function OverviewPage() {
               View all alarms <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
-          <div className="overflow-x-auto">
+          <div className="responsive-table">
             <table className="w-full text-xs text-left">
               <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
                 <tr>
@@ -458,7 +458,7 @@ export default function OverviewPage() {
                         ({ev.asset_id || "N/A"})
                       </span>
                     </td>
-                    <td className="py-2.5 pr-3 text-[var(--text-secondary)] max-w-[220px] truncate">
+                    <td className="py-2.5 pr-3 text-[var(--text-secondary)] max-w-[220px] truncate responsive-text">
                       {ev.message}
                     </td>
                     <td className="py-2.5 pr-3">

@@ -1,0 +1,19 @@
+---
+description: Drishya engineering guidelines derived from Karpathy Skills
+alwaysApply: true
+---
+
+# Drishya Engineering Guidelines
+
+The authoritative baseline is AGENTS.md. Apply these rules to every edit.
+
+- Think before coding: inspect code and tests, find root causes, state assumptions.
+- Simplicity first: smallest maintainable change, no speculative abstractions.
+- Surgical changes: touch only necessary files, preserve unrelated code and tests.
+- Goal-driven: define acceptance criteria, reproduce defects, verify with tests.
+- Multi-agent: claim tasks, coordinate file ownership, use an independent review.
+- Security: no secrets, no independent paid infrastructure, no plant control,
+  no bypass of authentication or site authorization.
+- Git: no force-push, no automatic merge to main, no bypass of CI.
+- ML: no fabricated metrics, no future leakage, distinguish simulation from
+  industrial validation.

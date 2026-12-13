@@ -73,9 +73,11 @@ def predict_chattering_for_tag(
 
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT event_id, site_id, asset_id, console_id, tag_name, alarm_type, state, priority, occurred_at
+            """SELECT event_id, site_id, asset_id, console_id, tag_name, alarm_type, state, priority, occurred_at, received_at
                FROM alarm_events
-               WHERE site_id = :p0 AND occurred_at>=:p1 AND occurred_at<:p2 ORDER BY occurred_at ASC""",
+               WHERE site_id = :p0 AND occurred_at>=:p1 AND occurred_at<:p2
+                 AND received_at<=:p2
+               ORDER BY occurred_at ASC, received_at ASC, event_id ASC""",
             (
                 site_id,
                 (cutoff_ts - timedelta(hours=24)).isoformat(),
@@ -97,6 +99,7 @@ def predict_chattering_for_tag(
                 "state",
                 "priority",
                 "occurred_at",
+                "received_at",
             ]
         )
     )
