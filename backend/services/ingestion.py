@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.schemas.alarm import AlarmEventInput
+from backend.services.alarm_lifecycle import derive_instance
 from backend.services.alarm_policy import (
     CHATTERING_MINIMUM_ACTIVATIONS,
     CHATTERING_WINDOW_MINUTES,
@@ -115,6 +116,7 @@ def ingest_validated_event(
             "INSERT INTO event_stream(site_id,event_id) VALUES (:p0,:p1)",
             (event.site_id, uid),
         )
+        derive_instance(db, record)
         if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
             notify(
                 db,

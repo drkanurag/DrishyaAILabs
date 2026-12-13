@@ -34,6 +34,8 @@ measured evidence recorded here.
 | DR-009 | Threshold-crossing notifications | VERIFIED | `crossed_threshold` used for chattering and flood notices; `tests/unit/test_alarm_policy.py` |
 | DR-010 | Unverified feedback is not model drift | VERIFIED | `model_status` in `prediction_service.py`; `tests/unit/test_model_monitoring.py` |
 | DR-011 | Repeated artifact hashing | VERIFIED | `file_digest` cache keyed by path, size and mtime |
+| DR-035 (brief DR-007) | Canonical alarm identity with separate activation instances | TESTED on SQLite; PostgreSQL run not executed here | `backend/services/alarm_lifecycle.py`; table `alarm_instances` in `backend/core/models.py` and migration `0004_alarm_instances`; legacy events are backfilled |
+| DR-036 (brief DR-008) | Acknowledgement targets only the current uncleared activation | TESTED on SQLite; PostgreSQL run not executed here | guarded update on `alarm_instances` in `backend/api/routes/alarms.py`; `tests/integration/test_alarm_lifecycle.py` covers duplicate acknowledgement, reactivation, cleared activation, reused tag and cross-site access |
 | DR-012 | In-process report jobs | NOT_STARTED | |
 | DR-013 | PostgreSQL row-level security | NOT_STARTED | |
 | DR-014 | Restricted database roles | NOT_STARTED | |

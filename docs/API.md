@@ -47,7 +47,7 @@ with httpx.Client(base_url="http://127.0.0.1:3000/api/v1/", timeout=15) as clien
 | events, events/{id} | GET list or single record. List supports search, priority, state, asset_id, console_id, tag_name, start, end, hours, order, limit up to 500 and offset. POST events accepts one JSON record. |
 | events/csv, events/simulate | POST raw UTF-8 text/csv with a header and 1 to 1000 rows, or request 1 to 20 simulated events on a simulation site. Inspect each CSV row result. |
 | events/stream, events/adapters/status | GET SSE stream or adapter configuration status. Supply Last-Event-ID for recovery. |
-| alarms, alarms/{id}, alarms/{id}/acknowledge | GET list and detail. POST acknowledgement writes local metadata for an activation. |
+| alarms, alarms/{id}, alarms/{id}/acknowledge | GET list and detail. Detail includes the `activation` instance. POST acknowledgement writes local metadata to the current uncleared activation only. A duplicate, cleared or historical activation returns 409. |
 | metrics/overview, metrics/floods, metrics/chattering, metrics/bad-actors | GET site analytics with a rolling hours parameter. |
 | assets, assets/graph, assets/{id}/relationships | GET registry, graph or one asset's evidence. |
 | predictions/chattering, predictions/next-alarm, predictions/equipment | POST observed cadence with tag_name, asset_id and site_id. GET experimental ranking with current_alarm_type, or compare asset counts over two periods. |

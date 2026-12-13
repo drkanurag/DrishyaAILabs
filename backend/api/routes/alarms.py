@@ -15,6 +15,7 @@ from backend.schemas.analytics import (
     FloodsResponse,
     OverviewResponse,
 )
+from backend.services.alarm_lifecycle import instance_for_event
 from backend.services.analytics import (
     _load_events_df,
     compute_chattering_tags,
@@ -67,9 +68,16 @@ def get_alarm(alarm_id: str) -> dict[str, Any]:
             WHERE i.site_id=:p0 AND ie.event_id=:p1 ORDER BY i.created_at DESC LIMIT 25""",
             (current_site.get(), alarm_id),
         ).fetchall()
+        activation = conn.execute(
+            """SELECT instance_id, canonical_alarm_id, activated_at, cleared_at,
+                      acknowledged_at, acknowledged_by
+               FROM alarm_instances WHERE site_id=:p0 AND activation_event_id=:p1""",
+            (current_site.get(), alarm_id),
+        ).fetchone()
     return {
         "alarm": dict(row),
         "tag_metadata": dict(tag_info) if tag_info else None,
+        "activation": dict(activation) if activation else None,
         "incidents": [dict(i) for i in cases],
     }
 
@@ -80,34 +88,53 @@ def acknowledge_alarm(
     actor: dict[str, Any] = Depends(get_current_actor),
 ) -> dict[str, Any]:
     require_permission(actor, "acknowledge:alarms")
+    site = current_site.get()
     now_iso = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT event_id, tag_name FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
-            (alarm_id, current_site.get()),
+            "SELECT * FROM alarm_events WHERE event_id = :p0 AND site_id = :p1",
+            (alarm_id, site),
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
+        # Only the activation instance opened by this event can be acknowledged.
+        activation = instance_for_event(conn, site, row)
+        if not activation:
+            raise HTTPException(409, "Only an uncleared activation can be acknowledged")
         changed = conn.execute(
-            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3 AND state='ACTIVE' AND acknowledged_at IS NULL",
-            (actor["username"], now_iso, alarm_id, current_site.get()),
+            "UPDATE alarm_instances SET acknowledged_at = :p0, acknowledged_by = :p1 WHERE instance_id = :p2 AND site_id = :p3 AND cleared_at IS NULL AND acknowledged_at IS NULL",
+            (now_iso, actor["username"], activation["instance_id"], site),
         )
         if not changed.rowcount:
             raise HTTPException(
-                409, "Only unacknowledged activations can be acknowledged"
+                409, "Only an unacknowledged, uncleared activation can be acknowledged"
             )
+        conn.execute(
+            "UPDATE alarm_events SET acknowledged_by = :p0, acknowledged_at = :p1 WHERE event_id = :p2 AND site_id = :p3 AND acknowledged_at IS NULL",
+            (
+                actor["username"],
+                now_iso,
+                activation["activation_event_id"],
+                site,
+            ),
+        )
         record_audit(
             conn,
             actor=actor["username"],
             role_name=actor["role"],
             action="ACKNOWLEDGE_ALARM",
-            resource_type="alarm_event",
-            resource_id=alarm_id,
-            details={"tag_name": row["tag_name"]},
+            resource_type="alarm_activation",
+            resource_id=activation["instance_id"],
+            details={
+                "tag_name": row["tag_name"],
+                "activation_event_id": activation["activation_event_id"],
+                "canonical_alarm_id": activation["canonical_alarm_id"],
+            },
         )
     return {
         "status": "ACKNOWLEDGED",
         "alarm_id": alarm_id,
+        "activation_instance_id": activation["instance_id"],
         "acknowledged_by": actor["username"],
         "acknowledged_at": now_iso,
     }

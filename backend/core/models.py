@@ -178,6 +178,48 @@ class AlarmEvent(Base):
     )
 
 
+class AlarmInstance(Base):
+    """One activation of a canonical alarm, separate from the event history."""
+
+    __tablename__ = "alarm_instances"
+    __table_args__ = (
+        Index(
+            "ix_alarm_instances_open",
+            "site_id",
+            "canonical_alarm_id",
+            "cleared_at",
+        ),
+    )
+
+    instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    canonical_alarm_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    site_id: Mapped[str] = mapped_column(
+        ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    console_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tag_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    alarm_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    activation_event_id: Mapped[str] = mapped_column(
+        ForeignKey("alarm_events.event_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    clearance_event_id: Mapped[str | None] = mapped_column(
+        ForeignKey("alarm_events.event_id", ondelete="SET NULL"), nullable=True
+    )
+    activated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    cleared_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    acknowledged_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
 class QuarantinedEvent(Base):
     __tablename__ = "quarantined_events"
 

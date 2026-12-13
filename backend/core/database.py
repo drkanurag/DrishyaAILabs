@@ -617,6 +617,9 @@ def _seed_demo_data(conn: Database) -> None:
     conn.execute(
         "INSERT INTO event_stream(site_id,event_id) SELECT site_id,event_id FROM alarm_events ORDER BY occurred_at,event_id"
     )
+    from backend.services.alarm_lifecycle import rebuild_site_instances
+
+    rebuild_site_instances(conn, "sagd-demo-01")
 
 
 def record_audit(
