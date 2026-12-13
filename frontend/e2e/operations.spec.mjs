@@ -215,18 +215,14 @@ test("simulation operations and review", async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () =>
-              document.documentElement.scrollWidth <=
-              document.documentElement.clientWidth,
-          ),
-        { message: `Layout overflow at ${width}px` },
-      )
-      .toBe(true);
-    const measured = await layout();
+    // Measure repeatedly so a card that is still animating in cannot cause a
+    // false failure, and keep the last measurement for the error message.
+    let measured = await layout();
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (measured.documentWidth <= measured.viewport) break;
+      await page.waitForTimeout(250);
+      measured = await layout();
+    }
     expect(
       measured.documentWidth,
       `Layout overflow at ${width}px: ` + JSON.stringify(measured, null, 2),

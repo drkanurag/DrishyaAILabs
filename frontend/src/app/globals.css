@@ -216,6 +216,11 @@ header > div {
   min-width: 0;
   max-width: 100%;
 }
+/* Recharts keeps the tooltip box inside the chart wrapper. Clip it so a
+   tooltip near the edge cannot widen the page on a narrow screen. */
+.recharts-responsive-container {
+  overflow: hidden;
+}
 .responsive-table {
   width: 100%;
   max-width: 100%;
