@@ -190,6 +190,24 @@ test("simulation operations and review", async ({ page }) => {
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
+    `Horizontal overflow at 390px: ${JSON.stringify(
+      await page.evaluate(() => ({
+        viewport: window.innerWidth,
+        root: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+        offenders: [...document.querySelectorAll("body *")]
+          .map((element) => ({
+            tag: element.tagName,
+            className: typeof element.className === "string" ? element.className : "",
+            width: Math.round(element.getBoundingClientRect().width),
+            right: Math.round(element.getBoundingClientRect().right),
+            text: element.textContent?.trim().slice(0, 50),
+          }))
+          .filter((element) => element.right > window.innerWidth + 1)
+          .sort((left, right) => right.right - left.right)
+          .slice(0, 20),
+      })),
+    )}`,
   ).toBeTruthy();
   await capture("mobile-overview");
   await page.getByText("Sign out", { exact: true }).click();

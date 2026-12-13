@@ -564,3 +564,42 @@ def test_incident_links_and_neighbor_timing(client):
         alarm = client.get("/api/v1/alarms/" + event).json()
         assert case["incident_id"] in {i["incident_id"] for i in alarm["incidents"]}
         assert alarm["alarm"]["asset_id"] == pair["source"]
+
+
+def test_historical_prediction_excludes_late_received_event(client):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from backend.services.prediction_service import predict_chattering_for_tag
+
+    cutoff = datetime(2026, 1, 1, 10, 10, tzinfo=timezone.utc)
+    with get_conn() as db:
+        for source, occurred, received in (
+            ("visible", "2026-01-01T10:00:00+00:00", "2026-01-01T10:02:00+00:00"),
+            ("late", "2026-01-01T10:01:00+00:00", "2026-01-01T10:20:00+00:00"),
+        ):
+            db.execute(
+                """INSERT INTO alarm_events
+                   (event_id,source_event_id,site_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload)
+                   VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,:p9,:p10,:p11,:p12,:p13)""",
+                (
+                    str(uuid4()),
+                    source,
+                    SITE,
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "PIT-HISTORICAL",
+                    "Pressure",
+                    "ACTIVE",
+                    "HIGH",
+                    "historical point-in-time test",
+                    occurred,
+                    received,
+                    "SIMULATION",
+                    "{}",
+                ),
+            )
+    result = predict_chattering_for_tag(
+        SITE, "PIT-HISTORICAL", "P-204", "CONSOLE-EVAP", cutoff
+    )
+    assert result["historical_evidence"]["repeat_30m"] == 1

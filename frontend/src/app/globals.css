@@ -21,6 +21,8 @@
 
 html,
 body {
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--background);
   color: var(--text-primary);
   font-family:
