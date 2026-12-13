@@ -101,6 +101,9 @@ test("simulation operations and review", async ({ page }) => {
     page.getByText("Evaluate repeated pressure notifications"),
   ).toBeVisible();
   for (const [path, ready] of [
+    ["historical", "Monthly alarm volume"],
+    ["case-study", "Exhibit 1"],
+    ["data-health", "Historical case data"],
     ["floods", "CONSOLE-EVAP"],
     ["bad-actors", "PI-204A"],
     ["asset-graph", "Centrifugal Pump"],
@@ -228,7 +231,22 @@ test("simulation operations and review", async ({ page }) => {
       `Layout overflow at ${width}px: ` + JSON.stringify(measured, null, 2),
     ).toBeLessThanOrEqual(measured.viewport);
   }
+  // The new data pages must not overflow the smallest screens either.
+  for (const path of ["historical", "case-study", "data-health"]) {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(base + "/" + path, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(800);
+      const measured = await layout();
+      expect(
+        measured.documentWidth,
+        `${path} overflow at ${width}px: ` + JSON.stringify(measured, null, 2),
+      ).toBeLessThanOrEqual(measured.viewport);
+    }
+  }
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
   await page.getByLabel("Open menu").click();
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();

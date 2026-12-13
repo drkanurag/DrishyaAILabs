@@ -62,4 +62,5 @@ Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.
 - [API and ingestion](docs/API.md) and [field definitions](docs/DATA_DICTIONARY.md)
 - [Access controls and remaining risks](docs/SECURITY.md)
 - [Deployment](docs/DEPLOYMENT.md) and [model evaluation](docs/ML_MODEL_CARD.md)
+- [Historical alarm data](docs/HISTORICAL_DATA.md) and its import workflow
 - [Roadmap](docs/PRODUCT_ROADMAP.md), [change log](docs/CHANGELOG.md) and [changed files](docs/FILES.md)

@@ -91,3 +91,22 @@ approves and the service is available.
   still connects as the owner, so RLS protects only connections that use
   `drishya_app` or `drishya_readonly`. Moving the application login to
   `drishya_app` and setting `drishya.site_id` in `get_conn()` is the next step.
+
+## Historical alarm module (2026-12-13)
+
+| Item | Status | Evidence |
+|---|---|---|
+| Dataset tables and RLS (`0009_sagd_historical`) | VERIFIED | Applied to PostgreSQL 16; 3 tables, 5 indexes, RLS policies for `drishya_app` and `drishya_readonly` |
+| CLI import (`backend.import_sagd_dataset`) | VERIFIED | 85,397 rows stored, 0 rejected, 14,495 repeated-field rows kept, `file_sha256 5db25e4f...`; a second run returns `ALREADY_IMPORTED` |
+| Administrator upload (raw 15 MB stream) | TESTED | Non-ZIP body returns 422, engineer returns 403, anonymous returns 401 on a fresh SQLite database |
+| Historical analytics API | VERIFIED | On the imported PostgreSQL database: overview 85,397 records, 701 tags, timeline month sums match, 1,062 flood episodes, 1.05 % flood time, 30 repetition tags, Markov rows sum to 1 |
+| Historical dashboard, case study page, Data Health page | TESTED | `npm run build` passes; pages render in the browser workflow at 320 to 1440 px |
+| Backend suite | VERIFIED | 81 passed with `DRISHYA_TEST_POSTGRES_URL` |
+| Frontend checks | VERIFIED | lint, typecheck, 7 unit tests and build pass |
+
+### Historical limitations
+
+- The workbook has no console, asset or clear-event fields, so flood analysis is
+  plant-wide and chattering is a repetition proxy.
+- The chattering classifier stays disabled; the module reports labels and
+  observed repetition side by side without merging them.

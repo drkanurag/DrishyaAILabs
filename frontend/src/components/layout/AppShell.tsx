@@ -5,10 +5,12 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Bot,
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Database,
   FileText,
   FlaskConical,
   GitBranch,
@@ -20,6 +22,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  TrendingUp,
   User,
   X,
 } from "lucide-react";
@@ -42,6 +45,8 @@ import {
 import { SessionGate } from "./SessionGate";
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/historical", label: "Historical Data", icon: TrendingUp },
+  { href: "/case-study", label: "Case Study", icon: BookOpen },
   { href: "/alarms", label: "Live Alarm Feed", icon: Radio },
   { href: "/floods", label: "Alarm Floods", icon: Activity },
   { href: "/bad-actors", label: "Bad Actors", icon: BarChart3 },
@@ -60,6 +65,7 @@ const NAV_ITEMS = [
   },
   { href: "/models", label: "Model Performance", icon: ShieldCheck },
   { href: "/notifications", label: "Notifications", icon: Bell },
+  { href: "/data-health", label: "Data Health", icon: Database },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

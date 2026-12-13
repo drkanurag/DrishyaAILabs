@@ -114,7 +114,207 @@ export function csv(name: string, rows: object[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+export type DatasetStatus = {
+  site_id: string;
+  historical: {
+    records: number;
+    unique_tags: number;
+    coverage_start: string | null;
+    coverage_end: string | null;
+    source: string;
+  };
+  operational: {
+    events: number;
+    latest_event_at: string | null;
+    source: string;
+  };
+  latest_import: {
+    import_id: string;
+    dataset_version: string;
+    status: string;
+    imported_rows: number;
+    coverage_start: string | null;
+    coverage_end: string | null;
+    completed_at: string | null;
+  } | null;
+};
+
+export type HistoricalOverview = {
+  range: { first_at: string | null; last_at: string | null; timezone: string };
+  totals: {
+    records: number;
+    unique_tags: number;
+    alarm_groups: number;
+    three_k_series: number;
+    evaporator_records: number;
+    miscellaneous_records: number;
+  };
+  severity: { severity: number; count: number }[];
+  alarm_types: { alarm_type: string; count: number }[];
+  plant_area: { plant_area: string; count: number }[];
+  note: string;
+};
+
+export type HistoricalTimeline = {
+  bucket: string;
+  points: { bucket: string | number; count: number }[];
+  shift_totals?: { shift: string; count: number }[];
+  range: { first_at: string | null; last_at: string | null };
+};
+
+export type HistoricalTags = {
+  tags: {
+    tag_name: string;
+    alarm_group: string;
+    alarm_type: string;
+    count: number;
+    first_at: string;
+    last_at: string;
+  }[];
+  groups: { alarm_group: string; count: number }[];
+  tag_count: number;
+};
+
+export type HistoricalFloods = {
+  rule: { window_minutes: number; threshold: number; scope: string };
+  episodes: {
+    started_at: string;
+    ended_at: string;
+    alarms: number;
+    peak_per_10_min: number;
+    minutes: number;
+  }[];
+  episode_count: number;
+  monthly: { month: string; floods: number }[];
+  time_in_flood_percent: number;
+  records: number;
+  note: string;
+};
+
+export type HistoricalChattering = {
+  rule: { min_repeats: number; definition: string };
+  tags: {
+    tag_name: string;
+    repeated_minutes: number;
+    occurrences: number;
+    peak_per_minute: number;
+  }[];
+  tag_count: number;
+  note: string;
+};
+
+export type HistoricalMarkov = {
+  available: boolean;
+  reason?: string;
+  types?: string[];
+  counts?: Record<string, Record<string, number>>;
+  probabilities?: Record<string, Record<string, number>>;
+  most_likely_next?: Record<string, string>;
+  meaning?: string;
+  dataset_version?: string;
+};
+
+export type CaseStudy = {
+  date: string;
+  exhibit_1: { hour: string; alarms: number }[];
+  first_shift_alarms: number;
+  first_shift_unique_tags: number;
+  day_alarms: number;
+  day_unique_tags: number;
+  shifts: { shift: string; hours: string }[];
+  operators_per_shift: string;
+  source: string;
+};
+
+export type ImportResult = {
+  status: string;
+  import_id?: string;
+  imported_rows?: number;
+  stored_rows?: number;
+  rejected_rows?: number;
+  duplicate_rows?: number;
+  coverage_start?: string;
+  coverage_end?: string;
+  file_sha256?: string;
+  message?: string;
+  sheets?: { training_rows: number; test_rows: number; historical_rows: number };
+  unique_tags?: number;
+  severity_counts?: Record<string, number>;
+  alarm_type_counts?: Record<string, number>;
+  preview?: {
+    source_order: number;
+    occurred_at: string;
+    tag_name: string;
+    severity: number;
+    alarm_group: string;
+    alarm_type: string;
+  }[];
+};
+
 export const api = {
+  datasetStatus: () => request<DatasetStatus>("/api/v1/datasets/status"),
+  datasetImports: (limit = 20) =>
+    request<{ items: Array<Record<string, unknown>> }>(
+      `/api/v1/datasets/imports?limit=${limit}`,
+    ),
+  historicalOverview: (query = "") =>
+    request<HistoricalOverview>(`/api/v1/historical/overview?${query}`),
+  historicalTimeline: (query = "", bucket = "month") =>
+    request<HistoricalTimeline>(
+      `/api/v1/historical/timeline?bucket=${bucket}&${query}`,
+    ),
+  historicalTags: (query = "", limit = 10, order = "desc") =>
+    request<HistoricalTags>(
+      `/api/v1/historical/tags?limit=${limit}&order=${order}&${query}`,
+    ),
+  historicalFloods: (query = "") =>
+    request<HistoricalFloods>(`/api/v1/historical/floods?${query}`),
+  historicalChattering: (query = "") =>
+    request<HistoricalChattering>(`/api/v1/historical/chattering?${query}`),
+  historicalMarkov: () =>
+    request<HistoricalMarkov>("/api/v1/historical/markov"),
+  caseStudy: () => request<CaseStudy>("/api/v1/historical/case-study"),
+  uploadDataset: async (
+    file: File,
+    mode: "dry_run" | "apply",
+    version: string,
+    replace = false,
+  ): Promise<ImportResult> => {
+    const headers = new Headers({ "Content-Type": "application/octet-stream" });
+    const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
+    if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
+    const qs = new URLSearchParams({
+      mode,
+      version,
+      replace: String(replace),
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 240000);
+    try {
+      const res = await fetch(scoped(`/api/v1/datasets/imports?${qs}`), {
+        method: "POST",
+        body: file,
+        headers,
+        credentials: "include",
+        signal: controller.signal,
+        cache: "no-store",
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok)
+        throw new ApiError(
+          typeof body?.detail === "string"
+            ? body.detail
+            : "Import failed (" + res.status + ")",
+          res.status,
+        );
+      return body as ImportResult;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError("Upload failed or timed out", 0);
+    } finally {
+      clearTimeout(timer);
+    }
+  },
   getOverview: (siteId = site, hours = 24) =>
     request<import("@/types/plant").OverviewMetrics>(
       `/api/v1/metrics/overview?site_id=${siteId}&hours=${hours}`,

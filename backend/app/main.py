@@ -15,8 +15,10 @@ from backend.api.routes import (
     alarms,
     assets,
     auth,
+    datasets,
     events,
     feedback,
+    historical,
     incidents,
     investigations,
     predictions,
@@ -31,6 +33,38 @@ stats = Counter()
 buckets = Counter()
 logger = logging.getLogger("uvicorn.error")
 redis = None
+UPLOAD_PATH = "/api/v1/datasets/imports"
+
+
+def _is_dataset_upload(request: Request) -> bool:
+    """A workbook is sent as a raw body, not as multipart form data."""
+    return (
+        request.url.path == UPLOAD_PATH
+        and request.method == "POST"
+        and request.headers.get("content-type", "").split(";")[0].strip()
+        == "application/octet-stream"
+    )
+
+
+async def _spool_upload(request: Request) -> str:
+    """Stream an upload to a private temporary file with its own size limit."""
+    import tempfile
+    from pathlib import Path
+
+    handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > settings.MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "Payload too large")
+            handle.write(chunk)
+    except Exception:
+        handle.close()
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+    handle.close()
+    return handle.name
 
 
 @asynccontextmanager
@@ -117,6 +151,7 @@ async def authorize(request):
     sites = request.query_params.getlist("site_id")
     if (
         write
+        and request.url.path != "/api/v1/datasets/imports"
         and request.headers.get("content-type", "").split(";")[0].strip() != "text/csv"
     ):
         try:
@@ -143,14 +178,18 @@ async def middleware(request: Request, call_next):
     started = time.perf_counter()
     rid = uuid.uuid4().hex
     try:
-        size = 0
-        chunks = []
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > settings.MAX_REQUEST_BYTES:
-                raise HTTPException(413, "Payload too large")
-            chunks.append(chunk)
-        request._body = b"".join(chunks)
+        if _is_dataset_upload(request):
+            request.state.upload_path = await _spool_upload(request)
+            request._body = b""
+        else:
+            size = 0
+            chunks = []
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > settings.MAX_REQUEST_BYTES:
+                    raise HTTPException(413, "Payload too large")
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
         await authorize(request)
         response = await call_next(request)
     except HTTPException as e:
@@ -276,5 +315,7 @@ for module in (
     reports,
     feedback,
     workspace,
+    historical,
+    datasets,
 ):
     app.include_router(module.router)
