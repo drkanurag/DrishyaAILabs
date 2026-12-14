@@ -379,6 +379,83 @@
         "title": "Change",
         "type": "object"
       },
+      "ChangeProposalIn": {
+        "properties": {
+          "consequence_assessment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consequence Assessment"
+          },
+          "current_config": {
+            "additionalProperties": true,
+            "title": "Current Config",
+            "type": "object"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "process_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Review"
+          },
+          "proposed_config": {
+            "additionalProperties": true,
+            "title": "Proposed Config",
+            "type": "object"
+          },
+          "safety_review": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Safety Review"
+          },
+          "tag_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tag Name",
+            "type": "string"
+          },
+          "technical_reason": {
+            "maxLength": 4000,
+            "minLength": 3,
+            "title": "Technical Reason",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 255,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_name",
+          "title",
+          "technical_reason"
+        ],
+        "title": "ChangeProposalIn",
+        "type": "object"
+      },
       "ChatteringPredictionRequest": {
         "properties": {
           "asset_id": {
@@ -544,6 +621,71 @@
         "title": "Choice",
         "type": "object"
       },
+      "CitationCheckIn": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "citations": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Citations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "CitationCheckIn",
+        "type": "object"
+      },
+      "ConnectorIn": {
+        "properties": {
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          },
+          "connector_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector Id"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "default": true,
+            "title": "Read Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ConnectorIn",
+        "type": "object"
+      },
       "ConsoleWorkload": {
         "properties": {
           "alarms_per_hour": {
@@ -572,6 +714,96 @@
           "isa18_status"
         ],
         "title": "ConsoleWorkload",
+        "type": "object"
+      },
+      "CorrelateIn": {
+        "properties": {
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "relationships": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Relationships",
+            "type": "object"
+          },
+          "window_minutes": {
+            "default": 10,
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "CorrelateIn",
+        "type": "object"
+      },
+      "CorrelationReviewIn": {
+        "properties": {
+          "event_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Event Ids",
+            "type": "array"
+          },
+          "hypotheses": {
+            "additionalProperties": true,
+            "title": "Hypotheses",
+            "type": "object"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "window_end": {
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_start",
+          "window_end"
+        ],
+        "title": "CorrelationReviewIn",
+        "type": "object"
+      },
+      "DataQualityIn": {
+        "properties": {
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "title": "DataQualityIn",
         "type": "object"
       },
       "Document": {
@@ -605,6 +837,40 @@
           "content"
         ],
         "title": "Document",
+        "type": "object"
+      },
+      "EnqueueIn": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "string"
+          },
+          "recipient": {
+            "title": "Recipient",
+            "type": "string"
+          },
+          "route_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Route Id"
+          }
+        },
+        "required": [
+          "category",
+          "entity_id",
+          "recipient"
+        ],
+        "title": "EnqueueIn",
         "type": "object"
       },
       "EventPage": {
@@ -1038,6 +1304,226 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "MasterAlarmIn": {
+        "properties": {
+          "alarm_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alarm Class"
+          },
+          "approved_priority": {
+            "default": "MEDIUM",
+            "title": "Approved Priority",
+            "type": "string"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
+          "consequence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consequence"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "operator_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Response"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "plant_area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plant Area"
+          },
+          "process_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Unit"
+          },
+          "response_time_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Time Minutes"
+          },
+          "review_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Date"
+          },
+          "sop_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sop Document Id"
+          },
+          "source_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source System"
+          },
+          "tag_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tag Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_name"
+        ],
+        "title": "MasterAlarmIn",
+        "type": "object"
+      },
+      "NotificationRouteIn": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "role_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Name"
+          },
+          "shift_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift Name"
+          }
+        },
+        "required": [
+          "category"
+        ],
+        "title": "NotificationRouteIn",
+        "type": "object"
+      },
       "OverviewKPIs": {
         "properties": {
           "active_alarms": {
@@ -1167,6 +1653,28 @@
           "is_simulation"
         ],
         "title": "OverviewResponse",
+        "type": "object"
+      },
+      "PhilosophyIn": {
+        "properties": {
+          "change_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Note"
+          },
+          "config": {
+            "additionalProperties": true,
+            "title": "Config",
+            "type": "object"
+          }
+        },
+        "title": "PhilosophyIn",
         "type": "object"
       },
       "Policy": {
@@ -1313,6 +1821,57 @@
         "title": "ReviewPolicy",
         "type": "object"
       },
+      "ShelvingIn": {
+        "properties": {
+          "duration_minutes": {
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Duration Minutes",
+            "type": "integer"
+          },
+          "incident_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Id"
+          },
+          "maintenance_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maintenance Ref"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          },
+          "tag_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tag Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_name",
+          "reason",
+          "duration_minutes"
+        ],
+        "title": "ShelvingIn",
+        "type": "object"
+      },
       "Site": {
         "properties": {
           "code": {
@@ -1332,6 +1891,122 @@
           "code"
         ],
         "title": "Site",
+        "type": "object"
+      },
+      "SopIn": {
+        "properties": {
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "doc_type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Doc Type",
+            "type": "string"
+          },
+          "document_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Document Id",
+            "type": "string"
+          },
+          "effective_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "equipment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Equipment Ids",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "storage_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Ref"
+          },
+          "tag_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tag Names",
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 255,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "title",
+          "doc_type",
+          "version"
+        ],
+        "title": "SopIn",
         "type": "object"
       },
       "ValidationError": {
@@ -1612,6 +2287,187 @@
         "summary": "Acknowledge Alarm",
         "tags": [
           "alarms"
+        ]
+      }
+    },
+    "/api/v1/analysis/correlate": {
+      "post": {
+        "operationId": "correlate_api_v1_analysis_correlate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrelateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Correlate",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/v1/analysis/correlate/review": {
+      "post": {
+        "operationId": "save_correlation_review_api_v1_analysis_correlate_review_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Correlation Review",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/v1/analysis/data-quality": {
+      "post": {
+        "operationId": "data_quality_api_v1_analysis_data_quality_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataQualityIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Data Quality",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/v1/analysis/performance/metrics": {
+      "get": {
+        "operationId": "performance_metrics_api_v1_analysis_performance_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Performance Metrics",
+        "tags": [
+          "analysis"
+        ]
+      }
+    },
+    "/api/v1/analysis/performance/summary": {
+      "get": {
+        "operationId": "performance_summary_api_v1_analysis_performance_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 720,
+              "minimum": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Performance Summary",
+        "tags": [
+          "analysis"
         ]
       }
     },
@@ -2043,6 +2899,274 @@
         "summary": "Manage",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/change-proposals": {
+      "get": {
+        "operationId": "list_change_proposals_api_v1_change_proposals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Change Proposals",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "create_change_proposal_api_v1_change_proposals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeProposalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Change Proposal",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/change-proposals/{proposal_id}/decide": {
+      "post": {
+        "operationId": "decide_change_proposal_api_v1_change_proposals__proposal_id__decide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": true,
+            "schema": {
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "note",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Note"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Change Proposal",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/connectors": {
+      "get": {
+        "operationId": "list_connectors_api_v1_connectors_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Connectors",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_connector_api_v1_connectors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upsert Connector",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/connectors/{connector_id}/health": {
+      "post": {
+        "operationId": "connector_health_api_v1_connectors__connector_id__health_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connector_id",
+            "required": true,
+            "schema": {
+              "title": "Connector Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Health",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connector Health",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/correlation-reviews": {
+      "post": {
+        "operationId": "create_correlation_review_api_v1_correlation_reviews_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrelationReviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Correlation Review",
+        "tags": [
+          "governance"
         ]
       }
     },
@@ -3836,6 +4960,153 @@
         ]
       }
     },
+    "/api/v1/master-alarms": {
+      "get": {
+        "operationId": "list_master_alarms_api_v1_master_alarms_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Master Alarms",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "create_master_alarm_api_v1_master_alarms_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterAlarmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Master Alarm",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/master-alarms/{master_alarm_id}/approve": {
+      "post": {
+        "operationId": "approve_master_alarm_api_v1_master_alarms__master_alarm_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "master_alarm_id",
+            "required": true,
+            "schema": {
+              "title": "Master Alarm Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "change_note",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Change Note"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Master Alarm",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
     "/api/v1/metrics/bad-actors": {
       "get": {
         "operationId": "metrics_bad_actors_api_v1_metrics_bad_actors_get",
@@ -4120,6 +5391,103 @@
         ]
       }
     },
+    "/api/v1/notification-routes": {
+      "get": {
+        "operationId": "list_notification_routes_api_v1_notification_routes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Notification Routes",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "create_notification_route_api_v1_notification_routes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationRouteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Notification Route",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/notification-routes/test": {
+      "post": {
+        "operationId": "test_routing_api_v1_notification_routes_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Routing",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "operationId": "notifications_api_v1_notifications_get",
@@ -4174,6 +5542,45 @@
         ]
       }
     },
+    "/api/v1/notifications/enqueue": {
+      "post": {
+        "operationId": "enqueue_notification_api_v1_notifications_enqueue_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnqueueIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enqueue Notification",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
     "/api/v1/notifications/{uid}/read": {
       "post": {
         "operationId": "mark_api_v1_notifications__uid__read_post",
@@ -4211,6 +5618,104 @@
         "summary": "Mark",
         "tags": [
           "workspace"
+        ]
+      }
+    },
+    "/api/v1/philosophy": {
+      "post": {
+        "operationId": "create_philosophy_api_v1_philosophy_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhilosophyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Philosophy",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/philosophy/active": {
+      "get": {
+        "operationId": "active_philosophy_api_v1_philosophy_active_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Active Philosophy",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/philosophy/{philosophy_id}/approve": {
+      "post": {
+        "operationId": "approve_philosophy_api_v1_philosophy__philosophy_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "philosophy_id",
+            "required": true,
+            "schema": {
+              "title": "Philosophy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Philosophy",
+        "tags": [
+          "governance"
         ]
       }
     },
@@ -4779,6 +6284,205 @@
         ]
       }
     },
+    "/api/v1/shelvings": {
+      "get": {
+        "operationId": "list_shelvings_api_v1_shelvings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Shelvings",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "request_shelving_api_v1_shelvings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShelvingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Shelving",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/shelvings/expire": {
+      "post": {
+        "operationId": "expire_shelvings_api_v1_shelvings_expire_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Expire Shelvings",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/shelvings/{shelving_id}/approve": {
+      "post": {
+        "operationId": "approve_shelving_api_v1_shelvings__shelving_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shelving_id",
+            "required": true,
+            "schema": {
+              "title": "Shelving Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Shelving",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/shelvings/{shelving_id}/revoke": {
+      "post": {
+        "operationId": "revoke_shelving_api_v1_shelvings__shelving_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shelving_id",
+            "required": true,
+            "schema": {
+              "title": "Shelving Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Shelving",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
     "/api/v1/simulations/what-if": {
       "post": {
         "operationId": "run_what_if_api_v1_simulations_what_if_post",
@@ -4858,6 +6562,163 @@
         "summary": "Add Site",
         "tags": [
           "workspace"
+        ]
+      }
+    },
+    "/api/v1/sop-documents": {
+      "get": {
+        "operationId": "list_sops_api_v1_sop_documents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "approved_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Approved Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Sops",
+        "tags": [
+          "governance"
+        ]
+      },
+      "post": {
+        "operationId": "create_sop_api_v1_sop_documents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SopIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Sop",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/sop-documents/citation-check": {
+      "post": {
+        "operationId": "citation_check_endpoint_api_v1_sop_documents_citation_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CitationCheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Citation Check Endpoint",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/sop-documents/{record_id}/approve": {
+      "post": {
+        "operationId": "approve_sop_api_v1_sop_documents__record_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Sop",
+        "tags": [
+          "governance"
         ]
       }
     },
