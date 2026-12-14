@@ -38,15 +38,20 @@ PostgreSQL database or the running Compose stack.
 | P1-002 | Canonical alarm metadata | NOT_STARTED |
 | P1-003 | Correct unresolved alarm calculations | TESTED: queue, overview and handovers use unresolved activation instances. Acknowledged but uncleared instances remain visible. |
 | P1-004 | Correct activation and recurrence counts | TESTED: recurrence and chattering use canonical groups; list and queue repeats exclude the initial activation. |
-| P1-005 | Notification deduplication | NOT_STARTED |
+| P1-005 | Notification deduplication | TESTED: atomic site-scoped structured-key enqueue (including legacy-key compatibility), concurrent worker leases, retry/backoff, and append-only attempt history. |
 | P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |
 
 ## Phase 3 — Machine learning
 
-P1-007 to P1-011 (receipt-aware training, SAGD cleaning, grouped validation,
-calibration, immutable versions, verified monitoring) are NOT_STARTED in this
-session. The earlier retraining result stays `NO_ACCEPTABLE_THRESHOLD`; no model
-was overwritten.
+The Markov sequence evaluation uses a chronological, tie-aware holdout.
+CHB uses nested tag-grouped tuning and sigmoid calibration; reports now record
+Brier score, workbook-fingerprinted model versions, and strict independent class
+support. The authorized workbook's labelled CHB sheets lack timestamps, and
+excluding all shared tags or feature vectors from the test sheet leaves **one
+negative row and no positives**. Independent recall cannot be estimated; the
+90% recall / 70% specificity release gate has not been met. Monitoring reports
+forecasting disabled and keeps outcome evidence separate from feedback. No
+evaluation artifact or workbook was added to the branch.
 
 ## Phase 4 — Infrastructure and security
 
@@ -126,3 +131,32 @@ approves and the service is available.
   and simulated operational overview median 54.0 → 24.5 ms. This does not
   measure browser rendering or hosted performance, and small changes may be noise.
 - Forecasting remains disabled; industrial integrations remain read-only.
+
+## Release validation after 242cb90
+
+- Mixed-era migration rehearsals on real PostgreSQL validated collisions,
+  repetitions, delayed clears, preserved acknowledgements and audit history,
+  and transaction rollback on ambiguous receipt order or tied opposing states.
+  Rehearse a restored **pre-0013** backup of the actual target before rollout;
+  an already-applied 0013 revision does not rerun automatically.
+- Verified queue/KPI/handovers share the same normalized open-instance source.
+  The PDF's fixed three occurrences in 60 seconds and the configurable
+  operational 30-minute recurrence indicator are separate.
+- Verified latest plant lookup wins, previous dashboard reads abort, and
+  pagination resets on site or time-range changes.
+- Isolated encrypted restore on PostgreSQL 16.2 against the updated schema:
+  fixture recovery-point lag **0.257 s** (one post-snapshot marker unavailable),
+  recovery and validation **0.383 s** (pre-provisioned target; not a production SLA).
+  Do not run old and new notification writers concurrently during cutover.
+- Full authorized SAGD workbook: **85,397 records, 701 tags**.
+  `tests/benchmark_sagd_dashboard.py` used authenticated in-process SQLite
+  requests. App startup excluding workbook import: **1,958.48 ms**.
+
+  | Endpoint | First response (ms) | Warm median (ms) | Warm p95 (ms) |
+  |---|---:|---:|---:|
+  | Historical overview | 283.80 | 5.86 | 13.92 |
+  | Historical floods | 863.53 | 835.39 | 995.67 |
+  | Operational overview (simulated) | 44.88 | 22.18 | 29.52 |
+
+  These are one local run (five warmups, 20 timed requests each), not browser,
+  network or hosted measurements. No performance improvement is claimed.

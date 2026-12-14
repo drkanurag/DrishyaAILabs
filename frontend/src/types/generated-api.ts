@@ -1808,6 +1808,7 @@ export interface components {
             chattering_tags: components["schemas"]["ChatteringTag"][];
             /** Count */
             count: number;
+            rule: components["schemas"]["OperationalRepetitionRule"];
             /** Site Id */
             site_id: string;
         };
@@ -2113,6 +2114,15 @@ export interface components {
             role_name?: string | null;
             /** Shift Name */
             shift_name?: string | null;
+        };
+        /** OperationalRepetitionRule */
+        OperationalRepetitionRule: {
+            /** Definition */
+            definition: string;
+            /** Min Repetitions */
+            min_repetitions: number;
+            /** Window Minutes */
+            window_minutes: number;
         };
         /** OverviewKPIs */
         OverviewKPIs: {
@@ -4362,6 +4372,7 @@ export interface operations {
         parameters: {
             query?: {
                 hours?: number;
+                min_repetitions?: number;
             };
             header?: never;
             path?: never;

@@ -406,11 +406,12 @@ export default function HistoricalAlarmAnalyticsPage() {
 
         <AnimatedCard>
           <h2 className="text-sm font-semibold mb-1">
-            Repetition proxy (per minute)
+            SAGD case rule · 60-second repetition
           </h2>
           <p className="text-[11px] text-[var(--text-secondary)] mb-3">
-            Occurrence timestamps only. This is not verified chattering, because
-            the workbook has no clear events.
+            Three or more occurrences of the same tag in a rolling 60-second
+            window. This is separate from the operational 30-minute cadence
+            rule, and without clear events it does not establish chattering.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
@@ -423,17 +424,17 @@ export default function HistoricalAlarmAnalyticsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {(chattering?.tags || []).map((t) => (
+                {(chattering?.case_tags || []).map((t) => (
                   <tr key={t.tag_name}>
                     <td className="py-2 pr-3 font-medium">{t.tag_name}</td>
                     <td className="py-2 pr-3 text-right tabular-nums">
-                      {t.repeated_minutes}
+                      {t.case_repetition_episodes}
                     </td>
                     <td className="py-2 pr-3 text-right tabular-nums">
-                      {t.occurrences}
+                      {t.case_repetition_occurrences}
                     </td>
                     <td className="py-2 text-right tabular-nums">
-                      {t.peak_per_minute}
+                      {t.case_peak_per_minute}
                     </td>
                   </tr>
                 ))}

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
@@ -27,6 +28,66 @@ def _identity(event):
 def _time(value):
     result = value if isinstance(value, datetime) else datetime.fromisoformat(value)
     return result.replace(tzinfo=UTC) if result.tzinfo is None else result
+
+
+def _replay_order(events):
+    """Keep stream order and interleave history only at an unambiguous receipt cut."""
+    streamed = sorted(
+        (e for e in events if e.get("seq") is not None), key=lambda e: e["seq"]
+    )
+    historic = [e for e in events if e.get("seq") is None]
+    transitions_at = defaultdict(set)
+    for event in historic:
+        if event["state"] in ("ACTIVE", "CLEARED"):
+            occurred = _time(event["occurred_at"])
+            received = _time(event["received_at"])
+            transitions = transitions_at[(received, occurred)]
+            transitions.add(event["state"])
+            if len(transitions) > 1:
+                raise RuntimeError(
+                    "Ambiguous historical alarm transitions: ACTIVE and CLEARED "
+                    "share receipt and occurrence timestamps. No changes will be committed. "
+                    "Review original events on a restored backup."
+                )
+    if not streamed:
+        # The SELECT provides the historical occurrence/receipt order.
+        return historic
+    if not historic:
+        return streamed
+
+    stamps = [_time(e["received_at"]) for e in streamed]
+    prefix_max = []
+    for stamp in stamps:
+        prefix_max.append(max(stamp, prefix_max[-1]) if prefix_max else stamp)
+    suffix_min = []
+    for stamp in reversed(stamps):
+        suffix_min.append(min(stamp, suffix_min[-1]) if suffix_min else stamp)
+    suffix_min.reverse()
+
+    gaps = defaultdict(list)
+    for event in sorted(
+        historic,
+        key=lambda e: (_time(e["received_at"]), _time(e["occurred_at"]), e["event_id"]),
+    ):
+        stamp = _time(event["received_at"])
+        # Every preceding stream receipt must be strictly earlier and every
+        # following receipt strictly later. A tie, or a timestamp between
+        # inverted stream receipts, cannot establish that cut.
+        strictly_before = bisect_left(prefix_max, stamp)
+        strictly_after = bisect_right(suffix_min, stamp)
+        if strictly_before != strictly_after:
+            raise RuntimeError(
+                "Ambiguous mixed alarm event ordering: historical receipt time "
+                "cannot be placed in stream order. No changes will be committed. "
+                "Rehearse on a restored backup and review the original event receipts."
+            )
+        gaps[strictly_before].append(event)
+    ordered = []
+    for position, event in enumerate(streamed):
+        ordered.extend(gaps[position])
+        ordered.append(event)
+    ordered.extend(gaps[len(streamed)])
+    return ordered
 
 
 def _plan(events, instances, links):
@@ -68,13 +129,18 @@ def _plan(events, instances, links):
             split.update((event_ids[eid], event_ids[anchor]))
     open_rows = {}
     replayed = {}
-    for e in events:
+    affected = defaultdict(list)
+    for event in events:
+        eid = event["event_id"]
+        key = event_ids[eid]
+        if key in split:
+            affected[key].append(event)
+        elif eid in by_activation:
+            repaired[eid] = by_activation[eid]["instance_id"]
+
+    for e in (event for group in affected.values() for event in _replay_order(group)):
         eid = e["event_id"]
         key = event_ids[eid]
-        if key not in split:
-            if eid in by_activation:
-                repaired[eid] = by_activation[eid]["instance_id"]
-            continue
         cur = open_rows.get(key)
         if e["state"] == "ACTIVE" and cur is None:
             old = by_activation.get(eid)
@@ -99,7 +165,9 @@ def _plan(events, instances, links):
         if cur is None:
             repaired[eid] = None
             continue
-        if _time(e["occurred_at"]) < _time(cur["activated_at"]):
+        if e["state"] == "CLEARED" and _time(e["occurred_at"]) < _time(
+            cur["activated_at"]
+        ):
             # Keep the observed event but do not attach a pre-activation transition.
             repaired[eid] = None
             continue
@@ -146,16 +214,19 @@ def upgrade():
         bind.execute(sa.text("SET LOCAL row_security = off"))
         bind.execute(
             sa.text(
-                "LOCK TABLE alarm_events, alarm_instances, alarm_instance_events IN SHARE ROW EXCLUSIVE MODE"
+                "LOCK TABLE alarm_events, event_stream, alarm_instances, alarm_instance_events IN SHARE ROW EXCLUSIVE MODE"
             )
         )
-    for (site,) in bind.execute(sa.text("SELECT site_id FROM sites")).all():
+    for (site,) in bind.execute(
+        sa.text("SELECT site_id FROM sites ORDER BY site_id")
+    ).all():
         args = {"site": site}
         events = (
             bind.execute(
                 sa.text(
                     """SELECT e.event_id, e.site_id, e.asset_id, e.console_id, e.tag_name, e.alarm_type,
-                      e.state, e.occurred_at, e.acknowledged_at, e.acknowledged_by
+                      e.state, e.occurred_at, e.received_at, e.acknowledged_at,
+                      e.acknowledged_by, s.seq
                FROM alarm_events e
                LEFT JOIN (SELECT event_id, MIN(seq) AS seq FROM event_stream
                           WHERE site_id=:site GROUP BY event_id) s ON s.event_id=e.event_id

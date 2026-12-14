@@ -147,7 +147,15 @@ def test_import_and_historical_analytics(tmp_path: Path) -> None:
 
         chatter = client.get("/api/v1/historical/chattering").json()
         assert chatter["rule"]["min_repeats"] == 3
+        assert chatter["case_rule"]["window_seconds"] == 60
+        assert chatter["case_rule"]["min_occurrences"] == 3
+        assert all(row["case_peak_per_minute"] >= 3 for row in chatter["case_tags"])
         assert all(item["occurrences"] >= 3 for item in chatter["tags"])
+        assert all(
+            row["operational_episodes"] == row["repeated_minutes"]
+            and row["operational_peak_in_window"] == row["peak_per_minute"]
+            for row in chatter["tags"]
+        )
 
         markov = client.get("/api/v1/historical/markov").json()
         assert markov["available"] is True

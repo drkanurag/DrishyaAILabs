@@ -1,8 +1,12 @@
-"""Notification routing helpers (pure)."""
+"""Notification routing and durable inbox delivery."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
+
+from backend.core.database import record_audit
 
 CATEGORIES = {
     "CRITICAL_ALARM",
@@ -44,7 +48,10 @@ def route(
 
 
 def dedupe_key(category: str, entity_id: str, recipient: str) -> str:
-    return f"{category}:{entity_id}:{recipient}"
+    payload = json.dumps(
+        [category, entity_id, recipient], ensure_ascii=False, separators=(",", ":")
+    )
+    return "v2:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def is_duplicate(existing_keys: set[str], key: str) -> bool:
@@ -58,12 +65,15 @@ def claim_delivery(conn, site_id, now, *, lease_seconds=60, max_attempts=5):
 
     token = uuid4().hex
     stamp = now.isoformat()
-    conn.execute(
+    expired = conn.execute(
         """UPDATE notification_deliveries SET status='FAILED', lease_token=NULL,
              lease_until=NULL, last_error='delivery lease expired after final attempt'
-           WHERE site_id=:p0 AND status='SENDING' AND lease_until<=:p1 AND attempts>=:p2""",
+           WHERE site_id=:p0 AND status='SENDING' AND lease_until<=:p1 AND attempts>=:p2
+           RETURNING delivery_id, attempts""",
         (site_id, stamp, max_attempts),
-    )
+    ).fetchall()
+    for item in expired:
+        _audit_delivery(conn, site_id, item, "LEASE_EXHAUSTED")
     predicate = """attempts<:p2 AND
       ((status IN ('PENDING','RETRY') AND (next_attempt_at IS NULL OR next_attempt_at<=:p1))
         OR (status='SENDING' AND lease_until<=:p1))"""
@@ -82,7 +92,23 @@ def claim_delivery(conn, site_id, now, *, lease_seconds=60, max_attempts=5):
             token,
         ),
     ).fetchone()
-    return dict(row) if row else None
+    if row is None:
+        return None
+    _audit_delivery(conn, site_id, row, "CLAIMED")
+    return dict(row)
+
+
+def _audit_delivery(conn, site_id, delivery, state):
+    record_audit(
+        conn,
+        "system",
+        "system",
+        f"NOTIFICATION_{state}",
+        "notification_delivery",
+        delivery["delivery_id"],
+        {"attempt": delivery["attempts"]},
+        site_id,
+    )
 
 
 def finish_delivery(conn, site_id, delivery, now, *, delivered, max_attempts=5):
@@ -92,25 +118,26 @@ def finish_delivery(conn, site_id, delivery, now, *, delivered, max_attempts=5):
     retry = not delivered and delivery["attempts"] < max_attempts
     status = "DELIVERED" if delivered else "RETRY" if retry else "FAILED"
     next_time = now + timedelta(seconds=min(3600, 15 * 2 ** (delivery["attempts"] - 1)))
-    return (
-        conn.execute(
-            """UPDATE notification_deliveries SET status=:p0, delivered_at=:p1,
+    result = conn.execute(
+        """UPDATE notification_deliveries SET status=:p0, delivered_at=:p1,
              next_attempt_at=:p2, last_error=:p3, lease_token=NULL, lease_until=NULL
            WHERE site_id=:p4 AND delivery_id=:p5 AND status='SENDING' AND lease_token=:p6
              AND lease_until>:p7""",
-            (
-                status,
-                now.isoformat() if delivered else None,
-                next_time.isoformat() if retry else None,
-                None if delivered else "transport did not confirm delivery",
-                site_id,
-                delivery["delivery_id"],
-                delivery["lease_token"],
-                now.isoformat(),
-            ),
-        ).rowcount
-        == 1
+        (
+            status,
+            now.isoformat() if delivered else None,
+            next_time.isoformat() if retry else None,
+            None if delivered else "transport did not confirm delivery",
+            site_id,
+            delivery["delivery_id"],
+            delivery["lease_token"],
+            now.isoformat(),
+        ),
     )
+    if result.rowcount != 1:
+        return False
+    _audit_delivery(conn, site_id, delivery, status)
+    return True
 
 
 def deliver_inbox_batch(site_id, *, maximum=25):

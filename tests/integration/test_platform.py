@@ -384,12 +384,24 @@ def test_state_carries_between_shifts(client):
     ack = f"/api/v1/alarms/{uid}/acknowledge" + endpoint
     assert client.post(ack).status_code == 200
     assert client.post(ack).status_code == 409
+    with get_conn(site_id=site) as db:
+        db.execute(
+            "UPDATE alarm_events SET priority=:p0 WHERE event_id=:p1 AND site_id=:p2",
+            (" critical ", uid, site),
+        )
+    queue = client.get("/api/v1/alarms/unresolved" + endpoint).json()
+    assert queue["total_unresolved"] == queue["total_critical"] == 1
+    assert queue["items"][0]["priority"] == "CRITICAL"
+    assert queue["total_unacknowledged"] == 0
 
     def overview():
         return client.get("/api/v1/metrics/overview" + endpoint + "&hours=8").json()
 
     assert overview()["activations"] == 0
     assert overview()["kpis"]["critical_alarms"] == 1
+    cadence = client.get("/api/v1/metrics/chattering" + endpoint).json()
+    assert cadence["rule"]["window_minutes"] == 30
+    assert cadence["rule"]["min_repetitions"] == 2
     report = client.get("/api/v1/reports/shift" + endpoint).json()
     assert report["unresolved_alarms"][0]["tag_name"] == "PRESS-22"
     assert report["review_actions"][0]["count"] == 1
@@ -700,3 +712,16 @@ def test_analytics_separates_reused_tag_across_assets(client):
         "A": (0, 1),
         "B": (0, 0),
     }
+
+
+def test_operational_repetition_threshold_can_be_selected(client):
+    assert login(client).is_success
+    url = "/api/v1/metrics/chattering"
+    default_rule = client.get(url).raise_for_status().json()["rule"]
+    selected_rule = (
+        client.get(url, params={"min_repetitions": 4}).raise_for_status().json()["rule"]
+    )
+    assert default_rule["min_repetitions"] == 2
+    assert selected_rule["min_repetitions"] == 4
+    assert selected_rule["window_minutes"] == 30
+    assert client.get(url, params={"min_repetitions": 0}).status_code == 422

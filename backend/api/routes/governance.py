@@ -382,7 +382,13 @@ def enqueue_notification(body: EnqueueIn, actor=Depends(permission("write:all"))
         ):
             raise HTTPException(422, "route is not active for this site and category")
         return G.notification_enqueue(
-            conn, site, body.category, body.entity_id, body.recipient, body.route_id
+            conn,
+            site,
+            body.category,
+            body.entity_id,
+            body.recipient,
+            body.route_id,
+            actor=actor,
         )
 
 

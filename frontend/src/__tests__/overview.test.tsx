@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import Overview from "@/app/page";
 import { activate, api } from "@/services/api";
 
@@ -66,6 +66,44 @@ describe("overview attention loading", () => {
     window.dispatchEvent(new Event("alarm-update"));
     await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(before + 1));
     expect(mockedFetch.mock.calls.filter(([url]) => String(url).includes("/metrics/overview"))).toHaveLength(1);
+  });
+
+  it("aborts the old scope, resets pagination and rejects late site rows", async () => {
+    const profile = {
+      user_id: "u", username: "u", full_name: "Operator", role: "operator",
+      site_id: "site-a", expires: 9999999999, sites: [],
+    };
+    activate(profile, 24);
+    let resolveOld: ((response: Response) => void) | undefined;
+    let oldSignal: AbortSignal | null | undefined;
+    const result = (tag: string, offset: number) => Response.json({
+      items: [{ alarm_id: tag, instance_id: tag, tag_name: tag, priority: "CRITICAL",
+        state: "ACTIVE", occurred_at: "2026-01-01T12:00:00Z", repeat_count: 0 }],
+      limit: 8, offset, next_offset: offset === 0 ? 8 : null,
+      total_unresolved: 2, total_critical: 2, total_unacknowledged: 2,
+    });
+    const fetch = vi.fn((path: string, init?: RequestInit) => {
+      const query = new URL(path, location.origin).searchParams;
+      const offset = Number(query.get("offset"));
+      if (query.get("site_id") === "site-a" && offset === 8) {
+        oldSignal = init?.signal;
+        return new Promise<Response>((resolve) => { resolveOld = resolve; });
+      }
+      return Promise.resolve(result(query.get("site_id") + "-row", offset));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const view = render(<Overview />);
+    expect(await screen.findByText("site-a-row")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(oldSignal).toBeDefined());
+    activate({ ...profile, site_id: "site-b" }, 48);
+    view.rerender(<Overview />);
+    expect(screen.queryByText("site-a-row")).toBeNull();
+    expect(oldSignal?.aborted).toBe(true);
+    expect(await screen.findByText("site-b-row")).toBeDefined();
+    expect(fetch.mock.calls.some(([path]) => path.includes("site_id=site-b") && path.includes("offset=0"))).toBe(true);
+    await act(async () => resolveOld?.(result("late-site-a-row", 8)));
+    expect(screen.queryByText("late-site-a-row")).toBeNull();
   });
 
   it("coalesces identical reads within one session but not across sites", async () => {

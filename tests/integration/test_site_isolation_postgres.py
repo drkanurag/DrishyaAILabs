@@ -427,3 +427,66 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
             assert (
                 db.execute("SELECT COUNT(*) n FROM alarm_events").fetchone()["n"] == 0
             )
+
+
+def test_concurrent_notification_enqueue_and_claim_are_atomic(app_engine):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from backend.services.governance import notification_enqueue
+    from backend.services.notifications import claim_delivery, finish_delivery
+
+    def concurrently(operation):
+        barrier = Barrier(4)
+
+        def call():
+            with _as(app_engine, SITE) as conn:
+                barrier.wait(timeout=10)
+                return operation(Database(conn))
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return [
+                item.result(timeout=20)
+                for item in [pool.submit(call) for _ in range(4)]
+            ]
+
+    entity = f"test-{uuid.uuid4()}"
+    roles = concurrently(
+        lambda db: notification_enqueue(db, SITE, "MAINTENANCE", entity, "admin")
+    )
+    assert sorted(row["status"] for row in roles) == ["DEDUPED"] * 3 + ["PENDING"]
+    did = next(row["delivery_id"] for row in roles if row["status"] == "PENDING")
+    now = datetime.now(timezone.utc)
+    with _as(app_engine, OTHER_SITE) as conn:
+        assert claim_delivery(Database(conn), SITE, now) is None
+    claims = [
+        item for item in concurrently(lambda db: claim_delivery(db, SITE, now)) if item
+    ]
+    assert len(claims) == 1
+    assert claims[0]["delivery_id"] == did
+    with _as(app_engine, SITE) as conn:
+        assert finish_delivery(Database(conn), SITE, claims[0], now, delivered=True)
+    with _as(app_engine, SITE) as conn:
+        actions = (
+            conn.execute(
+                sa.text(
+                    "SELECT action FROM audit_logs WHERE resource_id=:id ORDER BY created_at"
+                ),
+                {"id": did},
+            )
+            .scalars()
+            .all()
+        )
+    assert actions == [
+        "NOTIFICATION_ENQUEUED",
+        "NOTIFICATION_CLAIMED",
+        "NOTIFICATION_DELIVERED",
+    ]
+    with _as(app_engine, OTHER_SITE) as conn:
+        assert (
+            conn.execute(
+                sa.text("SELECT COUNT(*) FROM audit_logs WHERE resource_id=:id"),
+                {"id": did},
+            ).scalar_one()
+            == 0
+        )

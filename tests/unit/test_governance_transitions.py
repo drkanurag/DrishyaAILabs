@@ -131,3 +131,52 @@ def test_delivery_lease_retry_and_stale_completion(db):
     assert second["attempts"] == 2
     assert not finish_delivery(db, "site", first, retry_time, delivered=True)
     assert finish_delivery(db, "site", second, retry_time, delivered=True)
+
+
+def test_notification_delivery_audit_has_every_accepted_transition(db):
+    from backend.services.notifications import claim_delivery, finish_delivery
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    queued = gov.notification_enqueue(db, "site", "MAINTENANCE", "one", "u")
+    delivery = claim_delivery(db, "site", now)
+    assert finish_delivery(db, "site", delivery, now, delivered=False)
+    later = now + timedelta(seconds=15)
+    second = claim_delivery(db, "site", later, max_attempts=2)
+    assert not finish_delivery(db, "site", delivery, later, delivered=True)
+    assert not claim_delivery(db, "site", later + timedelta(seconds=60), max_attempts=2)
+    assert second["attempts"] == 2
+    actions = db.execute(
+        """SELECT action FROM audit_logs WHERE site_id=:p0 AND resource_id=:p1
+           ORDER BY created_at""",
+        ("site", queued["delivery_id"]),
+    )
+    assert [r["action"] for r in actions] == [
+        "NOTIFICATION_CLAIMED",
+        "NOTIFICATION_RETRY",
+        "NOTIFICATION_CLAIMED",
+        "NOTIFICATION_LEASE_EXHAUSTED",
+    ]
+
+
+def test_notification_dedup_does_not_alias_entity_and_recipient(db):
+    first = gov.notification_enqueue(db, "site", "MAINTENANCE", "part:x", "u")
+    second = gov.notification_enqueue(db, "site", "MAINTENANCE", "part", "x:u")
+    assert first["status"] == second["status"] == "PENDING"
+    assert first["delivery_id"] != second["delivery_id"]
+
+
+def test_notification_legacy_key_prevents_redelivery_but_not_false_collision(db):
+    db.execute(
+        """INSERT INTO notification_deliveries
+           (delivery_id,site_id,category,dedupe_key,recipient,status,attempts,created_at)
+           VALUES ('legacy','site','MAINTENANCE','MAINTENANCE:part:x:u','u',
+                   'DELIVERED',1,'2026-01-01T00:00:00+00:00')"""
+    )
+    assert (
+        gov.notification_enqueue(db, "site", "MAINTENANCE", "part:x", "u")["status"]
+        == "DEDUPED"
+    )
+    assert (
+        gov.notification_enqueue(db, "site", "MAINTENANCE", "part", "x:u")["status"]
+        == "PENDING"
+    )

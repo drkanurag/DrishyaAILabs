@@ -91,8 +91,15 @@ export default function Handover() {
             ].map((k) => (
               <details key={k}>
                 <summary>
-                  {k.replaceAll("_", " ")} ({s[k]?.length || 0})
+                  {k === "chattering" ? "Operational recurrence (30 min)" : k.replaceAll("_", " ")} ({s[k]?.length || 0})
                 </summary>
+                {k === "chattering" && (
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Default: initial activation + 2 repeats of the same alarm in
+                    a rolling 30-minute window. The PDF study rule uses 3
+                    occurrences in 60 seconds.
+                  </p>
+                )}
                 {s[k]?.map((item: Record<string, unknown>, i: number) => (
                   <Facts key={i} items={item} />
                 ))}

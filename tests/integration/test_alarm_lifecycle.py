@@ -208,7 +208,8 @@ def test_drift_endpoint_returns_model_health(client):
     body = response.json()
     assert body["site_id"] == SITE
     assert "verified_outcome_samples" in body
-    assert body["drift_status"] == "INSUFFICIENT_VERIFIED_DATA"
+    assert body["drift_status"] == "MODEL_DISABLED"
+    assert body["operational_forecasting_enabled"] is False
 
 
 def test_cross_site_acknowledgement_is_rejected(client):

@@ -253,6 +253,18 @@ export type HistoricalFloods = {
 };
 
 export type HistoricalChattering = {
+  case_rule: {
+    window_seconds: number;
+    min_occurrences: number;
+    definition: string;
+    qualifying_tags: number;
+  };
+  case_tags: {
+    tag_name: string;
+    case_repetition_episodes: number;
+    case_repetition_occurrences: number;
+    case_peak_per_minute: number;
+  }[];
   rule: { min_repeats: number; definition: string };
   tags: {
     tag_name: string;

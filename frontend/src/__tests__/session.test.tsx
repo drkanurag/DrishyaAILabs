@@ -1,14 +1,21 @@
 import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
   fireEvent,
   waitFor,
 } from "@testing-library/react";
+import { AppShell } from "@/components/layout/AppShell";
 import { SessionGate } from "@/components/layout/SessionGate";
 import { request, activate, scoped, api } from "@/services/api";
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
@@ -115,4 +122,38 @@ it("terminates an unresponsive request and dispatches a retryable error", async 
   await vi.advanceTimersByTimeAsync(15001);
   await pending;
   expect(listener).toHaveBeenCalledTimes(1);
+});
+
+it("discards a superseded plant response in the real shell", async () => {
+  class MockEventSource extends EventTarget {
+    close() {}
+  }
+  vi.stubGlobal("EventSource", MockEventSource);
+  const plants = ["East", "West", "North"].map((name) => ({
+    name, site_id: name, environment: "SIMULATION", timezone: "UTC",
+  }));
+  const profile = (site_id: string) => ({
+    user_id: "1", username: "tester", full_name: "Test", role: "operator",
+    site_id, expires: Date.now() / 1000 + 500, sites: plants,
+  });
+  const complete = new Map<string, (response: Response) => void>();
+  const signals = new Map<string, AbortSignal | null | undefined>();
+  vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+    const target = new URL(path, location.origin).searchParams.get("site_id");
+    if (!target || target === "East") return Promise.resolve(Response.json(profile("East")));
+    signals.set(target, init?.signal);
+    return new Promise<Response>((resolve) => complete.set(target, resolve));
+  }));
+  render(<AppShell><span>Operations</span></AppShell>);
+  let plant = await screen.findByRole("combobox", { name: "Plant" });
+  fireEvent.change(plant, { target: { value: "West" } });
+  expect((screen.getByRole("combobox", { name: "Time range" }) as HTMLSelectElement).disabled).toBe(true);
+  fireEvent.change(plant, { target: { value: "North" } });
+  expect(signals.get("West")?.aborted).toBe(true);
+  await act(async () => complete.get("North")?.(Response.json(profile("North"))));
+  plant = screen.getByRole("combobox", { name: "Plant" });
+  expect((plant as HTMLSelectElement).value).toBe("North");
+  await act(async () => complete.get("West")?.(Response.json(profile("West"))));
+  expect((plant as HTMLSelectElement).value).toBe("North");
+  expect(sessionStorage.getItem("plant")).toBe("North");
 });

@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Bell, Boxes, ClipboardList, CalendarCheck } from "lucide-react";
 import {
@@ -141,6 +141,40 @@ function Shell({
   const [stream, setStream] = useState("Connecting");
   const [lastSync, setLastSync] = useState("");
   const [retry, setRetry] = useState(0);
+  const plantRequest = useRef<AbortController | null>(null);
+  const [pendingPlant, setPendingPlant] = useState<string | null>(null);
+  useEffect(() => () => plantRequest.current?.abort(), []);
+
+  async function selectPlant(siteId: string) {
+    plantRequest.current?.abort();
+    if (siteId === user.site_id) {
+      plantRequest.current = null;
+      setPendingPlant(null);
+      setError("");
+      return;
+    }
+    const controller = new AbortController();
+    plantRequest.current = controller;
+    setPendingPlant(siteId);
+    setError("");
+    try {
+      const next = await request<Profile>(
+        "/api/v1/auth/me?site_id=" + encodeURIComponent(siteId),
+        { signal: controller.signal },
+      );
+      if (plantRequest.current === controller && !controller.signal.aborted)
+        change(next);
+    } catch {
+      // Current errors are surfaced by the request's api-failure event.
+      // Cancelled and superseded requests never update the active profile.
+    } finally {
+      if (plantRequest.current === controller && !controller.signal.aborted) {
+        plantRequest.current = null;
+        setPendingPlant(null);
+      }
+    }
+  }
+
   useEffect(() => {
     setError("");
     const es = new EventSource(scoped("/api/v1/events/stream"), {
@@ -378,14 +412,7 @@ function Shell({
               aria-label="Plant"
               className="field max-w-40"
               value={site}
-              onChange={async (e) =>
-                change(
-                  await request<Profile>(
-                    "/api/v1/auth/me?site_id=" +
-                      encodeURIComponent(e.target.value),
-                  ),
-                )
-              }
+              onChange={(e) => void selectPlant(e.target.value)}
             >
               {user.sites.map((s) => (
                 <option key={s.site_id} value={s.site_id}>
@@ -393,6 +420,7 @@ function Shell({
                 </option>
               ))}
             </select>
+            {pendingPlant && <span role="status">Switching plant…</span>}
             <span className="text-xs text-amber-300">{environment}</span>
             <span
               data-testid="connection-status"
@@ -413,7 +441,10 @@ function Shell({
               aria-label="Time range"
               className="field"
               value={hours}
-              onChange={(e) => change(user, Number(e.target.value))}
+              disabled={pendingPlant !== null}
+              onChange={(e) => {
+                if (!plantRequest.current) change(user, Number(e.target.value));
+              }}
             >
               {[8, 24, 48, 72].map((h) => (
                 <option key={h} value={h}>

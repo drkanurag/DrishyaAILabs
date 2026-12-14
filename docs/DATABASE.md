@@ -90,3 +90,11 @@ acknowledgement, or inventing a clearance. Review the original events and
 audit trail on the rehearsal copy before deciding how to resolve the
 ambiguous records. Roll back a completed identity upgrade by restoring the
 verified pre-upgrade backup, not by reverting hashes to their old keys.
+
+Mixed histories retain event-stream commit order. An unsequenced event is
+replayed between stream events only when its recorded receipt time is
+strictly later than every preceding stream receipt and strictly earlier than
+every following one for the same canonical alarm. A shared timestamp or
+inverted receipts that leave no valid position stop the upgrade. To recheck
+ordering for a database already on 0013, rehearse from a pre-0013 backup:
+Alembic does not rerun a revision it has already applied.

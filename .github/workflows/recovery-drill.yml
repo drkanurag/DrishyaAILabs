@@ -1,0 +1,33 @@
+name: PostgreSQL encrypted recovery drill
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL 16 and drill dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16
+          python -m pip install -r docker/runtime.txt cryptography==50.0.0
+      - name: Rehearse encrypted restore into disposable PostgreSQL
+        shell: bash
+        env:
+          PGBIN: /usr/lib/postgresql/16/bin
+        run: scripts/verify_encrypted_backup.sh | tee "$GITHUB_STEP_SUMMARY"

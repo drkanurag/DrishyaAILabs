@@ -520,12 +520,16 @@
             "title": "Count",
             "type": "integer"
           },
+          "rule": {
+            "$ref": "#/components/schemas/OperationalRepetitionRule"
+          },
           "site_id": {
             "title": "Site Id",
             "type": "string"
           }
         },
         "required": [
+          "rule",
           "site_id",
           "chattering_tags",
           "count"
@@ -1533,6 +1537,31 @@
           "category"
         ],
         "title": "NotificationRouteIn",
+        "type": "object"
+      },
+      "OperationalRepetitionRule": {
+        "properties": {
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "min_repetitions": {
+            "minimum": 1.0,
+            "title": "Min Repetitions",
+            "type": "integer"
+          },
+          "window_minutes": {
+            "minimum": 1.0,
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_minutes",
+          "min_repetitions",
+          "definition"
+        ],
+        "title": "OperationalRepetitionRule",
         "type": "object"
       },
       "OverviewKPIs": {
@@ -5529,6 +5558,18 @@
               "maximum": 720,
               "minimum": 1,
               "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_repetitions",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Min Repetitions",
               "type": "integer"
             }
           }

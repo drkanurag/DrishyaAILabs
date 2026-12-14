@@ -50,6 +50,24 @@ const PriorityChart = dynamic(
 );
 
 export default function OverviewPage() {
+  // Treat each site/window as a separate data scope. A key discards state
+  // during render, before old queue rows or KPIs could paint in the new scope.
+  return (
+    <ScopedOverview
+      key={JSON.stringify([site, hours])}
+      siteId={site}
+      windowHours={hours}
+    />
+  );
+}
+
+function ScopedOverview({
+  siteId,
+  windowHours,
+}: {
+  siteId: string;
+  windowHours: number;
+}) {
   const reduceMotion = useReducedMotion();
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
   const [badActors, setBadActors] = useState<BadActor[]>([]);
@@ -88,7 +106,7 @@ export default function OverviewPage() {
     if (!showAnalytics) return;
     let current = true;
     const controller = new AbortController();
-    void api.getOverview(site, hours, controller.signal).then(
+    void api.getOverview(siteId, windowHours, controller.signal).then(
       (value) => {
         if (current) {
           setOverview(value);
@@ -103,12 +121,12 @@ export default function OverviewPage() {
       current = false;
       controller.abort();
     };
-  }, [analyticsRefresh, showAnalytics]);
+  }, [analyticsRefresh, showAnalytics, siteId, windowHours]);
 
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
-    void api.getUnresolvedAlarms(site, offset, 8, controller.signal).then(
+    void api.getUnresolvedAlarms(siteId, offset, 8, controller.signal).then(
       (value) => {
         if (current) {
           setQueue(value);
@@ -124,13 +142,13 @@ export default function OverviewPage() {
       current = false;
       controller.abort();
     };
-  }, [queueRefresh, offset]);
+  }, [queueRefresh, offset, siteId]);
 
   useEffect(() => {
     if (!showAnalytics) return;
     let current = true;
     const controller = new AbortController();
-    void api.getBadActors(site, hours, controller.signal).then(
+    void api.getBadActors(siteId, windowHours, controller.signal).then(
       (value) => {
         if (current) {
           setBadActors(value.bad_actors);
@@ -141,7 +159,7 @@ export default function OverviewPage() {
         if (current) setActorError(true);
       },
     );
-    void api.getEvents({ site_id: site, limit: 3 }, controller.signal).then(
+    void api.getEvents({ site_id: siteId, hours: windowHours, limit: 3 }, controller.signal).then(
       (value) => {
         if (current) {
           setRecent(value.items);
@@ -156,7 +174,7 @@ export default function OverviewPage() {
       current = false;
       controller.abort();
     };
-  }, [analyticsRefresh, showAnalytics]);
+  }, [analyticsRefresh, showAnalytics, siteId, windowHours]);
 
   useEffect(() => {
     let queued: ReturnType<typeof setTimeout> | undefined;
@@ -179,7 +197,7 @@ export default function OverviewPage() {
   const handleSimulateBurst = async () => {
     setSimulating(true);
     try {
-      await api.simulateEvent(site, "PI-204A", 2);
+      await api.simulateEvent(siteId, "PI-204A", 2);
       loadData();
     } finally {
       setSimulating(false);
@@ -496,7 +514,7 @@ export default function OverviewPage() {
                   <Link href="/floods">Flood Windows</Link>
                 </span>
                 <span className="text-[11px] text-[#FFB547]">
-                  {hours}h window
+                  {windowHours}h window
                 </span>
               </div>
               <div className="text-3xl font-bold mt-3">
@@ -511,15 +529,15 @@ export default function OverviewPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
                 <span className="flex items-center gap-1.5">
                   <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
-                  <Link href="/bad-actors">Chattering Tags</Link>
+                  <Link href="/bad-actors">Operational Recurrence</Link>
                 </span>
-                <span className="text-[11px] text-[#18D7CB]">30m Window</span>
+                <span className="text-[11px] text-[#18D7CB]">Rolling 30 min</span>
               </div>
               <div className="text-3xl font-bold mt-3">
                 <AnimatedCounter value={overview.kpis.chattering_tags} />
               </div>
               <div className="text-xs text-[var(--text-secondary)] mt-1">
-                3 activations in 30 min · 2 repeats
+                Default: initial activation + 2 repeats in 30 min for the same alarm. The PDF study rule uses 3 occurrences in 60 seconds.
               </div>
             </AnimatedCard>
 
@@ -546,11 +564,11 @@ export default function OverviewPage() {
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h2 className="text-sm font-semibold">
-                    Alarm Activity Timeline ({hours}h)
+                    Alarm Activity Timeline ({windowHours}h)
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {overview.activations} activations ·{" "}
-                    {overview.previous_activations} in the preceding {hours}h
+                    {overview.previous_activations} in the preceding {windowHours}h
                   </p>
                 </div>
               </div>
@@ -567,7 +585,7 @@ export default function OverviewPage() {
                 Alarm Priority Distribution
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mb-3">
-                Share across {hours}h events
+                Share across {windowHours}h events
               </p>
               <div className="h-44">
                 <PriorityChart pieData={pieData} reduceMotion={reduceMotion} />

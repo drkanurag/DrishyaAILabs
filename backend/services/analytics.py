@@ -12,6 +12,19 @@ from backend.core.database import get_conn
 from backend.services.alarm_lifecycle import canonical_alarm_id
 
 
+# Both the operator queue and analytical counts are derived from the same
+# site-scoped activation rows, including acknowledged but uncleared alarms.
+OPEN_INSTANCE_SCOPE = """
+    FROM alarm_instances ai
+    JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                        AND ae.site_id=ai.site_id
+    WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at<=:p1
+"""
+INSTANCE_PRIORITY = "UPPER(TRIM(ae.priority))"
+OPERATIONAL_REPETITION_WINDOW_MINUTES = 30
+OPERATIONAL_MIN_REPETITIONS = 2
+
+
 def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
     end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
     cutoff = (end - timedelta(hours=hours)).isoformat()
@@ -135,7 +148,7 @@ def site_floods(df, site):
 
 
 def compute_chattering_tags(
-    df: pd.DataFrame, min_repeats_30m: int = 2
+    df: pd.DataFrame, min_repeats_30m: int = OPERATIONAL_MIN_REPETITIONS
 ) -> list[dict[str, Any]]:
     """Identify tags exhibiting >= min_repeats_30m repetitions after the first occurrence within any 30-minute window."""
     if df.empty:
@@ -152,7 +165,13 @@ def compute_chattering_tags(
         tag = grp["tag_name"].iloc[0]
         g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
-        max_30m = max(count for _, _, count in rolling(times, 30)) - 1
+        max_30m = (
+            max(
+                count
+                for _, _, count in rolling(times, OPERATIONAL_REPETITION_WINDOW_MINUTES)
+            )
+            - 1
+        )
         if max_30m >= min_repeats_30m:
             intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
             chattering.append(
@@ -179,14 +198,10 @@ def unresolved_alarms(site):
     """Read uncleared instances independently of event window and acknowledgement."""
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT ai.instance_id, ai.activation_event_id, ai.asset_id,
-                      ai.tag_name, ai.console_id, ae.priority, ae.message,
+            f"""SELECT ai.instance_id, ai.activation_event_id, ai.asset_id,
+                      ai.tag_name, ai.console_id, {INSTANCE_PRIORITY} AS priority, ae.message,
                       ai.activated_at AS occurred_at, ai.acknowledged_at
-               FROM alarm_instances ai
-               JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
-                                  AND ae.site_id=ai.site_id
-               WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL
-                 AND ai.activated_at<=:p1
+               {OPEN_INSTANCE_SCOPE}
                ORDER BY ai.activated_at, ai.instance_id""",
             (site, datetime.now(timezone.utc).isoformat()),
         )
@@ -232,7 +247,7 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
     active_count = int(len(active_df))
 
     floods = site_floods(df, site_id)
-    chattering = compute_chattering_tags(df, min_repeats_30m=2)
+    chattering = compute_chattering_tags(df)
 
     prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper())
     total_ev = max(len(df), 1)

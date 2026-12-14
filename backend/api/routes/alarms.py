@@ -23,6 +23,10 @@ from backend.schemas.analytics import (
 )
 from backend.services.alarm_lifecycle import instance_for_event
 from backend.services.analytics import (
+    INSTANCE_PRIORITY,
+    OPEN_INSTANCE_SCOPE,
+    OPERATIONAL_MIN_REPETITIONS,
+    OPERATIONAL_REPETITION_WINDOW_MINUTES,
     _load_events_df,
     compute_chattering_tags,
     compute_flood_windows,
@@ -106,27 +110,23 @@ def list_unresolved_alarms(
     now = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
         counts = conn.execute(
-            """SELECT COUNT(*) AS total_unresolved,
-                      COUNT(CASE WHEN UPPER(ae.priority)='CRITICAL' THEN 1 END) AS total_critical,
+            f"""SELECT COUNT(*) AS total_unresolved,
+                      COUNT(CASE WHEN {INSTANCE_PRIORITY}='CRITICAL' THEN 1 END) AS total_critical,
                       COUNT(CASE WHEN ai.acknowledged_at IS NULL THEN 1 END) AS total_unacknowledged
-                 FROM alarm_instances ai
-                 JOIN alarm_events ae ON ae.event_id=ai.activation_event_id AND ae.site_id=ai.site_id
-                WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at <= :p1""",
+                {OPEN_INSTANCE_SCOPE}""",
             (site_id, now),
         ).fetchone()
         rows = conn.execute(
-            """SELECT ae.event_id AS alarm_id, ai.instance_id, ai.tag_name, ai.asset_id,
-                      ai.console_id, ai.alarm_type, 'ACTIVE' AS state, ae.priority, ae.message,
+            f"""SELECT ae.event_id AS alarm_id, ai.instance_id, ai.tag_name, ai.asset_id,
+                      ai.console_id, ai.alarm_type, 'ACTIVE' AS state, {INSTANCE_PRIORITY} AS priority, ae.message,
                       ai.activated_at AS occurred_at, ai.acknowledged_by,
                       ai.acknowledged_at, ae.provenance,
                       (SELECT COUNT(*) FROM alarm_instance_events m
                         JOIN alarm_events e ON e.event_id=m.event_id AND e.site_id=m.site_id
                         WHERE m.site_id=ai.site_id AND m.instance_id=ai.instance_id
                           AND e.state='ACTIVE' AND e.event_id<>ai.activation_event_id) AS repeat_count
-                 FROM alarm_instances ai
-                 JOIN alarm_events ae ON ae.event_id=ai.activation_event_id AND ae.site_id=ai.site_id
-                WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at <= :p1
-                ORDER BY CASE ae.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1
+                {OPEN_INSTANCE_SCOPE}
+                ORDER BY CASE {INSTANCE_PRIORITY} WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1
                              WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
                          CASE WHEN ai.acknowledged_at IS NULL THEN 0 ELSE 1 END,
                          ai.activated_at, ai.instance_id
@@ -277,11 +277,22 @@ def metrics_floods(
 
 @router.get("/metrics/chattering", response_model=ChatteringResponse)
 def metrics_chattering(
-    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+    site_id: str = Depends(selected_site),
+    hours: int = Query(default=24, ge=1, le=720),
+    min_repetitions: int = Query(default=OPERATIONAL_MIN_REPETITIONS, ge=1, le=1000),
 ) -> dict[str, Any]:
     df = _load_events_df(site_id=site_id, hours=hours)
-    tags = compute_chattering_tags(df, min_repeats_30m=2)
-    return {"site_id": site_id, "chattering_tags": tags, "count": len(tags)}
+    tags = compute_chattering_tags(df, min_repeats_30m=min_repetitions)
+    return {
+        "site_id": site_id,
+        "chattering_tags": tags,
+        "count": len(tags),
+        "rule": {
+            "window_minutes": OPERATIONAL_REPETITION_WINDOW_MINUTES,
+            "min_repetitions": min_repetitions,
+            "definition": "Operational cadence: repeat activations after the first, grouped by canonical alarm identity. Not the workbook's 60-second rule or an ML prediction.",
+        },
+    }
 
 
 @router.get("/metrics/bad-actors", response_model=BadActorsResponse)

@@ -454,6 +454,7 @@ def chattering(
                     "repeated_minutes": episodes,
                     "occurrences": occurrences,
                     "peak_per_minute": peak,
+                    # Compatibility for clients of the older, misnamed historical proxy.
                     "operational_episodes": episodes,
                     "operational_peak_in_window": peak,
                     "case_repetition_episodes": case_rule[0],
@@ -462,20 +463,26 @@ def chattering(
                 }
             )
     ranked = sorted(
-        (entry for entry in per_tag if entry["operational_episodes"]),
+        (entry for entry in per_tag if entry["repeated_minutes"]),
         key=lambda entry: (-entry["occurrences"], entry["tag_name"]),
     )
     return {
         "rule": {
             "window_minutes": window_minutes,
             "min_repeats": min_repeats,
-            "definition": "occurrence timestamps only; a repetition proxy, not verified state transitions",
+            "definition": "Configurable historical occurrence proxy; not the operational 30-minute activation rule.",
+            "deprecated_aliases": {
+                "operational_episodes": "repeated_minutes",
+                "operational_peak_in_window": "peak_per_minute",
+            },
         },
         "tags": ranked[:limit],
         "tag_count": len(ranked),
         "case_rule": {
             "window_seconds": 60,
             "min_repeats": 3,
+            "min_occurrences": 3,
+            "definition": "SAGD PDF: three occurrences of the same tag in (t-60s, t]; not verified chattering.",
             "qualifying_tags": case_tags,
         },
         "case_tags": sorted(

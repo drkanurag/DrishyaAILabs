@@ -27,6 +27,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     balanced_accuracy_score,
+    brier_score_loss,
     confusion_matrix,
     f1_score,
     precision_score,
@@ -45,7 +46,7 @@ from src.sagd_data import load_sagd_workbook
 ROOT = Path(__file__).resolve().parents[2]
 REPORT_DIR = ROOT / "reports" / "sagd_retraining"
 REGISTRY_DIR = ROOT / "models" / "registry"
-VERSION = "3.1.0"
+VERSION = "3.2.0"
 
 # `CHB` is the target. `SO` is an identifier, and the test sheet also holds
 # target-derived columns (Z, Exp(Z), P(Y=1), S NO). None of them are features.
@@ -124,6 +125,7 @@ def metrics_for(y_true, probabilities, threshold: float) -> dict[str, Any]:
         "balanced_accuracy": float(balanced_accuracy_score(y_true, predicted)),
         "roc_auc": float(roc_auc_score(y_true, probabilities)),
         "pr_auc": float(average_precision_score(y_true, probabilities)),
+        "brier_score": float(brier_score_loss(y_true, probabilities)),
         "confusion_matrix": {
             "true_negative": int(tn),
             "false_positive": int(fp),
@@ -198,12 +200,16 @@ def overlap_audit(train: pd.DataFrame, test: pd.DataFrame):
         )
 
     same_tag_features = matches(["SO", *FEATURE_COLUMNS])
+    feature_overlap = matches(FEATURE_COLUMNS)
+    tag_overlap = test["SO"].isin(train["SO"]).to_numpy()
+    independent = ~(feature_overlap | tag_overlap)
     return {
-        "feature_overlap_rows": int(matches(FEATURE_COLUMNS).sum()),
-        "tag_overlap_rows": int(test["SO"].isin(train["SO"]).sum()),
+        "feature_overlap_rows": int(feature_overlap.sum()),
+        "tag_overlap_rows": int(tag_overlap.sum()),
         "tag_and_feature_overlap_rows": int(same_tag_features.sum()),
         "tag_feature_label_overlap_rows": int(matches(["SO", *FEATURE_COLUMNS, "CHB"]).sum()),
-    }, ~same_tag_features
+        "strict_independent_rows": int(independent.sum()),
+    }, independent
 
 
 def passes_gate(scores):
@@ -276,9 +282,9 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
             "threshold_selection": selection,
             "test_default_threshold": metrics_for(y_test, test_prob, 0.5),
             "test_selected_threshold": holdout,
-            "test_selected_threshold_without_tag_feature_overlap": independent,
+            "test_selected_threshold_strict_independent": independent,
             "test_gate_passed": passes_gate(holdout),
-            "overlap_sensitivity_gate_passed": passes_gate(independent),
+            "strict_independent_gate_passed": passes_gate(independent),
         }
         fitted[name] = model
 
@@ -296,6 +302,7 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 
     dataset_sha = sha256_file(bundle.workbook_path)
+    model_version = f"{VERSION}+{dataset_sha[:12]}"
     manifest = {
         "dataset_version": f"SAGD-IM009B-{dataset_sha[:12]}",
         "source": "IM009B-XLS-ENG.xlsx (authorized local workbook)",
@@ -343,11 +350,17 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dataset_version": manifest["dataset_version"],
+        "model_version": model_version,
         "protocol": {
             "validation_split": "Nested stratified group CV by alarm tag (SO)",
             "calibration": "sigmoid, with tag-disjoint training folds",
             "threshold_selection": "outer grouped out-of-fold predictions only",
-            "test_evaluation": "designated workbook test sheet, evaluated once",
+            "test_evaluation": "designated workbook test sheet, with a separate holdout sharing neither tags nor feature vectors",
+            "strict_independent_class_counts": {
+                str(label): int((y_test[independent_mask] == label).sum())
+                for label in (0, 1)
+            },
+            "calibration_metric": "Brier score (lower is better)",
             "minimum_recall": MINIMUM_RECALL,
             "minimum_specificity": MINIMUM_SPECIFICITY,
         },
@@ -355,7 +368,7 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
         "ranking": ranked,
         "recommended_model": (
             winner
-            if results[winner]["test_gate_passed"] and results[winner]["overlap_sensitivity_gate_passed"]
+            if results[winner]["test_gate_passed"] and results[winner]["strict_independent_gate_passed"]
             else None
         ),
         "prospective_forecasting_enabled": False,
@@ -373,12 +386,12 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
         "threshold": (
             results[winner]["threshold_selection"].get("candidate", {}).get("threshold", 0.5)
         ),
-        "version": VERSION,
+        "version": model_version,
         "algorithm": winner,
         "target_definition": manifest["target_definition"],
         "dataset_sha256": dataset_sha,
     }
-    artifact_path = REGISTRY_DIR / f"sagd_chattering_{VERSION}.joblib"
+    artifact_path = REGISTRY_DIR / f"sagd_chattering_{model_version}.joblib"
     joblib.dump(bundle_out, artifact_path)
 
     registry_path = REGISTRY_DIR / "registry.json"
@@ -391,13 +404,13 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     registry["models"] = [
         m
         for m in registry["models"]
-        if not (m["model_name"] == name and m["model_version"] == VERSION)
+        if not (m["model_name"] == name and m["model_version"] == model_version)
     ]
     registry["models"].insert(
         0,
         {
             "model_name": name,
-            "model_version": VERSION,
+            "model_version": model_version,
             "algorithm": winner,
             "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
             "dataset_sha256": dataset_sha,

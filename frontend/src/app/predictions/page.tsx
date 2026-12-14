@@ -115,8 +115,9 @@ export default function PredictiveIntelligencePage() {
         <AnimatedCard glow>
           <h2 className="text-sm font-semibold mb-1">Observed alarm cadence</h2>
           <p className="text-xs text-[var(--text-secondary)] mb-4">
-            Uses trailing 1m/5m/10m/30m/60m recurrence windows strictly prior to
-            prediction cutoff
+            This check uses the operational 30-minute cadence threshold on
+            prior events. It is not the PDF study rule of 3 occurrences in
+            60 seconds and does not forecast future alarms.
           </p>
           <div className="grid grid-cols-2 gap-3 text-xs mb-4">
             <input
@@ -146,7 +147,7 @@ export default function PredictiveIntelligencePage() {
                   {chatteringRes.prediction}
                 </span>
                 <span className="px-2.5 py-0.5 rounded bg-[rgba(24,215,203,0.14)] text-[var(--primary)] font-semibold">
-                  Threshold · {chatteringRes.threshold} activations
+                  30-min operational threshold · {chatteringRes.threshold} activations
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-[var(--text-secondary)]">

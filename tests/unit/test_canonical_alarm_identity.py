@@ -31,6 +31,7 @@ def test_migration_splits_aliased_events_but_preserves_acknowledged_instance():
         "alarm_type": "type",
         "state": "ACTIVE",
         "occurred_at": "2026-01-01T00:00:00+00:00",
+        "received_at": "2026-01-01T00:00:00+00:00",
         "acknowledged_at": None,
         "acknowledged_by": None,
     }
@@ -83,6 +84,7 @@ def test_migration_refuses_to_discard_activation_after_aliased_clearance():
             "alarm_type": "type",
             "state": state,
             "occurred_at": f"2026-01-01T00:{minute:02d}:00+00:00",
+            "received_at": f"2026-01-01T00:{minute:02d}:00+00:00",
             "acknowledged_at": None,
             "acknowledged_by": None,
         }

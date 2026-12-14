@@ -564,7 +564,9 @@ def notification_route_create(conn, site_id, actor, payload):
     return {"route_id": rid}
 
 
-def notification_enqueue(conn, site_id, category, entity_id, recipient, route_id=None):
+def notification_enqueue(
+    conn, site_id, category, entity_id, recipient, route_id=None, *, actor=None
+):
     from backend.services.notifications import dedupe_key
 
     key = dedupe_key(category, entity_id, recipient)
@@ -572,12 +574,37 @@ def notification_enqueue(conn, site_id, category, entity_id, recipient, route_id
     row = conn.execute(
         """INSERT INTO notification_deliveries
            (delivery_id,site_id,category,dedupe_key,recipient,route_id,status,attempts,created_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,'PENDING',0,:p6)
+           SELECT :p0,:p1,:p2,:p3,:p4,:p5,'PENDING',0,:p6
+           WHERE NOT EXISTS (
+               SELECT 1 FROM notification_deliveries
+               WHERE site_id=:p8 AND dedupe_key=:p7 AND recipient=:p9
+           )
            ON CONFLICT(site_id,dedupe_key) DO NOTHING RETURNING delivery_id""",
-        (did, site_id, category, key, recipient, route_id, _now().isoformat()),
+        (
+            did,
+            site_id,
+            category,
+            key,
+            recipient,
+            route_id,
+            _now().isoformat(),
+            f"{category}:{entity_id}:{recipient}",
+            site_id,
+            recipient,
+        ),
     ).fetchone()
     if not row:
         return {"status": "DEDUPED", "dedupe_key": key}
+    record_audit(
+        conn,
+        actor["username"] if actor else "system",
+        actor["role"] if actor else "system",
+        "NOTIFICATION_ENQUEUED",
+        "notification_delivery",
+        did,
+        {"attempt": 0},
+        site_id,
+    )
     return {"delivery_id": did, "status": "PENDING"}
 
 

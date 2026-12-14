@@ -97,7 +97,14 @@ class ChatteringTag(BaseModel):
     avg_interval_minutes: float = Field(ge=0)
 
 
+class OperationalRepetitionRule(BaseModel):
+    window_minutes: int = Field(ge=1)
+    min_repetitions: int = Field(ge=1)
+    definition: str
+
+
 class ChatteringResponse(BaseModel):
+    rule: OperationalRepetitionRule
     site_id: str
     chattering_tags: list[ChatteringTag]
     count: int = Field(ge=0)

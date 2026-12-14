@@ -29,3 +29,34 @@
 ## Testing
 
 Recovery is rehearsed in an isolated environment only. Production data is never used for a test restore.
+
+### Automated synthetic encrypted backup verification
+
+`scripts/verify_encrypted_backup.sh` creates two disposable PostgreSQL 16
+clusters on random loopback ports with temporary SCRAM credentials. It runs the
+application migrations, produces an authenticated encrypted fixture backup with
+a fresh key, rejects wrong-key and truncated ciphertext, and restores to the
+second cluster without writing a plaintext dump to disk. It verifies the
+migration revision, fixture site/alarm/audit records, restricted-role site
+isolation and audit immutability. All temporary credentials, clusters, and the
+backup are removed when the drill exits. No configured database, production
+backup, or production keys are read. The test is bounded to a small fixture and
+is not a production backup program.
+
+Run on Linux as a non-root user with Python dependencies from
+`docker/runtime.txt` plus `cryptography==50.0.0`, OpenSSL and PostgreSQL 16
+server/client binaries on PATH (or set `PGBIN` to their directory):
+
+```sh
+scripts/verify_encrypted_backup.sh
+```
+
+GitHub Actions runs the drill on branch validation and weekly. In the local
+PostgreSQL 16.2 rehearsal against the schema at `242cb90`, the recovered marker
+preceded the simulated outage by **0.279 s** and **one committed fixture marker**
+was absent. Authentication, restore and validation took **0.417 s** against a
+pre-provisioned target. These are measurements for this fixture, not production
+RPO/RTO guarantees. The restore timing excludes cluster provisioning, archive
+transfer, WAL replay, application restart and traffic recovery. Production
+requires offsite encrypted backups, independently managed keys/roles, real
+retention/PITR validation and authorized representative-size recovery drills.
