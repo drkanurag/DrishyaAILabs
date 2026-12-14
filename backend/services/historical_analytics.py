@@ -391,19 +391,19 @@ def floods(
         "episodes": episodes[:limit],
         "episode_count": len(episodes),
         "monthly": [{"month": k, "floods": v} for k, v in sorted(monthly.items())],
-        "time_in_flood_percent": round(100 * in_flood / span, 2) if span else 0.0,
+        "time_in_flood_percent": round(100 * in_flood / span, 2) if span else None,
         "records": (bisect_right(times, end) - bisect_left(times, start))
         if span
         else 0,
         "observation_seconds": span,
-        "observation_basis": "Site log timestamp envelope intersected with the requested range; silence and unknown downtime are not distinguishable.",
+        "observation_basis": "Estimate using the site log timestamp envelope intersected with the requested range; silence and unknown downtime are not distinguishable.",
         "duplicate_sensitivity": {
             "repeated_rows_in_scan": repeated_rows,
             "episodes_without_exact_repeats": len(dedup),
             "time_in_flood_percent_without_exact_repeats": (
                 round(100 * sum((b - a).total_seconds() for a, b, _ in dedup) / span, 2)
                 if span
-                else 0.0
+                else None
             ),
         },
         "range": _range_metadata(db, f),

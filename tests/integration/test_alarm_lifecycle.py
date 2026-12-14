@@ -81,8 +81,9 @@ def test_canonical_identity_separates_assets_and_sites():
     assert base != canonical_alarm_id(SITE, "A-2", "C", "T", "Pressure")
     assert base != canonical_alarm_id("other", "A-1", "C", "T", "Pressure")
     assert base == canonical_alarm_id(SITE, "A-1", "C", "T", "Pressure")
-    with pytest.raises(ValueError):
-        canonical_alarm_id(SITE, "A|1", "C", "T", "Pressure")
+    assert canonical_alarm_id(SITE, "A|1", "C", "T", "Pressure") != canonical_alarm_id(
+        SITE, "A", "1|C", "T", "Pressure"
+    )
 
 
 def test_activation_clearance_and_acknowledgement(client):
@@ -249,10 +250,14 @@ def test_unresolved_queue_paginates_instance_priority_and_keeps_acknowledged(cli
     assert first.is_success, first.text
     payload = first.json()
     assert payload["next_offset"] == 1
+    assert payload["total_unresolved"] >= 2
+    assert payload["total_critical"] >= 1
+    assert payload["total_unacknowledged"] < payload["total_unresolved"]
     assert payload["items"][0]["alarm_id"] == item_id
     assert payload["items"][0]["acknowledged_at"] is not None
     second = client.get("/api/v1/alarms/unresolved?limit=1&offset=1").json()
     assert second["items"][0]["instance_id"] != payload["items"][0]["instance_id"]
+    assert second["total_unresolved"] == payload["total_unresolved"]
     assert (
         client.get("/api/v1/alarms/unresolved?site_id=another-site").status_code == 403
     )

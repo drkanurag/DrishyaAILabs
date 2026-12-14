@@ -1,11 +1,11 @@
 "use client";
 import { useState } from "react";
 import { api, request } from "@/services/api";
-import { Empty, useData } from "@/components/ui/Workspace";
+import { LoadError, Empty, useData } from "@/components/ui/Workspace";
 import type { IncidentRecord, InvestigationRecord } from "@/types/plant";
 export default function Investigations() {
   const incidentId = new URLSearchParams(location.search).get("id");
-  const { data, refresh } = useData<{ items: IncidentRecord[] }>(
+  const { data, error, refresh } = useData<{ items: IncidentRecord[] }>(
     incidentId
       ? "incidents?incident_id=" + encodeURIComponent(incidentId)
       : "incidents",
@@ -67,7 +67,11 @@ export default function Investigations() {
           ))}
         </div>
       )}
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((i) => (
         <article className="panel" key={i.incident_id}>
           <small>

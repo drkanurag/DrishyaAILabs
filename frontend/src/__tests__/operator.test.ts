@@ -6,16 +6,26 @@ import {
   sortAttention,
 } from "@/lib/operator";
 
-const at = (hour: number) => new Date(2026, 11, 13, hour, 0, 0);
+const at = (hour: number) => new Date(Date.UTC(2026, 11, 13, hour));
 
 describe("operator helpers", () => {
   it("maps the three shifts with a 06:00 first start", () => {
-    expect(shiftName(at(6))).toContain("Shift 1");
-    expect(shiftName(at(13))).toContain("Shift 1");
-    expect(shiftName(at(14))).toContain("Shift 2");
-    expect(shiftName(at(21))).toContain("Shift 2");
-    expect(shiftName(at(22))).toContain("Shift 3");
-    expect(shiftName(at(5))).toContain("Shift 3");
+    expect(shiftName(at(6), "UTC")).toContain("Shift 1");
+    expect(shiftName(at(13), "UTC")).toContain("Shift 1");
+    expect(shiftName(at(14), "UTC")).toContain("Shift 2");
+    expect(shiftName(at(21), "UTC")).toContain("Shift 2");
+    expect(shiftName(at(22), "UTC")).toContain("Shift 3");
+    expect(shiftName(at(5), "UTC")).toContain("Shift 3");
+  });
+
+  it("uses plant wall-clock time across DST and rejects unknown zones", () => {
+    const zone = "America/Edmonton";
+    expect(shiftName(new Date("2026-03-08T11:59:00Z"), zone)).toContain("Shift 3");
+    expect(shiftName(new Date("2026-03-08T12:00:00Z"), zone)).toContain("Shift 1");
+    expect(shiftName(new Date("2026-11-01T07:30:00Z"), zone)).toContain("Shift 3");
+    expect(shiftName(new Date("2026-11-01T08:30:00Z"), zone)).toContain("Shift 3");
+    expect(shiftName(at(6), "Not/AZone")).toBe("Plant shift unavailable");
+    expect(shiftName(at(6), null)).toBe("Plant shift unavailable");
   });
 
   it("reads priority from the plant value only", () => {

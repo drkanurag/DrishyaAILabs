@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { hours, post, role, request, site, username } from "@/services/api";
-import { Empty, useData, Facts } from "@/components/ui/Workspace";
+import { LoadError, Empty, useData, Facts } from "@/components/ui/Workspace";
 type Report = {
   report_id: string;
   generated_by: string;
@@ -43,7 +43,7 @@ export default function Handover() {
       setBusy(false);
     }
   }
-  const { data, refresh } = useData<{ items: Report[] }>("handovers");
+  const { data, error, refresh } = useData<{ items: Report[] }>("handovers");
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">Shift handover</h1>
@@ -58,7 +58,11 @@ export default function Handover() {
         </button>
         <p role="status">{status}</p>
       </section>
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((r) => {
         const s = JSON.parse(r.summary);
         return (

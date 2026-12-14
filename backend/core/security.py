@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import jwt
 from argon2 import PasswordHasher
@@ -125,10 +126,16 @@ def resolve_actor(token, site=None):
             for r in db.execute(
                 # The oldest site is the home site, so a new site does not
                 # become the default by sorting first.
-                "SELECT s.site_id,s.name,s.environment,m.role_name AS role FROM memberships m JOIN sites s ON s.site_id=m.site_id WHERE m.user_id=:p0 ORDER BY s.created_at, s.site_id",
+                "SELECT s.site_id,s.name,s.environment,s.timezone,m.role_name AS role FROM memberships m JOIN sites s ON s.site_id=m.site_id WHERE m.user_id=:p0 ORDER BY s.created_at, s.site_id",
                 (user["user_id"],),
             )
         ]
+        for candidate in sites:
+            configured_timezone = candidate["timezone"]
+            try:
+                ZoneInfo(configured_timezone)
+            except (ZoneInfoNotFoundError, ValueError, TypeError):
+                candidate["timezone"] = None
         selected = next(
             (s for s in sites if site is None or s["site_id"] == site), None
         )

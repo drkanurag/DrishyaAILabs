@@ -16,7 +16,7 @@ import {
 } from "@/services/api";
 import type { AlarmEvent } from "@/types/plant";
 
-import { useData } from "@/components/ui/Workspace";
+import { LoadError, useData } from "@/components/ui/Workspace";
 
 type Activation = {
   instance_id: string;
@@ -36,7 +36,7 @@ function ActivationPanel({
   eventId: string;
   onChanged: () => void;
 }) {
-  const { data, refresh } = useData<{
+  const { data, error: loadError, refresh } = useData<{
     activation: Activation | null;
     tag_metadata: {
       sop_reference?: string | null;
@@ -46,6 +46,7 @@ function ActivationPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  if (loadError) return <LoadError error={loadError} retry={refresh} />;
   if (!data) return <p role="status">Checking alarm activation...</p>;
   const activation = data.activation;
   if (!activation) {
@@ -134,9 +135,10 @@ function ActivationPanel({
 }
 
 function LinkedCases({ eventId }: { eventId: string }) {
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     incidents: { incident_id: string; title: string; status: string }[];
   }>("alarms/" + encodeURIComponent(eventId));
+  if (error) return <LoadError error={error} retry={refresh} />;
   if (!data) return <p role="status">Checking linked incidents...</p>;
   return (
     <section className="text-xs space-y-2">
@@ -165,6 +167,24 @@ export default function LiveAlarmFeedPage() {
   const [priority, setPriority] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [selected, setSelected] = useState<AlarmEvent | null>(null);
+
+  const requestedEvent = params.get("event");
+  useEffect(() => {
+    if (!requestedEvent) return;
+    const controller = new AbortController();
+    let current = true;
+    void request<{ alarm: AlarmEvent }>(
+      "/api/v1/alarms/" + encodeURIComponent(requestedEvent),
+      { signal: controller.signal },
+    ).then(
+      (result) => { if (current) setSelected(result.alarm); },
+      () => { if (current) setNotice("This alarm event could not be opened."); },
+    );
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [requestedEvent]);
 
   const current = useRef(0);
   const loadEvents = useCallback(async () => {

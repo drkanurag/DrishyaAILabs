@@ -407,6 +407,18 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
         assert allowed.json()["items"]
         assert all(item["tag_name"] != "B-ONLY" for item in allowed.json()["items"])
 
+        report_response = client.get("/api/v1/reports/shift")
+        assert report_response.is_success, report_response.text
+        unresolved = report_response.json()["unresolved_alarms"]
+        assert unresolved
+        assert all(item["tag_name"] != "B-ONLY" for item in unresolved)
+        assert client.get("/api/v1/metrics/overview").json()["kpis"][
+            "active_alarms"
+        ] == len(unresolved)
+        # Stored handovers serialize the query result, unlike the FastAPI GET response.
+        saved = client.post("/api/v1/handovers")
+        assert saved.is_success, saved.text
+
         with get_conn(site_id=OTHER_SITE) as db:
             assert (
                 db.execute("SELECT COUNT(*) n FROM alarm_events").fetchone()["n"] == 1

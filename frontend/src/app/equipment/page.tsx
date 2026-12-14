@@ -3,7 +3,7 @@
 import { Boxes, Link2, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { useData } from "@/components/ui/Workspace";
+import { LoadError, useData } from "@/components/ui/Workspace";
 import { hours, request } from "@/services/api";
 
 type Asset = {
@@ -39,7 +39,7 @@ type Detail = {
 };
 
 export default function EquipmentPage() {
-  const { data } = useData<{ items: Asset[] }>("assets");
+  const { data, error: listError, refresh } = useData<{ items: Asset[] }>("assets");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -85,6 +85,7 @@ export default function EquipmentPage() {
         </p>
       </div>
 
+      {listError && <LoadError error={listError} retry={refresh} />}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
         <AnimatedCard className="lg:col-span-2">
           <label className="text-xs text-[var(--text-secondary)]">

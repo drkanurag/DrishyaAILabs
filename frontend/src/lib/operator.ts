@@ -5,9 +5,23 @@ export const PRIORITY_RANK: Record<string, number> = {
   LOW: 3,
 };
 
-/** Three eight-hour shifts. Shift 1 starts at 06:00. */
-export function shiftName(date: Date) {
-  const hour = date.getHours();
+/** Three wall-clock shifts in the plant's configured timezone. */
+export function shiftName(date: Date, plantTimezone?: string | null) {
+  if (!plantTimezone || !Number.isFinite(date.getTime()))
+    return "Plant shift unavailable";
+  let hour: number;
+  try {
+    hour = Number(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: plantTimezone,
+        hour: "2-digit",
+        hourCycle: "h23",
+      }).format(date),
+    );
+  } catch (err) {
+    if (err instanceof RangeError) return "Plant shift unavailable";
+    throw err;
+  }
   if (hour >= 6 && hour < 14) return "Shift 1 · 06:00-14:00";
   if (hour >= 14 && hour < 22) return "Shift 2 · 14:00-22:00";
   return "Shift 3 · 22:00-06:00";

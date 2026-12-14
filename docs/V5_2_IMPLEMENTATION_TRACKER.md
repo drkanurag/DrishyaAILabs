@@ -34,10 +34,10 @@ PostgreSQL database or the running Compose stack.
 
 | ID | Requirement | Status |
 |---|---|---|
-| P1-001 | Canonical identity correctness | NOT_STARTED (identity is still the `|`-separated string) |
+| P1-001 | Canonical identity correctness | TESTED: v2 structured SHA-256 identity, audit-preserving transactional replay, and fail-closed handling of ambiguous legacy history. See DATABASE.md for remediation. |
 | P1-002 | Canonical alarm metadata | NOT_STARTED |
-| P1-003 | Correct unresolved alarm calculations | NOT_STARTED |
-| P1-004 | Correct activation and recurrence counts | NOT_STARTED |
+| P1-003 | Correct unresolved alarm calculations | TESTED: queue, overview and handovers use unresolved activation instances. Acknowledged but uncleared instances remain visible. |
+| P1-004 | Correct activation and recurrence counts | TESTED: recurrence and chattering use canonical groups; list and queue repeats exclude the initial activation. |
 | P1-005 | Notification deduplication | NOT_STARTED |
 | P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |
 
@@ -54,7 +54,7 @@ was overwritten.
 |---|---|---|---|
 | P1-012 | Row-level security on site-owned tables | VERIFIED | `0008_site_isolation_rls` enables RLS on all 26 tables that have a `site_id` column, including `alarm_instances` and `alarm_instance_events`. One `site_isolation` policy compares `site_id` with the `drishya.site_id` setting. `tests/integration/test_site_isolation_postgres.py` read site A data only as site A, saw no rows without a site setting, and got a row-level security error on a write to site B. It also showed that an update or delete of another site's rows changed 0 rows. |
 | P1-013 | Restrictive database roles | VERIFIED | Roles `drishya_app` (DML) and `drishya_readonly` (SELECT) are `NOSUPERUSER NOBYPASSRLS`, and `alembic_version` is not readable by either. The test connects with real LOGIN roles that are members of these roles, not with the owner, and checks the catalogue. The owner login is unchanged, so RLS is not yet forced on the application. |
-| P1-014 | Durable workers | NOT_STARTED | |
+| P1-014 | Durable workers | TESTED | System metrics expose worker heartbeat and site-scoped queue and failure counts; unshared heartbeat is explicitly unknown. |
 | P1-015 | Backup restoration | NOT_STARTED |
 
 P1-016 branch protection and P1-017 branch deletion remain BLOCKED: no `gh`
@@ -87,10 +87,10 @@ approves and the service is available.
   table yet.
 - Ambiguous late clearances are counted and left unmatched; they are not yet
   queued for human review.
-- The site-isolation policies do not apply to the table owner. The application
-  still connects as the owner, so RLS protects only connections that use
-  `drishya_app` or `drishya_readonly`. Moving the application login to
-  `drishya_app` and setting `drishya.site_id` in `get_conn()` is the next step.
+- The production/Compose application requires a restricted runtime login and
+  transaction-local site context. The migration owner is not a runtime credential.
+- Migration 0013 deliberately rolls back when an aliased legacy clearance would
+  orphan an audited instance. Validate a restored database copy before deploying.
 
 ## Historical alarm module (2026-12-13)
 
@@ -110,3 +110,19 @@ approves and the service is available.
   plant-wide and chattering is a repetition proxy.
 - The chattering classifier stays disabled; the module reports labels and
   observed repetition side by side without merging them.
+
+## Dec 14 reconciliation checks
+
+- GitHub run [#58](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49276843481)
+  passed all four jobs for the **prior** branch head `00b7de5`; it is not
+  verification of this reconciliation.
+- Integrated local verification ran 139 backend tests, with the restricted
+  PostgreSQL and authorized workbook cases included. Added recurrence cases
+  separately exercise the event-list repetition count and reused-tag chattering.
+- `tests/benchmark_sagd_dashboard.py` uses authenticated in-process reads against
+  disposable SQLite, with 85,397 historical rows and 701 tags. One pass per
+  revision (five warmups, 20 timed reads; shared executor) measured historical
+  overview median about 5.7 → 13.5 ms, historical flood median 1,249 → 1,002 ms,
+  and simulated operational overview median 54.0 → 24.5 ms. This does not
+  measure browser rendering or hosted performance, and small changes may be noise.
+- Forecasting remains disabled; industrial integrations remain read-only.

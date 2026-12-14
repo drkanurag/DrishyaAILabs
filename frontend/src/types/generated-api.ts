@@ -2309,6 +2309,12 @@ export interface components {
             next_offset: number | null;
             /** Offset */
             offset: number;
+            /** Total Critical */
+            total_critical: number;
+            /** Total Unacknowledged */
+            total_unacknowledged: number;
+            /** Total Unresolved */
+            total_unresolved: number;
         };
         /** ValidationError */
         ValidationError: {

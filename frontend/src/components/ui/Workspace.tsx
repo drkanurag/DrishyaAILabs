@@ -1,22 +1,61 @@
 "use client";
 import { useEffect, useState } from "react";
-import { request } from "@/services/api";
+import { request, site } from "@/services/api";
+
 export function useData<T>(path: string) {
-  const [data, setData] = useState<T>();
   const [version, setVersion] = useState(0);
+  const siteId = site;
+  const key = JSON.stringify([siteId, path, version]);
+  const [result, setResult] = useState<{
+    key: string;
+    data?: T;
+    error: string | null;
+  }>();
   const refresh = () => setVersion((n) => n + 1);
+
   useEffect(() => {
-    let valid = true;
-    request<T>("/api/v1/" + path)
-      .then((r) => {
-        if (valid) setData(r);
+    const controller = new AbortController();
+    request<T>("/api/v1/" + path, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted && siteId === site)
+          setResult({ key, data, error: null });
       })
-      .catch(() => {});
-    return () => {
-      valid = false;
-    };
-  }, [path, version]);
-  return { data, refresh };
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted && siteId === site)
+          setResult({
+            key,
+            error: err instanceof Error && err.message
+              ? err.message
+              : "Unable to load records",
+          });
+      });
+    return () => controller.abort();
+  }, [key, path, siteId]);
+
+  const current = result?.key === key ? result : undefined;
+  return {
+    data: current?.data,
+    loading: !current,
+    error: current?.error ?? null,
+    refresh,
+  };
+}
+
+export function LoadError({
+  error,
+  retry,
+}: {
+  error: string;
+  retry: () => void;
+}) {
+  return (
+    <div className="panel" role="alert">
+      <p>{error}</p>
+      <button type="button" className="action" onClick={retry}>
+        Retry
+      </button>
+    </div>
+  );
 }
 export function Empty({ loaded = true }: { loaded?: boolean }) {
   return (

@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { post } from "@/services/api";
-import { Empty, useData } from "@/components/ui/Workspace";
+import { LoadError, Empty, useData } from "@/components/ui/Workspace";
 type Alert = {
   notification_id: string;
   category: string;
@@ -12,7 +12,7 @@ type Alert = {
 };
 export default function Notifications() {
   const [offset, setOffset] = useState(0);
-  const { data, refresh } = useData<{ items: Alert[]; muted: string[] }>(
+  const { data, error, refresh } = useData<{ items: Alert[]; muted: string[] }>(
     "notifications?limit=25&offset=" + offset,
   );
   return (
@@ -61,7 +61,11 @@ export default function Notifications() {
           Next
         </button>
       </div>
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((n) => (
         <article className="panel" key={n.notification_id}>
           <small>

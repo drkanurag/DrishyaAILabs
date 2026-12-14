@@ -8,7 +8,13 @@ export type Profile = {
   site_id: string;
   expires: number;
   engineer_review?: boolean;
-  sites: { site_id: string; name: string; role: string; environment: string }[];
+  sites: {
+    site_id: string;
+    name: string;
+    role: string;
+    environment: string;
+    timezone?: string | null;
+  }[];
 };
 export class ApiError extends Error {
   constructor(
@@ -38,6 +44,9 @@ export type UnresolvedAlarmPage = {
   limit: number;
   offset: number;
   next_offset: number | null;
+  total_unresolved: number;
+  total_critical: number;
+  total_unacknowledged: number;
 };
 
 const pendingReads = new Map<string, Promise<unknown>>();
@@ -52,6 +61,7 @@ export let hours = 24;
 export let role = "";
 export let username = "";
 export let environment = "";
+export let plantTimezone: string | null = null;
 export function activate(user: Profile, range = hours) {
   clearReadScope();
   profile = user;
@@ -59,7 +69,9 @@ export function activate(user: Profile, range = hours) {
   role = user.role;
   username = user.username;
   hours = range;
-  environment = user.sites.find((s) => s.site_id === site)?.environment || "";
+  const selectedPlant = user.sites.find((s) => s.site_id === site);
+  environment = selectedPlant?.environment || "";
+  plantTimezone = selectedPlant?.timezone ?? null;
 }
 export function scoped(path: string) {
   const url = new URL(path, location.origin);
@@ -84,7 +96,10 @@ export async function request<T>(
   }
   const active = sessionEpoch;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  init.signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, 15000);
   try {
     const res = await fetch(scoped(path), {
       ...init,
@@ -110,6 +125,7 @@ export async function request<T>(
         ? e
         : new ApiError("Server unavailable or request timed out", 0);
     if (
+      !init.signal?.aborted &&
       active === sessionEpoch &&
       !path.includes("/auth/login") &&
       !path.includes("/auth/csrf")
@@ -118,10 +134,12 @@ export async function request<T>(
     throw err;
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener("abort", abort);
   }
 }
 // Only share simultaneous reads; never cache server responses after resolution.
-function dashboardRead<T>(path: string): Promise<T> {
+function dashboardRead<T>(path: string, signal?: AbortSignal): Promise<T> {
+  if (signal) return request<T>(path, { signal });
   const key = scoped(path);
   const pending = pendingReads.get(key);
   if (pending) return pending as Promise<T>;
@@ -229,7 +247,7 @@ export type HistoricalFloods = {
   }[];
   episode_count: number;
   monthly: { month: string; floods: number }[];
-  time_in_flood_percent: number;
+  time_in_flood_percent: number | null;
   records: number;
   note: string;
 };
@@ -379,11 +397,12 @@ export const api = {
       clearTimeout(timer);
     }
   },
-  getOverview: (siteId = site, hours = 24) =>
+  getOverview: (siteId = site, hours = 24, signal?: AbortSignal) =>
     dashboardRead<import("@/types/plant").OverviewMetrics>(
       `/api/v1/metrics/overview?site_id=${siteId}&hours=${hours}`,
+      signal,
     ),
-  getUnresolvedAlarms: (siteId = site, offset = 0, limit = 8) =>
+  getUnresolvedAlarms: (siteId = site, offset = 0, limit = 8, signal?: AbortSignal) =>
     dashboardRead<UnresolvedAlarmPage>(
       "/api/v1/alarms/unresolved?" +
         new URLSearchParams({
@@ -391,14 +410,16 @@ export const api = {
           offset: String(offset),
           limit: String(limit),
         }),
+      signal,
     ),
-  getEvents: (params: Record<string, string | number | undefined> = {}) => {
+  getEvents: (params: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "") qs.set(k, String(v));
     });
     return dashboardRead<import("@/types/plant").EventPage>(
       `/api/v1/events?${qs.toString()}`,
+      signal,
     );
   },
   simulateEvent: (siteId = site, tagName?: string, count = 1) => {
@@ -423,9 +444,10 @@ export const api = {
     request<import("@/types/plant").FloodsResponse>(
       `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
     ),
-  getBadActors: (siteId = site, hours = 24) =>
+  getBadActors: (siteId = site, hours = 24, signal?: AbortSignal) =>
     dashboardRead<import("@/types/plant").BadActorsResponse>(
       `/api/v1/metrics/bad-actors?site_id=${siteId}&hours=${hours}`,
+      signal,
     ),
   getChatteringTags: (siteId = site, hours = 24) =>
     request<import("@/types/plant").ChatteringResponse>(

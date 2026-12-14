@@ -27,6 +27,7 @@ import {
   hours,
   role,
   environment,
+  plantTimezone,
   type UnresolvedAlarmPage,
 } from "@/services/api";
 import { ageLabel, shiftName } from "@/lib/operator";
@@ -57,11 +58,13 @@ export default function OverviewPage() {
   const [recent, setRecent] = useState<AlarmEvent[] | null>(null);
   const [overviewError, setOverviewError] = useState(false);
   const [queueError, setQueueError] = useState(false);
+  const [queueUpdatedAt, setQueueUpdatedAt] = useState<Date | null>(null);
   const [actorError, setActorError] = useState(false);
   const [recentError, setRecentError] = useState(false);
   const [ackError, setAckError] = useState(false);
   const [ackBusy, setAckBusy] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const [queueRefresh, setQueueRefresh] = useState(0);
+  const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
   const [simulating, setSimulating] = useState(false);
   const [pendingAck, setPendingAck] = useState<string | null>(null);
   const [showAnalytics, setShowAnalytics] = useState(role !== "operator");
@@ -75,10 +78,17 @@ export default function OverviewPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const loadData = useCallback(() => setRefresh((v) => v + 1), []);
+  const loadQueue = useCallback(() => setQueueRefresh((v) => v + 1), []);
+  const loadAnalytics = useCallback(() => setAnalyticsRefresh((v) => v + 1), []);
+  const loadData = useCallback(() => {
+    loadQueue();
+    loadAnalytics();
+  }, [loadQueue, loadAnalytics]);
   useEffect(() => {
+    if (!showAnalytics) return;
     let current = true;
-    void api.getOverview(site, hours).then(
+    const controller = new AbortController();
+    void api.getOverview(site, hours, controller.signal).then(
       (value) => {
         if (current) {
           setOverview(value);
@@ -91,15 +101,18 @@ export default function OverviewPage() {
     );
     return () => {
       current = false;
+      controller.abort();
     };
-  }, [refresh]);
+  }, [analyticsRefresh, showAnalytics]);
 
   useEffect(() => {
     let current = true;
-    void api.getUnresolvedAlarms(site, offset).then(
+    const controller = new AbortController();
+    void api.getUnresolvedAlarms(site, offset, 8, controller.signal).then(
       (value) => {
         if (current) {
           setQueue(value);
+          setQueueUpdatedAt(new Date());
           setQueueError(false);
         }
       },
@@ -109,13 +122,15 @@ export default function OverviewPage() {
     );
     return () => {
       current = false;
+      controller.abort();
     };
-  }, [refresh, offset]);
+  }, [queueRefresh, offset]);
 
   useEffect(() => {
     if (!showAnalytics) return;
     let current = true;
-    void api.getBadActors(site, hours).then(
+    const controller = new AbortController();
+    void api.getBadActors(site, hours, controller.signal).then(
       (value) => {
         if (current) {
           setBadActors(value.bad_actors);
@@ -126,7 +141,7 @@ export default function OverviewPage() {
         if (current) setActorError(true);
       },
     );
-    void api.getEvents({ site_id: site, limit: 3 }).then(
+    void api.getEvents({ site_id: site, limit: 3 }, controller.signal).then(
       (value) => {
         if (current) {
           setRecent(value.items);
@@ -139,17 +154,27 @@ export default function OverviewPage() {
     );
     return () => {
       current = false;
+      controller.abort();
     };
-  }, [refresh, showAnalytics]);
+  }, [analyticsRefresh, showAnalytics]);
 
   useEffect(() => {
-    window.addEventListener("alarm-update", loadData);
-    const timer = setInterval(loadData, 60000);
+    let queued: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      if (queued !== undefined) return;
+      queued = setTimeout(() => {
+        queued = undefined;
+        loadQueue();
+      }, 250);
+    };
+    window.addEventListener("alarm-update", update);
+    const timer = setInterval(loadAnalytics, 60000);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("alarm-update", loadData);
+      clearTimeout(queued);
+      window.removeEventListener("alarm-update", update);
     };
-  }, [loadData]);
+  }, [loadAnalytics, loadQueue]);
 
   const handleSimulateBurst = async () => {
     setSimulating(true);
@@ -168,7 +193,7 @@ export default function OverviewPage() {
     try {
       await api.acknowledgeAlarm(id);
       setPendingAck(null);
-      loadData();
+      loadQueue();
     } catch {
       setAckError(true);
     } finally {
@@ -204,10 +229,10 @@ export default function OverviewPage() {
             </span>
           </div>
           <p className="text-sm text-[var(--text-secondary)] mt-1 break-words">
-            {clock ? shiftName(clock) : "Shift not known yet"} ·{" "}
-            {clock ? clock.toLocaleString() : ""} · Last data update:{" "}
-            {overview && !overviewError
-              ? new Date(overview.last_updated).toLocaleTimeString()
+            {clock ? shiftName(clock, plantTimezone) : "Shift not known yet"} ·{" "}
+            {clock ? clock.toLocaleString() : ""} · Alarm queue updated:{" "}
+            {queueUpdatedAt && !queueError
+              ? queueUpdatedAt.toLocaleTimeString()
               : "Unavailable"}
           </p>
         </div>
@@ -248,9 +273,15 @@ export default function OverviewPage() {
             </p>
           </div>
         </div>
+        {!queueError && queue && (
+          <p className="text-xs mt-2">
+            {queue.total_unresolved} unresolved · {queue.total_critical} critical ·{" "}
+            {queue.total_unacknowledged} unacknowledged
+          </p>
+        )}
         {queueError ? (
           <p role="alert">
-            Alarm queue unavailable. <button onClick={loadData}>Retry</button>
+            Alarm queue unavailable. <button onClick={loadQueue}>Retry</button>
           </p>
         ) : !visibleQueue ? (
           <p role="status" className="mt-3">
@@ -287,9 +318,9 @@ export default function OverviewPage() {
                       <span className="text-[var(--text-secondary)]">
                         {event.asset_id || "No asset recorded"}
                       </span>
-                      {count > 1 ? (
+                      {count > 0 ? (
                         <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547]">
-                          {count} occurrences
+                          {count} {count === 1 ? "repetition" : "repetitions"}
                         </span>
                       ) : null}
                     </div>
@@ -305,7 +336,7 @@ export default function OverviewPage() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <a
-                      href={"/alarms?tag=" + encodeURIComponent(event.tag_name)}
+                      href={"/alarms?event=" + encodeURIComponent(event.alarm_id)}
                       className="px-3 py-2 rounded-lg text-xs border border-[var(--border)] min-h-11 inline-flex items-center"
                     >
                       Open detail
@@ -428,7 +459,7 @@ export default function OverviewPage() {
 
       {showAnalytics && overviewError && (
         <p role="alert">
-          Overview unavailable. <button onClick={loadData}>Retry</button>
+          Overview unavailable. <button onClick={loadAnalytics}>Retry</button>
         </p>
       )}
       {showAnalytics && !overview && !overviewError && <SkeletonCard />}
@@ -451,10 +482,10 @@ export default function OverviewPage() {
                 </span>
               </div>
               <div className="text-3xl font-bold mt-3">
-                <AnimatedCounter value={overview.kpis.active_alarms} />
+                <AnimatedCounter value={queue?.total_unresolved ?? overview.kpis.active_alarms} />
               </div>
               <div className="text-xs text-[var(--text-secondary)] mt-1">
-                Uncleared tags · {overview.kpis.critical_alarms ?? 0} critical
+                Uncleared instances · {queue?.total_critical ?? overview.kpis.critical_alarms ?? 0} critical
               </div>
             </AnimatedCard>
 

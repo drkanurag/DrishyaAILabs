@@ -74,6 +74,25 @@ def test_session_lifecycle(client):
     assert c.get("/api/v1/auth/me").status_code == 401
 
 
+def test_authorized_site_timezone(client):
+    result = login(client)
+    assert result.status_code == 200
+    assert result.json()["user"]["sites"][0]["timezone"] == "UTC"
+
+    for configured, expected in (
+        ("America/Edmonton", "America/Edmonton"),
+        ("Invalid/Timezone", None),
+    ):
+        with get_conn() as db:
+            db.execute(
+                "UPDATE sites SET timezone=:p0 WHERE site_id=:p1",
+                (configured, SITE),
+            )
+        response = client.get("/api/v1/auth/me", params={"site_id": SITE})
+        assert response.status_code == 200
+        assert response.json()["sites"][0]["timezone"] == expected
+
+
 def test_lockout_and_reset(client):
     for _ in range(5):
         assert login(client, "operator", "wrong").status_code == 401
@@ -402,10 +421,15 @@ def test_report_jobs(client, monkeypatch):
         "COMPLETED": 1,
         "FAILED": 1,
     }
+    diagnostics = client.get("/api/v1/system").json()["job_diagnostics"]
+    assert diagnostics["reports"] == {"queued": 0, "running": 0, "failed": 1}
+    assert diagnostics["datasets"] == {"queued": 0, "running": 0, "failed": 0}
     client.post(
         "/api/v1/sites", json={"name": "Other site", "code": "OTHER"}
     ).raise_for_status()
     assert client.get(url + "/" + job + "?site_id=OTHER").status_code == 404
+    other = client.get("/api/v1/system?site_id=OTHER").json()["job_diagnostics"]
+    assert other["reports"] == {"queued": 0, "running": 0, "failed": 0}
 
 
 def test_site_roles_and_review(client):
@@ -626,3 +650,53 @@ def test_failed_report_retries_and_completes_once(client, monkeypatch):
     assert client.get(path).json()["status"] == "COMPLETED"
     assert client.get(path).json()["attempts"] == 2
     assert calls == [job_id, job_id]
+
+
+def test_analytics_separates_reused_tag_across_assets(client):
+    from datetime import datetime, timedelta, timezone
+
+    assert login(client).is_success
+    site = "MULTI"
+    assert client.post("/api/v1/sites", json={"name": "Multi", "code": site}).is_success
+    now = datetime.now(timezone.utc)
+
+    def add(asset, state, minutes):
+        response = client.post(
+            f"/api/v1/events?site_id={site}",
+            json=dict(
+                site_id=site,
+                source_event_id=f"{asset}-{state}-{minutes}",
+                state=state,
+                priority="CRITICAL",
+                tag_name="SHARED",
+                alarm_type="Pressure",
+                asset_id=asset,
+                occurred_at=(now - timedelta(minutes=minutes)).isoformat(),
+            ),
+        )
+        response.raise_for_status()
+        return response.json()["event"]["event_id"]
+
+    first = add("A", "ACTIVE", 65)
+    other = add("B", "ACTIVE", 15)
+    repeated = add("A", "ACTIVE", 10)
+    listed = client.get(f"/api/v1/alarms?site_id={site}").json()["items"]
+    repetitions = {row["alarm_id"]: row["repeat_count"] for row in listed}
+    assert repetitions == {first: 1, repeated: 1, other: 0}
+    assert client.post(f"/api/v1/alarms/{first}/acknowledge?site_id={site}").is_success
+    overview = f"/api/v1/metrics/overview?site_id={site}&hours=1"
+    assert client.get(overview).json()["kpis"]["active_alarms"] == 2
+    report = client.get(f"/api/v1/reports/shift?site_id={site}").json()
+    assert {r["asset_id"] for r in report["unresolved_alarms"]} == {"A", "B"}
+    assert (
+        sum(r["acknowledged_at"] is not None for r in report["unresolved_alarms"]) == 1
+    )
+    add("A", "CLEARED", 5)
+    assert client.get(overview).json()["kpis"]["active_alarms"] == 1
+    actors = client.get(f"/api/v1/metrics/bad-actors?site_id={site}&hours=1").json()
+    assert {
+        a["asset_id"]: (a["repeats"], a["previous"]) for a in actors["bad_actors"]
+    } == {
+        "A": (0, 1),
+        "B": (0, 0),
+    }

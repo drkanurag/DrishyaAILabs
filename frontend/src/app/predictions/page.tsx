@@ -3,12 +3,12 @@
 import { Cpu, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { useData, Empty } from "@/components/ui/Workspace";
+import { LoadError, useData, Empty } from "@/components/ui/Workspace";
 import { api, hours, environment } from "@/services/api";
 import type { ChatteringPrediction, NextAlarmPrediction } from "@/types/plant";
 
 function EquipmentWatch() {
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     items: {
       asset_id: string;
       recent: number;
@@ -27,7 +27,11 @@ function EquipmentWatch() {
         interpreting a rise. These counts cannot establish equipment
         degradation.
       </p>
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((r) => (
         <div
           key={r.asset_id}
@@ -59,7 +63,7 @@ export default function PredictiveIntelligencePage() {
   const [chatteringRes, setChatteringRes] =
     useState<ChatteringPrediction | null>(null);
 
-  const { data: registry } = useData<{ selected_version: string | null }>(
+  const { data: registry, error: registryError, refresh: retryRegistry } = useData<{ selected_version: string | null }>(
     "models/registry",
   );
   const [alarmType, setAlarmType] = useState("Pressure_Alarm");
@@ -304,6 +308,7 @@ export default function PredictiveIntelligencePage() {
           )}
         </AnimatedCard>
       </div>
+      {registryError && <LoadError error={registryError} retry={retryRegistry} />}
       <EquipmentWatch />
     </div>
   );

@@ -383,3 +383,20 @@ def test_revision_migration_backfills_active_pointer_without_deleting_rows(tmp_p
             ):
                 db.execute(statement)
     engine.dispose()
+
+
+def test_flood_estimate_without_observation_period_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    with _client(tmp_path) as client:
+        _login(client, "engineer")
+        response = client.get("/api/v1/historical/floods")
+        response.raise_for_status()
+        data = response.json()
+        assert data["observation_seconds"] == 0
+        assert data["time_in_flood_percent"] is None
+        assert (
+            data["duplicate_sensitivity"]["time_in_flood_percent_without_exact_repeats"]
+            is None
+        )
+        assert "timestamp envelope" in data["observation_basis"]

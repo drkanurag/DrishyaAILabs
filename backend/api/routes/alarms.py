@@ -45,7 +45,22 @@ def list_alarms(
             """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
                       ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
-                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
+                      (SELECT COUNT(*)
+                         FROM alarm_instance_events current_membership
+                         JOIN alarm_instances instance
+                           ON instance.site_id=current_membership.site_id
+                          AND instance.instance_id=current_membership.instance_id
+                         JOIN alarm_instance_events repeat_membership
+                           ON repeat_membership.site_id=instance.site_id
+                          AND repeat_membership.instance_id=instance.instance_id
+                         JOIN alarm_events repeat_event
+                           ON repeat_event.site_id=repeat_membership.site_id
+                          AND repeat_event.event_id=repeat_membership.event_id
+                        WHERE current_membership.site_id=ae.site_id
+                          AND current_membership.event_id=ae.event_id
+                          AND repeat_event.state='ACTIVE'
+                          AND repeat_event.event_id<>instance.activation_event_id
+                      ) AS repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC
@@ -77,6 +92,9 @@ class UnresolvedAlarmPage(BaseModel):
     limit: int
     offset: int
     next_offset: int | None
+    total_unresolved: int
+    total_critical: int
+    total_unacknowledged: int
 
 
 @router.get("/alarms/unresolved", response_model=UnresolvedAlarmPage)
@@ -85,7 +103,17 @@ def list_unresolved_alarms(
     limit: int = Query(default=25, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
+        counts = conn.execute(
+            """SELECT COUNT(*) AS total_unresolved,
+                      COUNT(CASE WHEN UPPER(ae.priority)='CRITICAL' THEN 1 END) AS total_critical,
+                      COUNT(CASE WHEN ai.acknowledged_at IS NULL THEN 1 END) AS total_unacknowledged
+                 FROM alarm_instances ai
+                 JOIN alarm_events ae ON ae.event_id=ai.activation_event_id AND ae.site_id=ai.site_id
+                WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at <= :p1""",
+            (site_id, now),
+        ).fetchone()
         rows = conn.execute(
             """SELECT ae.event_id AS alarm_id, ai.instance_id, ai.tag_name, ai.asset_id,
                       ai.console_id, ai.alarm_type, 'ACTIVE' AS state, ae.priority, ae.message,
@@ -103,13 +131,14 @@ def list_unresolved_alarms(
                          CASE WHEN ai.acknowledged_at IS NULL THEN 0 ELSE 1 END,
                          ai.activated_at, ai.instance_id
                 LIMIT :p2 OFFSET :p3""",
-            (site_id, datetime.now(timezone.utc).isoformat(), limit + 1, offset),
+            (site_id, now, limit + 1, offset),
         ).fetchall()
     return {
         "items": [dict(row) for row in rows[:limit]],
         "limit": limit,
         "offset": offset,
         "next_offset": offset + limit if len(rows) > limit else None,
+        **dict(counts),
     }
 
 

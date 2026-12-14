@@ -78,3 +78,15 @@ No rollback should reintroduce the database owner's credentials into the app.
 Application queries bind the active site for each transaction, including pooled
 connections. The only unscoped directory reads are site metadata and the
 verified login's memberships; tenant data is not visible without a site.
+
+### Upgrading canonical alarm identities
+
+Rehearse migration `0013_canonical_alarm_identity` on a restored backup
+before upgrading a deployed database. An old delimiter-based identity may
+have let a clearance for one alarm close another alarm's activation. If that
+clearance also caused a later repeat to get its own instance ID, the migration
+stops and rolls back instead of discarding a referenced instance, moving an
+acknowledgement, or inventing a clearance. Review the original events and
+audit trail on the rehearsal copy before deciding how to resolve the
+ambiguous records. Roll back a completed identity upgrade by restoring the
+verified pre-upgrade backup, not by reverting hashes to their old keys.

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { api, role, post } from "@/services/api";
 
-import { useData, Facts } from "@/components/ui/Workspace";
+import { LoadError, useData, Facts } from "@/components/ui/Workspace";
 import {
   CartesianGrid,
   LineChart,
@@ -18,7 +18,7 @@ import {
 
 function Research() {
   type Curve = { x: number; y: number }[];
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     evaluated: string;
     model: string;
     diagnostics?: {
@@ -33,6 +33,7 @@ function Research() {
     test: Record<string, unknown>;
     sequence: Record<string, unknown>;
   }>("models/evaluation");
+  if (error) return <LoadError error={error} retry={refresh} />;
   if (!data) return <div role="status">Loading research results…</div>;
   return (
     <section className="panel">

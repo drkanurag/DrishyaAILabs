@@ -23,10 +23,10 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 import { usePathname } from "next/navigation";
-import { Facts, useData } from "@/components/ui/Workspace";
+import { LoadError, Facts, useData } from "@/components/ui/Workspace";
 type Activation = { event_id: string; occurred_at: string; tag_name: string };
 function Timing({ asset }: { asset: string }) {
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     first_activations: {
       source: string;
       target: string;
@@ -36,6 +36,7 @@ function Timing({ asset }: { asset: string }) {
       lag_seconds: number | null;
     }[];
   }>("assets/" + encodeURIComponent(asset) + "/relationships?hours=" + hours);
+  if (error) return <LoadError error={error} retry={refresh} />;
   if (!data) return <p role="status">Loading event order...</p>;
   return (
     <div className="space-y-3">

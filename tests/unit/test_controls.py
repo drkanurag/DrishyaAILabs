@@ -85,3 +85,12 @@ def test_missing_or_wrong_sequence_schema(monkeypatch, tmp_path):
     assert not any(
         m["artifact_verified"] for m in service.get_model_registry()["models"]
     )
+
+
+def test_chattering_does_not_combine_reused_tags():
+    alarms = frame([0, 1, 2, 3])
+    alarms.loc[[1, 3], "asset_id"] = "B"
+    assert compute_chattering_tags(alarms) == []
+    alarms.loc[3, "asset_id"] = "A"
+    observed = compute_chattering_tags(alarms)
+    assert [(r["asset_id"], r["repeated_occurrences"]) for r in observed] == [("A", 2)]

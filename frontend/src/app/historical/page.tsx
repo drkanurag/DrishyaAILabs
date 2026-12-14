@@ -241,7 +241,7 @@ export default function HistoricalAlarmAnalyticsPage() {
           ["Historical records", overview?.totals.records ?? 0],
           ["Unique tags", overview?.totals.unique_tags ?? 0],
           ["Evaporator records", overview?.totals.evaporator_records ?? 0],
-          ["Flood time", (floods?.time_in_flood_percent ?? 0) + " %"],
+          ["Flood time (estimate)", floods?.time_in_flood_percent == null ? "Unavailable" : floods.time_in_flood_percent + " %"],
         ].map(([label, value]) => (
           <AnimatedCard key={String(label)}>
             <div className="text-xs text-[var(--text-secondary)]">{label}</div>
@@ -347,8 +347,9 @@ export default function HistoricalAlarmAnalyticsPage() {
             {floods?.episode_count ?? 0} episodes
           </div>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
-            {floods?.time_in_flood_percent ?? 0} % of covered time. The case
-            recommends staying below 1 %.
+            {floods?.time_in_flood_percent == null
+              ? "Flood-time percentage unavailable without a nonzero observation period."
+              : `${floods.time_in_flood_percent} % of the timestamp envelope (estimate, not plant uptime). The case recommends staying below 1 %.`}
           </p>
         </AnimatedCard>
       </div>

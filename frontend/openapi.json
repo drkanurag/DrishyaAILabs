@@ -2182,13 +2182,28 @@
           "offset": {
             "title": "Offset",
             "type": "integer"
+          },
+          "total_critical": {
+            "title": "Total Critical",
+            "type": "integer"
+          },
+          "total_unacknowledged": {
+            "title": "Total Unacknowledged",
+            "type": "integer"
+          },
+          "total_unresolved": {
+            "title": "Total Unresolved",
+            "type": "integer"
           }
         },
         "required": [
           "items",
           "limit",
           "offset",
-          "next_offset"
+          "next_offset",
+          "total_unresolved",
+          "total_critical",
+          "total_unacknowledged"
         ],
         "title": "UnresolvedAlarmPage",
         "type": "object"

@@ -36,7 +36,7 @@ from backend.core.security import (
     resolve_actor,
     validate_csrf,
 )
-from backend.worker import run_sweep
+from backend.worker import HEARTBEAT_KEY, heartbeat_status, run_sweep
 
 stats = Counter()
 buckets = Counter()
@@ -291,12 +291,48 @@ async def metrics(actor=Depends(permission("audit"))):
                     (actor["site_id"],),
                 )
             }
+            datasets, notifications = (
+                {
+                    r["status"]: r["n"]
+                    for r in db.execute(
+                        f"SELECT status,COUNT(*) AS n FROM {table} WHERE site_id=:p0 GROUP BY status",
+                        (actor["site_id"],),
+                    )
+                }
+                for table in ("sagd_import_jobs", "notification_deliveries")
+            )
+
+        def queue(statuses, *, waiting=("QUEUED",), running="RUNNING"):
+            return {
+                "queued": sum(statuses.get(state, 0) for state in waiting),
+                "running": statuses.get(running, 0),
+                "failed": statuses.get("FAILED", 0),
+            }
+
         return {
             "events_last_minute": int(counts["last_minute"] or 0),
             "latest_event_utc": counts["latest_event_utc"],
             "report_jobs": jobs,
+            "job_diagnostics": {
+                "reports": queue(jobs),
+                "datasets": queue(datasets),
+                "notifications": queue(
+                    notifications, waiting=("PENDING", "RETRY"), running="SENDING"
+                ),
+            },
         }
 
+    heartbeat = heartbeat_status(shared=settings.EXTERNAL_WORKER)
+    if redis:
+        import json
+
+        from redis import RedisError
+
+        try:
+            raw = await redis.get(HEARTBEAT_KEY)
+            heartbeat = heartbeat_status(json.loads(raw) if raw else None, shared=True)
+        except (TypeError, ValueError, KeyError, RedisError):
+            heartbeat = heartbeat_status(shared=True)
     return {
         **await ready(),
         **await run_in_threadpool(site_activity),
@@ -308,6 +344,7 @@ async def metrics(actor=Depends(permission("audit"))):
         "sse_subscribers": events.subscribers,
         "environment": settings.ENVIRONMENT,
         "scope": "worker",
+        "worker_heartbeat": heartbeat,
         "mean_prediction_ms": round(
             stats["prediction_ms_total"] / stats["prediction_requests"], 2
         )
