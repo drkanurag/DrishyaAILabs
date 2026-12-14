@@ -398,6 +398,10 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
             client.get("/api/v1/alarms/unresolved?site_id=" + OTHER_SITE).status_code
             == 403
         )
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        simulated = client.post("/api/v1/events/simulate?count=3")
+        assert simulated.is_success, simulated.text
+        assert len(simulated.json()["results"]) == 3
         allowed = client.get("/api/v1/alarms/unresolved")
         assert allowed.is_success, allowed.text
         assert allowed.json()["items"]

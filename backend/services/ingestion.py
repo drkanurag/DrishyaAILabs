@@ -76,9 +76,12 @@ def ingest_validated_event(
     )
     with get_conn() as db:
         if db.conn.dialect.name == "postgresql":
-            # Allocate sequence ids in commit order within each site's stream.
+            # Keep sequence ids in commit order per site without granting the
+            # restricted runtime permission to update the site directory.
             db.execute(
-                "SELECT site_id FROM sites WHERE site_id=:p0 FOR UPDATE",
+                """SELECT pg_advisory_xact_lock(
+                        hashtextextended('drishya:event-stream:' || CAST(:p0 AS text), 0)
+                   )""",
                 (event.site_id,),
             )
         inserted = db.execute(
