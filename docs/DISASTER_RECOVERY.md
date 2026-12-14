@@ -69,6 +69,10 @@ validation. Each number describes that synthetic fixture run only. None is a
 production RPO or RTO result, and none demonstrates that the planning targets
 above have been met.
 
+The latest branch run at `79cd842` measured **0.172 s** synthetic recovery
+lag (one committed fixture marker absent) and **0.274 s** restore and validation
+time against a pre-provisioned target. This is also fixture-only evidence.
+
 The timing excludes cluster provisioning, production archive transfer, WAL
 replay at representative volume, application restart and traffic recovery. The
 drill reads no configured production database, backup or key. Production

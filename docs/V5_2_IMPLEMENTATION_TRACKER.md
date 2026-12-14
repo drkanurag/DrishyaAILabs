@@ -198,9 +198,24 @@ approves and the service is available.
   lint, unit tests (**18 passed**) and production build passed. The workbook
   integration ran against the authorized 85,397-row dataset. The PostgreSQL
   skips require `DRISHYA_TEST_POSTGRES_URL`.
-- Docker migration rehearsal and Playwright were not run locally: Docker
-  Desktop's Linux engine was unavailable. The current-commit PR CI must provide
-  that evidence; prior-head CI results do not verify these follow-up changes.
+- Current-head GitHub Actions at `79cd842`: run
+  [49341198092](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49341198092)
+  passed backend/ML (**133 passed, 21 skipped**), PostgreSQL lifecycle and
+  restricted-role isolation (**19 passed**), frontend (**18 passed**), Docker
+  Compose, audit protection, legacy PostgreSQL migration rehearsal, Playwright
+  browser workflows and authenticated SSE replay. The first browser attempt
+  reached the test's simulated 503 then hit the rate limiter (429); the
+  deployment job was rerun on a fresh stack and passed without changing or
+  skipping assertions.
+- Current-head encrypted recovery workflow
+  [49341198002](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49341198002)
+  passed. It measured **0.172 s** synthetic recovery lag (one committed
+  fixture marker absent) and **0.274 s** restore/validation on a pre-provisioned
+  target. These are not production RPO/RTO results.
+- The local full verification run is also recorded above. Docker migration
+  rehearsal and Playwright were unavailable locally because Docker Desktop's
+  Linux engine was not running; the hosted current-head CI provides that
+  evidence.
 - Flood benchmark evidence and its SQLite query plan are recorded above. One
   before/after local comparison is directional only; it does not establish a
   production performance guarantee. Synthetic recovery-drill figures remain
