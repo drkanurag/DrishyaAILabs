@@ -347,7 +347,7 @@ def floods(
         tuple(scan.params),
     ).fetchall()
     times = [_as_datetime(row["occurred_at"]) for row in rows]
-    observed = rolling_floods(times, window, threshold, start, end)
+    observed = rolling_floods(times, window, threshold, start, end, sorted_times=True)
     episodes = [
         {
             "started_at": str(begin),
@@ -376,7 +376,9 @@ def floods(
         if row["row_hash"]:
             seen.add(key)
         sensitivity_times.append(time)
-    dedup = rolling_floods(sensitivity_times, window, threshold, start, end)
+    dedup = rolling_floods(
+        sensitivity_times, window, threshold, start, end, sorted_times=True
+    )
     monthly: dict[str, int] = {}
     for episode in episodes:
         key = episode["started_at"][:7]

@@ -31,6 +31,43 @@ def notify(db, site, category, message, priority="MEDIUM"):
     )
 
 
+def _enqueue_operational_notice(
+    db, site, category, event_id, inbox_category, message, priority="MEDIUM"
+):
+    """Atomically add a durable delivery and its existing inbox notification."""
+    from backend.services.governance import notification_enqueue
+
+    recipients = db.execute(
+        """SELECT u.username FROM memberships m JOIN users u ON u.user_id=m.user_id
+           WHERE m.site_id=:p0 AND u.is_active=TRUE ORDER BY u.username""",
+        (site,),
+    ).fetchall()
+    for row in recipients:
+        recipient = row["username"]
+        queued = notification_enqueue(
+            db, site, category, f"{event_id}:{inbox_category}", recipient
+        )
+        if queued["status"] != "PENDING":
+            continue
+        # Preserve the existing operator-facing category and message. The
+        # delivery id makes the worker's inbox write idempotent.
+        db.execute(
+            """INSERT INTO notifications
+               (notification_id,site_id,category,priority,message,created_at,recipient_username)
+               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6)
+               ON CONFLICT(notification_id) DO NOTHING""",
+            (
+                queued["delivery_id"],
+                site,
+                inbox_category,
+                priority,
+                message,
+                datetime.now(timezone.utc).isoformat(),
+                recipient,
+            ),
+        )
+
+
 def quarantine(site, errors, source):
     uid = str(uuid.uuid4())
     with get_conn() as db:
@@ -121,9 +158,13 @@ def ingest_validated_event(
         )
         derive_instance(db, record)
         if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
-            notify(
+            _enqueue_operational_notice(
                 db,
                 event.site_id,
+                "CRITICAL_ALARM"
+                if event.priority == "CRITICAL"
+                else "HIGH_PRIORITY_ALARM",
+                uid,
                 "ALARM",
                 event.tag_name + " · " + event.priority,
                 event.priority,
@@ -155,9 +196,11 @@ def ingest_validated_event(
             # Alert only on the transition from below to at/above the threshold,
             # so backfills and repeat calculations do not duplicate notices.
             if crossed_threshold(n - 1, n, CHATTERING_MINIMUM_ACTIVATIONS):
-                notify(
+                _enqueue_operational_notice(
                     db,
                     event.site_id,
+                    "CHATTERING",
+                    uid,
                     "CHATTERING",
                     event.tag_name
                     + f" · {CHATTERING_MINIMUM_ACTIVATIONS} activations in "
@@ -177,9 +220,11 @@ def ingest_validated_event(
                 (event.site_id, console, start, end),
             ).fetchone()["n"]
             if crossed_threshold(n - 1, n, entry):
-                notify(
+                _enqueue_operational_notice(
                     db,
                     event.site_id,
+                    "FLOOD",
+                    uid,
                     "FLOOD",
                     f"{console} · {entry} activations in {FLOOD_WINDOW_MINUTES} minutes",
                     "HIGH",

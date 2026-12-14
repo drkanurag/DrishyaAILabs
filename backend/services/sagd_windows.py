@@ -5,11 +5,14 @@ from heapq import merge
 from itertools import groupby
 
 
-def rolling_floods(times, window, threshold, start, end):
+def rolling_floods(times, window, threshold, start, end, *, sorted_times=False):
     """Return (start, end, peak) for runs with count > threshold in (t-W, t]."""
     if not times or start is None or end is None or start >= end:
         return []
-    counts = sorted(Counter(times).items())
+    if sorted_times:
+        counts = [(at, sum(1 for _ in group)) for at, group in groupby(times)]
+    else:
+        counts = sorted(Counter(times).items())
     changes = merge(
         counts, ((at + window, -count) for at, count in counts), [(start, 0)]
     )

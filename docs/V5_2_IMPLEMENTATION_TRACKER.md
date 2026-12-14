@@ -60,7 +60,7 @@ evaluation artifact or workbook was added to the branch.
 | P1-012 | Row-level security on site-owned tables | VERIFIED | `0008_site_isolation_rls` enables RLS on all 26 tables that have a `site_id` column, including `alarm_instances` and `alarm_instance_events`. One `site_isolation` policy compares `site_id` with the `drishya.site_id` setting. `tests/integration/test_site_isolation_postgres.py` read site A data only as site A, saw no rows without a site setting, and got a row-level security error on a write to site B. It also showed that an update or delete of another site's rows changed 0 rows. |
 | P1-013 | Restrictive database roles | VERIFIED | Roles `drishya_app` (DML) and `drishya_readonly` (SELECT) are `NOSUPERUSER NOBYPASSRLS`, and `alembic_version` is not readable by either. The test connects with real LOGIN roles that are members of these roles, not with the owner, and checks the catalogue. The owner login is unchanged, so RLS is not yet forced on the application. |
 | P1-014 | Durable workers | TESTED | System metrics expose worker heartbeat and site-scoped queue and failure counts; unshared heartbeat is explicitly unknown. |
-| P1-015 | Backup restoration | NOT_STARTED |
+| P1-015 | Backup restoration | TESTED | `scripts/verify_encrypted_backup.sh` and the isolated PostgreSQL 16 fixture workflow passed authentication, encrypted restore, site isolation and audit checks (local and branch CI evidence below). This is synthetic test coverage only. Production backup inventory, retention/PITR, key custody and representative restore readiness remain unverified; see `docs/DISASTER_RECOVERY.md`. |
 
 P1-016 branch protection and P1-017 branch deletion remain BLOCKED: no `gh`
 client or administration token in this environment.
@@ -148,17 +148,60 @@ approves and the service is available.
   pagination resets on site or time-range changes.
 - Isolated encrypted restore on PostgreSQL 16.2 against the updated schema:
   fixture recovery-point lag **0.257 s** (one post-snapshot marker unavailable),
-  recovery and validation **0.383 s** (pre-provisioned target; not a production SLA).
-  Do not run old and new notification writers concurrently during cutover.
+  recovery and validation **0.383 s** (pre-provisioned target). The branch CI
+  fixture reported **0.157 s** lag and **0.261 s** recovery/validation. These
+  synthetic measurements are not production RPO/RTO results. Production backup
+  readiness remains unverified; the configured production backups, retention,
+  offsite copy, key custody, PITR and full service recovery have not been tested.
 - Full authorized SAGD workbook: **85,397 records, 701 tags**.
   `tests/benchmark_sagd_dashboard.py` used authenticated in-process SQLite
-  requests. App startup excluding workbook import: **1,958.48 ms**.
+  requests. After the ordered timestamp scan change, app startup excluding
+  workbook import was **417.05 ms** in this run. The flood SQL plan searched
+  through `idx_sagd_site_timestamp` for the site and the active revision lookup
+  used its site primary-key index; the ordered index scan avoided a database
+  sort. The query still visits the active import's rows, as required for the
+  plant-wide rolling calculation. SQLite plan only; PostgreSQL `EXPLAIN ANALYZE`
+  was unavailable because no PostgreSQL service was running.
 
-  | Endpoint | First response (ms) | Warm median (ms) | Warm p95 (ms) |
+  | Endpoint | First/cold request (ms) | Warm median (ms) | Warm p95 (ms) |
   |---|---:|---:|---:|
-  | Historical overview | 283.80 | 5.86 | 13.92 |
-  | Historical floods | 863.53 | 835.39 | 995.67 |
-  | Operational overview (simulated) | 44.88 | 22.18 | 29.52 |
+  | Historical overview | 323.06 | 2.84 | 3.22 |
+  | Historical floods | 729.00 | 731.17 | 869.81 |
+  | Operational overview (simulated) | 16.62 | 14.69 | 15.68 |
 
   These are one local run (five warmups, 20 timed requests each), not browser,
-  network or hosted measurements. No performance improvement is claimed.
+  network or hosted measurements. The immediately preceding single run
+  measured historical floods at 2,689.86/976.17/1,446.38 ms
+  (first/median/p95); both runs are noisy, so this comparison is directional
+  and no general performance improvement or production latency is claimed. No
+  workbook or row-level data was added to the repository. Forecasting remains
+  disabled pending independent validation of both 90% recall and 70%
+  specificity.
+
+## Follow-up verification for the notification and flood fixes
+
+- RED: `python -m pytest tests/integration/test_ingestion_notifications.py -q`
+  exposed the missing durable delivery rows for automatic FLOOD and CHATTERING
+  notices. The first probe also caught that the inbox schema has no `title` or
+  `is_read` columns; the regression assertions and worker insert now use the
+  existing `notifications` and `notification_reads` schema.
+- GREEN: the notification integration tests passed after the change; they cover
+  ALARM, FLOOD and CHATTERING enqueue, per-member inbox content, duplicate event
+  suppression and idempotent worker delivery. `tests/integration/test_site_isolation_postgres.py`
+  also now asserts automatic critical-alarm delivery under the restricted
+  PostgreSQL role and that another site cannot read those deliveries. That
+  PostgreSQL assertion was not executable locally because no test database was
+  available; hosted CI must exercise it.
+- `scripts/verify_all.sh` (invoked with Git for Windows Bash) returned
+  `VERIFY_OK`: Ruff format/check, tooling lint, secret scan, agent skill check,
+  backend suite (**135 passed, 19 PostgreSQL-only skips**), frontend typecheck,
+  lint, unit tests (**18 passed**) and production build passed. The workbook
+  integration ran against the authorized 85,397-row dataset. The PostgreSQL
+  skips require `DRISHYA_TEST_POSTGRES_URL`.
+- Docker migration rehearsal and Playwright were not run locally: Docker
+  Desktop's Linux engine was unavailable. The current-commit PR CI must provide
+  that evidence; prior-head CI results do not verify these follow-up changes.
+- Flood benchmark evidence and its SQLite query plan are recorded above. One
+  before/after local comparison is directional only; it does not establish a
+  production performance guarantee. Synthetic recovery-drill figures remain
+  separate from production backup readiness and RPO/RTO targets.

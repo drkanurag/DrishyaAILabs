@@ -402,6 +402,56 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
         simulated = client.post("/api/v1/events/simulate?count=3")
         assert simulated.is_success, simulated.text
         assert len(simulated.json()["results"]) == 3
+        critical_notice = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": f"notification-rls-{uuid.uuid4()}",
+                "site_id": SITE,
+                "tag_name": "RLS-NOTIFICATION-TEST",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "CRITICAL",
+                "occurred_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        assert critical_notice.is_success, critical_notice.text
+        with _as(app_engine, SITE) as conn:
+            deliveries = (
+                conn.execute(
+                    sa.text(
+                        "SELECT delivery_id FROM notification_deliveries "
+                        "WHERE category='CRITICAL_ALARM' ORDER BY created_at DESC LIMIT 3"
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert len(deliveries) == 3
+        delivery_params = {f"id{i}": value for i, value in enumerate(deliveries)}
+        delivery_slots = ",".join(f":id{i}" for i in range(len(deliveries)))
+        with _as(app_engine, SITE) as conn:
+            assert (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM notifications WHERE notification_id IN ("
+                        + delivery_slots
+                        + ")"
+                    ),
+                    delivery_params,
+                ).scalar_one()
+                == 3
+            )
+        with _as(app_engine, OTHER_SITE) as conn:
+            assert (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM notification_deliveries "
+                        "WHERE delivery_id IN (" + delivery_slots + ")"
+                    ),
+                    delivery_params,
+                ).scalar_one()
+                == 0
+            )
         allowed = client.get("/api/v1/alarms/unresolved")
         assert allowed.is_success, allowed.text
         assert allowed.json()["items"]

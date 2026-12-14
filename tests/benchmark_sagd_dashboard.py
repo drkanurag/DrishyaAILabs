@@ -27,6 +27,7 @@ def run(workbook: Path) -> None:
         from backend.app.config import settings
         from backend.app.main import app
         from backend.core.database import get_conn
+        from backend.services.historical_analytics import Filter
         from backend.services.sagd_import import import_workbook
 
         startup = perf_counter()
@@ -34,6 +35,18 @@ def run(workbook: Path) -> None:
             app_startup_ms = (perf_counter() - startup) * 1000
             with get_conn(site_id="sagd-demo-01") as db:
                 import_workbook(db, workbook, "sagd-demo-01", "admin")
+                flood_filter = Filter("sagd-demo-01")
+                plan = db.execute(
+                    "EXPLAIN QUERY PLAN SELECT occurred_at, import_id, row_hash "
+                    "FROM sagd_historical_alarm_records WHERE "
+                    + flood_filter.where
+                    + " ORDER BY occurred_at",
+                    tuple(flood_filter.params),
+                ).fetchall()
+                flood_indexes = db.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='index' "
+                    "AND tbl_name='sagd_historical_alarm_records' ORDER BY name"
+                ).fetchall()
             client.get("/api/v1/auth/csrf").raise_for_status()
             client.post(
                 "/api/v1/auth/login",
@@ -51,6 +64,8 @@ def run(workbook: Path) -> None:
                 "tags": counts["unique_tags"],
                 "first_historical_response_ms": round(cold, 2),
                 "app_startup_ms_excluding_workbook_import": round(app_startup_ms, 2),
+                "flood_query_plan": [dict(row) for row in plan],
+                "flood_indexes": [dict(row) for row in flood_indexes],
             }
             for path in [
                 "/api/v1/historical/overview",

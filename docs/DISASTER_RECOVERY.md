@@ -1,9 +1,15 @@
 # Disaster recovery plan
 
-## Objectives
+## Recovery targets
 
-- Recovery Point Objective: 15 minutes for alarm events, 24 hours for full database.
-- Recovery Time Objective: 4 hours for the application, 8 hours for full service.
+These are planning targets, not measured or achieved production results:
+
+- Target RPO: 15 minutes for alarm events and 24 hours for a full database restore.
+- Target RTO: 4 hours for the application and 8 hours for full service.
+
+No production backup inventory, retention schedule, WAL archive, key custody,
+restore rehearsal, or production RPO/RTO has been verified for this branch.
+Production recovery readiness therefore remains unestablished.
 
 ## Backups
 
@@ -51,12 +57,21 @@ server/client binaries on PATH (or set `PGBIN` to their directory):
 scripts/verify_encrypted_backup.sh
 ```
 
-GitHub Actions runs the drill on branch validation and weekly. In the local
-PostgreSQL 16.2 rehearsal against the schema at `242cb90`, the recovered marker
-preceded the simulated outage by **0.279 s** and **one committed fixture marker**
-was absent. Authentication, restore and validation took **0.417 s** against a
-pre-provisioned target. These are measurements for this fixture, not production
-RPO/RTO guarantees. The restore timing excludes cluster provisioning, archive
-transfer, WAL replay, application restart and traffic recovery. Production
-requires offsite encrypted backups, independently managed keys/roles, real
-retention/PITR validation and authorized representative-size recovery drills.
+GitHub Actions runs this isolated fixture drill on branch validation and
+weekly. On PostgreSQL 16.2 against the schema at `242cb90`, one local run
+measured a **0.279 s synthetic recovery-point lag**, with **one committed
+fixture marker absent**, and **0.417 s** for authentication, restore and
+validation against a pre-provisioned target. On the later schema rehearsal at
+`37a24bb`, the local measurements were **0.257 s** lag (one post-snapshot
+fixture marker unavailable) and **0.383 s** for recovery and validation. The
+branch CI run measured **0.157 s** lag and **0.261 s** for restore and
+validation. Each number describes that synthetic fixture run only. None is a
+production RPO or RTO result, and none demonstrates that the planning targets
+above have been met.
+
+The timing excludes cluster provisioning, production archive transfer, WAL
+replay at representative volume, application restart and traffic recovery. The
+drill reads no configured production database, backup or key. Production
+readiness still requires evidence of offsite encrypted backups, independently
+managed keys and roles, retention and point-in-time recovery, and authorized
+representative-size restore and service recovery drills.

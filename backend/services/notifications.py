@@ -17,6 +17,8 @@ CATEGORIES = {
     "SHIFT_REMINDER",
     "EQUIPMENT_WARNING",
     "INFORMATIONAL",
+    "FLOOD",
+    "CHATTERING",
 }
 
 
@@ -157,22 +159,22 @@ def deliver_inbox_batch(site_id, *, maximum=25):
             try:
                 with get_conn() as conn:
                     now = datetime.now(UTC)
-                    priority = (
-                        "CRITICAL"
-                        if delivery["category"] == "CRITICAL_ALARM"
-                        else "MEDIUM"
-                    )
+                    priority = {
+                        "CRITICAL_ALARM": "CRITICAL",
+                        "HIGH_PRIORITY_ALARM": "HIGH",
+                        "FLOOD": "HIGH",
+                    }.get(delivery["category"], "MEDIUM")
                     conn.execute(
                         """INSERT INTO notifications
-                           (notification_id,site_id,category,priority,title,message,is_read,recipient_username,created_at)
-                           VALUES (:p0,:p1,:p2,:p3,:p4,:p4,FALSE,:p5,:p6)
+                           (notification_id,site_id,category,priority,message,recipient_username,created_at)
+                           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6)
                            ON CONFLICT(notification_id) DO NOTHING""",
                         (
                             delivery["delivery_id"],
                             site_id,
                             delivery["category"],
                             priority,
-                            delivery["category"].replace("_", " ").title(),
+                            delivery["recipient"],
                             delivery["recipient"],
                             now.isoformat(),
                         ),
