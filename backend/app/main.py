@@ -5,6 +5,7 @@ import time
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,7 +30,13 @@ from backend.api.routes import (
 )
 from backend.app.config import settings
 from backend.core.database import current_site, get_conn, init_database, database_engine
-from backend.core.security import permission, resolve_actor, validate_csrf
+from backend.core.security import (
+    permission,
+    require_permission,
+    resolve_actor,
+    validate_csrf,
+)
+from backend.worker import run_sweep
 
 stats = Counter()
 buckets = Counter()
@@ -51,7 +58,6 @@ def _is_dataset_upload(request: Request) -> bool:
 async def _spool_upload(request: Request) -> str:
     """Stream an upload to a private temporary file with its own size limit."""
     import tempfile
-    from pathlib import Path
 
     handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
     size = 0
@@ -61,7 +67,7 @@ async def _spool_upload(request: Request) -> str:
             if size > settings.MAX_UPLOAD_BYTES:
                 raise HTTPException(413, "Payload too large")
             handle.write(chunk)
-    except Exception:
+    except BaseException:
         handle.close()
         Path(handle.name).unlink(missing_ok=True)
         raise
@@ -82,17 +88,15 @@ async def lifespan(app):
     async def sweep():
         while True:
             await asyncio.sleep(10)
-            try:
-                await run_in_threadpool(workspace.recover_reports)
-            except Exception:
-                logger.error(json.dumps({"event": "handover_recovery_unavailable"}))
+            await run_in_threadpool(run_sweep)
 
-    task = asyncio.create_task(sweep())
+    task = None if settings.EXTERNAL_WORKER else asyncio.create_task(sweep())
     try:
         yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         if redis:
             await redis.aclose()
         redis = None
@@ -179,9 +183,13 @@ async def authorize(request):
 async def middleware(request: Request, call_next):
     started = time.perf_counter()
     rid = uuid.uuid4().hex
+    upload_path = None
     try:
         if _is_dataset_upload(request):
-            request.state.upload_path = await _spool_upload(request)
+            await authorize(request)
+            require_permission(request.state.actor, "write:all")
+            upload_path = await _spool_upload(request)
+            request.state.upload_path = upload_path
             request._body = b""
         else:
             size = 0
@@ -192,10 +200,13 @@ async def middleware(request: Request, call_next):
                     raise HTTPException(413, "Payload too large")
                 chunks.append(chunk)
             request._body = b"".join(chunks)
-        await authorize(request)
+            await authorize(request)
         response = await call_next(request)
     except HTTPException as e:
         response = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
+    finally:
+        if upload_path is not None:
+            Path(upload_path).unlink(missing_ok=True)
     elapsed = round((time.perf_counter() - started) * 1000, 2)
     if request.url.path.startswith("/api/v1/predictions/"):
         stats["prediction_ms_total"] += elapsed

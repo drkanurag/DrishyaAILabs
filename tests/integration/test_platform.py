@@ -173,12 +173,41 @@ def test_knowledge_and_handover(client):
         ).json()
 
     assert ask("Unknown asset ZZ-9999")["citations"] == []
-    doc = c.post(
+    legacy = c.post(
         "/api/v1/documents",
-        json={"title": "ZY-700 manual", "content": "Offline assessment."},
-    ).json()
+        json={
+            "title": "ZY-700 legacy manual",
+            "content": "Unverified legacy attachment.",
+        },
+    )
+    assert legacy.is_success and ask("ZY-700")["citations"] == []
+    doc = c.post(
+        "/api/v1/sop-documents",
+        json={
+            "document_id": "ZY-700",
+            "title": "ZY-700 manual",
+            "version": "1",
+            "doc_type": "SOP",
+            "evidence_text": "ZY-700 is offline pending inspection.",
+            "equipment_ids": ["ZY-700"],
+        },
+    )
+    doc.raise_for_status()
+    c.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "reviewer",
+            "password": PASSWORD,
+            "role": "admin",
+        },
+    ).raise_for_status()
+    login(c, "reviewer").raise_for_status()
+    c.post(
+        "/api/v1/sop-documents/" + doc.json()["record_id"] + "/approve"
+    ).raise_for_status()
+    login(c).raise_for_status()
     r = ask("ZY-700")
-    assert r["citations"][0]["reference_id"].startswith(doc["document_id"])
+    assert r["citations"][0]["reference_id"] == doc.json()["record_id"]
     assert (
         c.get("/api/v1/investigations").json()["items"][0]["citations"]
         == r["citations"]
@@ -413,13 +442,18 @@ def test_site_roles_and_review(client):
     login(c, "operator")
     assert c.get("/api/v1/auth/me?site_id=west").status_code == 403
     init_database()
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    expected = set(ScriptDirectory.from_config(config).get_heads())
     with get_conn() as db:
-        assert (
-            db.execute("SELECT version_num FROM alembic_version").fetchone()[
-                "version_num"
-            ]
-            == "0010_industrial_governance"
-        )
+        assert {
+            row["version_num"]
+            for row in db.execute("SELECT version_num FROM alembic_version")
+        } == expected
 
 
 def test_recover_expired_claim_once(client):
@@ -432,7 +466,7 @@ def test_recover_expired_claim_once(client):
             (SITE, user["user_id"]),
         )
     recover_reports()
-    run_report("abandoned")
+    run_report("abandoned", SITE)
     assert (
         client.get("/api/v1/handovers/jobs/abandoned").json()["status"] == "COMPLETED"
     )
@@ -564,3 +598,31 @@ def test_incident_links_and_neighbor_timing(client):
         alarm = client.get("/api/v1/alarms/" + event).json()
         assert case["incident_id"] in {i["incident_id"] for i in alarm["incidents"]}
         assert alarm["alarm"]["asset_id"] == pair["source"]
+
+
+def test_failed_report_retries_and_completes_once(client, monkeypatch):
+    from backend.api.routes import workspace
+
+    original = workspace.persist_report
+    calls = []
+
+    def once_failing(*args, **kwargs):
+        calls.append(args[2])
+        if len(calls) == 1:
+            raise RuntimeError("transient fixture error")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workspace, "persist_report", once_failing)
+    login(client)
+    response = client.post("/api/v1/handovers/jobs")
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    path = f"/api/v1/handovers/jobs/{job_id}"
+    assert client.get(path).json()["status"] == "QUEUED"
+    with get_conn() as db:
+        db.execute("UPDATE refresh_jobs SET lease_until=1 WHERE job_id=:p0", (job_id,))
+    workspace.recover_reports()
+    workspace.recover_reports()
+    assert client.get(path).json()["status"] == "COMPLETED"
+    assert client.get(path).json()["attempts"] == 2
+    assert calls == [job_id, job_id]

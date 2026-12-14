@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import zipfile
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -12,10 +11,11 @@ from starlette.concurrency import run_in_threadpool
 from backend.app.config import settings
 from backend.core.database import get_conn, record_audit
 from backend.core.security import get_current_actor, permission
+from backend.services import dataset_jobs
 from backend.services.sagd_import import (
+    activate_revision,
     dataset_status,
     import_history,
-    import_workbook,
 )
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
@@ -67,7 +67,7 @@ def _check_archive(path: str) -> None:
             raise HTTPException(413, "The workbook expands beyond the limit")
 
 
-@router.post("/imports")
+@router.post("/imports", status_code=202)
 async def upload(
     request: Request,
     mode: str = Query("dry_run", pattern="^(dry_run|apply)$"),
@@ -78,42 +78,43 @@ async def upload(
     path = getattr(request.state, "upload_path", None)
     if not path or not os.path.isfile(path):
         raise HTTPException(400, "Upload an XLSX workbook as the request body")
-    try:
-        if os.path.getsize(path) > settings.MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Payload too large")
-        _check_archive(path)
-        result = await run_in_threadpool(
-            _run_import, path, actor, mode, version, replace
-        )
-    finally:
-        Path(path).unlink(missing_ok=True)
-    return result
+    if os.path.getsize(path) > settings.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Payload too large")
+    _check_archive(path)
+    return await run_in_threadpool(
+        dataset_jobs.enqueue, path, actor, mode, version, replace
+    )
 
 
-def _run_import(path: str, actor, mode: str, version: str, replace: bool):
+@router.get("/imports/jobs")
+def import_jobs(
+    limit: int = Query(20, ge=1, le=100), actor=Depends(permission("write:all"))
+):
     with get_conn() as db:
-        result = import_workbook(
-            db,
-            path,
-            actor["site_id"],
-            actor["username"],
-            version=version,
-            replace=replace,
-            dry_run=mode == "dry_run",
-        )
-        # Import must leave history intact; a failed import must not delete an
-        # earlier successful version. import_workbook now preserves previous rows
-        # and only updates the current version on success.
-        _audit(
-            db,
-            actor,
-            "IMPORT_SAGD_DATASET" if mode == "apply" else "VALIDATE_SAGD_DATASET",
-            result.get("file_sha256", ""),
-            {
-                "mode": mode,
-                "status": result.get("status"),
-                "rows": result.get("imported_rows"),
-                "version": version,
-            },
-        )
-    return result
+        rows = db.execute(
+            """SELECT job_id, status, attempts, mode, version, last_error
+               FROM sagd_import_jobs WHERE site_id=:p0
+               ORDER BY available_at DESC, job_id DESC LIMIT :p1""",
+            (actor["site_id"], limit),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
+
+
+@router.get("/imports/jobs/{job_id}")
+def import_job(job_id: str, actor=Depends(permission("write:all"))):
+    with get_conn() as db:
+        row = dataset_jobs.status(db, actor["site_id"], job_id)
+    if not row:
+        raise HTTPException(404, "Unknown import job")
+    return row
+
+
+@router.post("/revisions/{import_id}/activate")
+def activate(import_id: str, actor=Depends(permission("write:all"))):
+    with get_conn() as db:
+        try:
+            activate_revision(db, actor["site_id"], import_id)
+        except LookupError as exc:
+            raise HTTPException(404, "Unknown dataset revision") from exc
+        _audit(db, actor, "ACTIVATE_DATASET_REVISION", import_id)
+    return {"active_import_id": import_id}

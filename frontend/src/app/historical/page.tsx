@@ -416,7 +416,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
                 <tr>
                   <th className="py-2 pr-3">Tag</th>
-                  <th className="py-2 pr-3 text-right">Repeated minutes</th>
+                  <th className="py-2 pr-3 text-right">Repetition episodes</th>
                   <th className="py-2 pr-3 text-right">Occurrences</th>
                   <th className="py-2 text-right">Peak / minute</th>
                 </tr>

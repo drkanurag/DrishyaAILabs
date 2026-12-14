@@ -9,10 +9,13 @@ repetition proxy, and floods are plant-wide.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
+from itertools import groupby
 from typing import Any
 
 from backend.core.database import Database
+from backend.services.sagd_windows import repeated_episodes, rolling_floods
 
 SHIFT_BOUNDS = ((6, 14, "Shift 1"), (14, 22, "Shift 2"), (22, 6, "Shift 3"))
 
@@ -36,7 +39,17 @@ class Filter:
         severity: int | None = None,
     ) -> None:
         self.site_id = site_id
-        self.parts = ["site_id=:p0"]
+        self.start, self.end = start, end
+        self.tag, self.alarm_group, self.alarm_type, self.severity = (
+            tag,
+            alarm_group,
+            alarm_type,
+            severity,
+        )
+        self.parts = [
+            "site_id=:p0",
+            "import_id=(SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0)",
+        ]
         self.params: list[Any] = [site_id]
         for column, value in (
             ("occurred_at >=", start),
@@ -301,49 +314,61 @@ def floods(
     limit: int = 50,
 ) -> dict[str, Any]:
     """More than ``threshold`` alarms in a rolling window is a flood."""
-    rows = db.execute(
-        f"""SELECT occurred_at FROM sagd_historical_alarm_records
-            WHERE {f.where} ORDER BY occurred_at""",
-        tuple(f.params),
-    ).fetchall()
-    times = [_as_datetime(r["occurred_at"]) for r in rows]
+    site_range = _range_metadata(db, Filter(f.site_id))
+    first, last = site_range["first_at"], site_range["last_at"]
+    start = _as_datetime(first) if first else None
+    end = _as_datetime(last) if last else None
+    if start is not None and f.start:
+        start = max(start, _as_datetime(f.start).replace(tzinfo=None))
+    if end is not None and f.end:
+        end = min(end, _as_datetime(f.end).replace(tzinfo=None))
     window = timedelta(minutes=window_minutes)
-    episodes: list[dict[str, Any]] = []
-    i = 0
-    while i < len(times):
-        j = i
-        while j < len(times) and times[j] - times[i] <= window:
-            j += 1
-        if j - i > threshold:
-            start, end = times[i], times[j - 1]
-            count = j - i
-            k = j
-            # Extend the episode while the rolling window stays above threshold.
-            while k < len(times) and times[k] - times[k - threshold] <= window:
-                k += 1
-            end = times[k - 1]
-            count = k - i
-            minutes = max((end - start).total_seconds() / 60, 1)
-            episodes.append(
-                {
-                    "started_at": str(start),
-                    "ended_at": str(end),
-                    "alarms": count,
-                    "peak_per_10_min": round(count / minutes * 10, 1),
-                    "minutes": round(minutes, 1),
-                }
-            )
-            i = k
-        else:
-            i += 1
-    in_flood = sum(
-        (
-            datetime.fromisoformat(e["ended_at"])
-            - datetime.fromisoformat(e["started_at"])
-        ).total_seconds()
-        for e in episodes
+    # Include the pre-range history required to initialize the rolling count.
+    scan = Filter(
+        f.site_id,
+        start=(start - window).isoformat(sep=" ") if start else None,
+        end=end.isoformat(sep=" ") if end else None,
+        tag=f.tag,
+        alarm_group=f.alarm_group,
+        alarm_type=f.alarm_type,
+        severity=f.severity,
     )
-    span = (times[-1] - times[0]).total_seconds() if len(times) > 1 else 0
+    rows = db.execute(
+        f"""SELECT occurred_at, import_id, row_hash FROM sagd_historical_alarm_records
+            WHERE {scan.where} ORDER BY occurred_at""",
+        tuple(scan.params),
+    ).fetchall()
+    times = [_as_datetime(row["occurred_at"]) for row in rows]
+    observed = rolling_floods(times, window, threshold, start, end)
+    episodes = [
+        {
+            "started_at": str(begin),
+            "ended_at": str(finish),
+            "alarms": bisect_left(times, finish) - bisect_right(times, begin - window),
+            "peak_per_10_min": peak if window_minutes == 10 else None,
+            "peak_in_window": peak,
+            "minutes": (finish - begin).total_seconds() / 60,
+        }
+        for begin, finish, peak in observed
+    ]
+    in_flood = sum((finish - begin).total_seconds() for begin, finish, _ in observed)
+    span = (
+        max(0, (end - start).total_seconds())
+        if start is not None and end is not None
+        else 0
+    )
+    sensitivity_times = []
+    seen = set()
+    repeated_rows = 0
+    for time, row in zip(times, rows):
+        key = (row["import_id"], row["row_hash"])
+        if row["row_hash"] and key in seen:
+            repeated_rows += 1
+            continue
+        if row["row_hash"]:
+            seen.add(key)
+        sensitivity_times.append(time)
+    dedup = rolling_floods(sensitivity_times, window, threshold, start, end)
     monthly: dict[str, int] = {}
     for episode in episodes:
         key = episode["started_at"][:7]
@@ -359,7 +384,20 @@ def floods(
         "episode_count": len(episodes),
         "monthly": [{"month": k, "floods": v} for k, v in sorted(monthly.items())],
         "time_in_flood_percent": round(100 * in_flood / span, 2) if span else 0.0,
-        "records": len(times),
+        "records": (bisect_right(times, end) - bisect_left(times, start))
+        if span
+        else 0,
+        "observation_seconds": span,
+        "observation_basis": "Site log timestamp envelope intersected with the requested range; silence and unknown downtime are not distinguishable.",
+        "duplicate_sensitivity": {
+            "repeated_rows_in_scan": repeated_rows,
+            "episodes_without_exact_repeats": len(dedup),
+            "time_in_flood_percent_without_exact_repeats": (
+                round(100 * sum((b - a).total_seconds() for a, b, _ in dedup) / span, 2)
+                if span
+                else 0.0
+            ),
+        },
         "range": _range_metadata(db, f),
         "note": "The case recommends keeping flood time under 1% of total time.",
     }
@@ -373,45 +411,76 @@ def chattering(
     limit: int = 30,
 ) -> dict[str, Any]:
     """Count repeated occurrences per minute as a repetition proxy."""
-    pg = _postgres(db)
-    minute = (
-        "to_char(date_trunc('minute', occurred_at), 'YYYY-MM-DD HH24:MI')"
-        if pg
-        else "strftime('%Y-%m-%d %H:%M', occurred_at)"
-    )
-    repeat_param = f"p{len(f.params)}"
     rows = db.execute(
-        f"""SELECT tag_name, {minute} AS minute_key, COUNT(*) AS n
-            FROM sagd_historical_alarm_records WHERE {f.where}
-            GROUP BY tag_name, minute_key HAVING COUNT(*) >= :{repeat_param}
-            ORDER BY n DESC LIMIT 500""",
-        tuple(f.params) + (min_repeats,),
+        f"""SELECT tag_name, occurred_at, import_id, row_hash FROM sagd_historical_alarm_records
+            WHERE {f.where} ORDER BY tag_name, occurred_at""",
+        tuple(f.params),
     ).fetchall()
-    per_tag: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        entry = per_tag.setdefault(
-            row["tag_name"],
-            {
-                "tag_name": row["tag_name"],
-                "repeated_minutes": 0,
-                "occurrences": 0,
-                "peak_per_minute": 0,
-            },
+    per_tag = []
+    case_tags = 0
+    dedup_case_tags = 0
+    repeat_rows = 0
+    for tag_name, records in groupby(rows, key=lambda row: row["tag_name"]):
+        all_times, dedup_times, seen = [], [], set()
+        for row in records:
+            at = _as_datetime(row["occurred_at"])
+            all_times.append(at)
+            key = (row["import_id"], row["row_hash"])
+            if row["row_hash"] and key in seen:
+                repeat_rows += 1
+            else:
+                dedup_times.append(at)
+                if row["row_hash"]:
+                    seen.add(key)
+        case_rule = repeated_episodes(all_times, timedelta(seconds=60), 3)
+        dedup_rule = repeated_episodes(dedup_times, timedelta(seconds=60), 3)
+        case_tags += int(case_rule[0] > 0)
+        dedup_case_tags += int(dedup_rule[0] > 0)
+        episodes, occurrences, peak = repeated_episodes(
+            all_times, timedelta(minutes=window_minutes), min_repeats
         )
-        entry["repeated_minutes"] += 1
-        entry["occurrences"] += int(row["n"])
-        entry["peak_per_minute"] = max(entry["peak_per_minute"], int(row["n"]))
-    ranked = sorted(per_tag.values(), key=lambda e: e["occurrences"], reverse=True)[
-        :limit
-    ]
+        if episodes or case_rule[0]:
+            per_tag.append(
+                {
+                    "tag_name": tag_name,
+                    "repeated_minutes": episodes,
+                    "occurrences": occurrences,
+                    "peak_per_minute": peak,
+                    "operational_episodes": episodes,
+                    "operational_peak_in_window": peak,
+                    "case_repetition_episodes": case_rule[0],
+                    "case_repetition_occurrences": case_rule[1],
+                    "case_peak_per_minute": case_rule[2],
+                }
+            )
+    ranked = sorted(
+        (entry for entry in per_tag if entry["operational_episodes"]),
+        key=lambda entry: (-entry["occurrences"], entry["tag_name"]),
+    )
     return {
         "rule": {
             "window_minutes": window_minutes,
             "min_repeats": min_repeats,
             "definition": "occurrence timestamps only; a repetition proxy, not verified state transitions",
         },
-        "tags": ranked,
-        "tag_count": len(per_tag),
+        "tags": ranked[:limit],
+        "tag_count": len(ranked),
+        "case_rule": {
+            "window_seconds": 60,
+            "min_repeats": 3,
+            "qualifying_tags": case_tags,
+        },
+        "case_tags": sorted(
+            (entry for entry in per_tag if entry["case_repetition_episodes"]),
+            key=lambda entry: (
+                -entry["case_repetition_occurrences"],
+                entry["tag_name"],
+            ),
+        )[:limit],
+        "duplicate_sensitivity": {
+            "repeated_rows": repeat_rows,
+            "case_qualifying_tags_without_exact_repeats": dedup_case_tags,
+        },
         "range": _range_metadata(db, f),
         "note": (
             "The workbook has no clear events, so this cannot prove chattering. "
@@ -423,9 +492,9 @@ def chattering(
 
 def markov(db: Database, site_id: str) -> dict[str, Any]:
     latest = db.execute(
-        """SELECT import_id, dataset_version FROM sagd_imports
-           WHERE site_id=:p0 AND status='COMPLETED'
-           ORDER BY created_at DESC LIMIT 1""",
+        """SELECT import_id, COALESCE(revision_version,dataset_version) AS dataset_version
+           FROM sagd_imports WHERE site_id=:p0 AND status='COMPLETED'
+           AND import_id=(SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0)""",
         (site_id,),
     ).fetchone()
     if latest is None:

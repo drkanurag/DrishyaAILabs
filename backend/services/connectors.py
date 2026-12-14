@@ -7,6 +7,7 @@ connector writes to a plant system.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -86,18 +87,39 @@ def dedupe(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def connector_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Only opaque references to server-approved sources; no inline credentials or URLs."""
+    if set(config) - {"source_ref"}:
+        raise ValueError("Connector config accepts only a source_ref")
+    if "source_ref" in config and (
+        not isinstance(config["source_ref"], str)
+        or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", config["source_ref"])
+    ):
+        raise ValueError("Invalid connector source reference")
+    return dict(config)
+
+
 def detect_out_of_order(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    ordered = sorted(events, key=lambda e: str(e.get("occurred_at", "")))
     problems = []
     previous = None
-    for event in ordered:
-        if previous is not None and str(event.get("occurred_at", "")) < str(
-            previous.get("occurred_at", "")
-        ):
+    for event in events:
+        from backend.services.correlation import verified_timestamp
+
+        try:
+            instant = verified_timestamp(event.get("occurred_at"))
+        except (ValueError, TypeError):
+            problems.append(
+                {
+                    "event_id": event.get("event_id"),
+                    "reason": "invalid source timestamp",
+                }
+            )
+            continue
+        if previous is not None and instant < previous:
             problems.append(
                 {"event_id": event.get("event_id"), "reason": "out of order"}
             )
-        previous = event
+        previous = instant if previous is None else max(previous, instant)
     return problems
 
 
@@ -139,9 +161,15 @@ class RestReadOnlyConnector:
         self._connected = True
 
     def health(self) -> ConnectorHealth:
-        return ConnectorHealth(
-            ok=self._connected, message="ready" if self._connected else "not connected"
-        )
+        if not self._connected:
+            return ConnectorHealth(ok=False, message="not connected")
+        try:
+            rows = self.read_events()
+            if not isinstance(rows, list):
+                return ConnectorHealth(ok=False, message="invalid read response")
+        except Exception:  # noqa: BLE001 - untrusted connector boundary
+            return ConnectorHealth(ok=False, message="read verification failed")
+        return ConnectorHealth(ok=True, message="read verified")
 
     def read_events(self) -> list[dict[str, Any]]:
         if not self._connected:

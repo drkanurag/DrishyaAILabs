@@ -24,6 +24,7 @@ class AlarmEvent:
     occurred_at: datetime
     priority: str | None = None
     message: str | None = None
+    provenance: str = "SIMULATION"
 
 
 def ordered(events: Iterable[AlarmEvent]) -> list[AlarmEvent]:
@@ -57,7 +58,10 @@ def group_by_window(
 def first_out(group: list[AlarmEvent]) -> AlarmEvent | None:
     if not group:
         return None
-    return ordered(group)[0]
+    events = ordered(group)
+    if len(events) > 1 and events[0].occurred_at == events[1].occurred_at:
+        return None
+    return events[0]
 
 
 def asset_links_for(
@@ -69,7 +73,9 @@ def asset_links_for(
     assets = [a for a in tags_by_asset if a]
     for i, left in enumerate(assets):
         for right in assets[i + 1 :]:
-            if right in relationships.get(left, set()):
+            if right in relationships.get(left, set()) or left in relationships.get(
+                right, set()
+            ):
                 links.append(
                     {
                         "source_asset": left,
@@ -113,12 +119,17 @@ def hypotheses_for(
         return []
     first = first_out(group)
     links = asset_links_for(group, relationships)
+    earliest = min(e.occurred_at for e in group)
     result = [
         {
             "hypothesis": "The first observed alarm may be related to the later alarms.",
             "supporting_evidence": [
-                f"First observed: {first.tag_name} at {first.occurred_at.isoformat()}",
-                f"{len(group) - 1} alarm(s) followed within the selected window",
+                (
+                    f"First observed: {first.tag_name} at {first.occurred_at.isoformat()}"
+                    if first
+                    else "Multiple alarms share the earliest source timestamp"
+                ),
+                f"{sum(e.occurred_at > earliest for e in group)} alarm(s) followed within the selected window",
             ],
             "confidence": "LOW",
             "confidence_limits": "Timing alone does not prove causation.",
@@ -160,20 +171,139 @@ def sequence_view(group: list[AlarmEvent]) -> list[dict[str, Any]]:
     ordered_events = ordered(group)
     first_time = ordered_events[0].occurred_at if ordered_events else None
     rows = []
-    for index, event in enumerate(ordered_events):
+    position = 0
+    previous = None
+    for event in ordered_events:
+        if event.occurred_at != previous:
+            position += 1
+            previous = event.occurred_at
         lag = (event.occurred_at - first_time).total_seconds() if first_time else 0
         rows.append(
             {
-                "position": index + 1,
+                "position": position,
                 "event_id": event.event_id,
                 "tag_name": event.tag_name,
                 "asset_id": event.asset_id,
                 "process_unit": event.process_unit,
                 "occurred_at": event.occurred_at.isoformat(),
                 "lag_seconds": lag,
-                "is_first_observed": index == 0,
+                "is_first_observed": lag == 0,
                 "priority": event.priority,
                 "message": event.message,
             }
         )
     return rows
+
+
+def verified_timestamp(value):
+    """Reject missing or ambiguous source timestamps, rather than using receipt time."""
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if not isinstance(value, datetime) or value.utcoffset() is None:
+        raise ValueError("Evidence requires a timezone-aware source timestamp")
+    return value
+
+
+def load_evidence(conn, site_id, event_ids):
+    if (
+        not site_id
+        or not event_ids
+        or len(event_ids) > 250
+        or len(set(event_ids)) != len(event_ids)
+    ):
+        raise ValueError("Provide 1–250 distinct event IDs")
+    params = ", ".join(f":p{i}" for i in range(1, len(event_ids) + 1))
+    rows = conn.execute(
+        f"""SELECT e.event_id, e.tag_name, a.asset_id, u.name AS process_unit,
+                   e.occurred_at, e.priority, e.message, e.provenance
+            FROM alarm_events e
+            LEFT JOIN assets a ON a.asset_id=e.asset_id AND a.site_id=e.site_id
+            LEFT JOIN process_units u ON u.unit_id=a.unit_id AND u.site_id=e.site_id
+            WHERE e.site_id=:p0 AND e.event_id IN ({params})""",
+        (site_id, *event_ids),
+    ).fetchall()
+    if len(rows) != len(event_ids):
+        raise LookupError("One or more events were not found for this site")
+    events = []
+    for row in rows:
+        events.append(
+            AlarmEvent(
+                event_id=row["event_id"],
+                tag_name=row["tag_name"],
+                asset_id=row["asset_id"],
+                process_unit=row["process_unit"],
+                occurred_at=verified_timestamp(row["occurred_at"]),
+                priority=row["priority"],
+                message=row["message"],
+                provenance=row["provenance"],
+            )
+        )
+    assets = sorted({event.asset_id for event in events if event.asset_id})
+    links = []
+    if assets:
+        slots = ", ".join(f":p{i}" for i in range(1, len(assets) + 1))
+        links = conn.execute(
+            f"""SELECT relationship_id, source_asset_id, target_asset_id,
+                       relationship_type, direction, provenance
+                FROM asset_relationships
+                WHERE site_id=:p0 AND source_asset_id IN ({slots})
+                    AND target_asset_id IN ({slots})
+                ORDER BY relationship_id""",
+            (site_id, *assets),
+        ).fetchall()
+    return events, [dict(link) for link in links]
+
+
+def evidence_groups(events, relationships, window_minutes):
+    partitions = defaultdict(list)
+    for event in events:
+        partitions[event.provenance].append(event)
+    groups = [
+        group
+        for partition in partitions.values()
+        for group in group_by_window(partition, window_minutes)
+    ]
+    groups.sort(key=lambda group: (group[0].occurred_at, group[0].event_id))
+    out = []
+    for group in groups:
+        first = first_out(group)
+        assets = {event.asset_id for event in group if event.asset_id}
+        links = [
+            r
+            for r in relationships
+            if r["source_asset_id"] in assets
+            and r["target_asset_id"] in assets
+            and (
+                r["provenance"] == "AUTHORIZED_REGISTRY"
+                or r["provenance"] == group[0].provenance
+                or (
+                    r["provenance"] == "DEMO_FIXTURE"
+                    and group[0].provenance == "SIMULATION"
+                )
+            )
+        ]
+        adjacency = defaultdict(set)
+        for link in links:
+            adjacency[link["source_asset_id"]].add(link["target_asset_id"])
+        out.append(
+            {
+                "first_out": vars(first) if first else None,
+                "sequence": sequence_view(group),
+                "hypotheses": hypotheses_for(group, adjacency),
+                "asset_links": links,
+                "fingerprint": fingerprint(group),
+                "provenance": group[0].provenance,
+            }
+        )
+    return {
+        "window_minutes": window_minutes,
+        "group_count": len(out),
+        "groups": out,
+        "repeated_patterns": [
+            {**pattern, "provenance": source}
+            for source in partitions
+            for pattern in repeated_patterns(
+                [g for g in groups if g[0].provenance == source]
+            )
+        ],
+    }

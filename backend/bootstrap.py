@@ -10,7 +10,7 @@ from backend.core.security import hash_password
 
 
 def main():
-    init_database()
+    init_database(administration=True)
     user = input("Administrator username ").strip()
     site = input("Site code ").strip()
     name = input("Plant name ").strip()

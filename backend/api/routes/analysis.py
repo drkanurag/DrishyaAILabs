@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
-from backend.core.database import current_site, get_conn
+from backend.api.routes.governance import CorrelationReviewIn, create_correlation_review
+from backend.core.database import get_conn
 from backend.core.security import get_current_actor, permission
 from backend.services.correlation import (
-    AlarmEvent,
-    first_out,
-    group_by_window,
-    hypotheses_for,
-    repeated_patterns,
-    sequence_view,
+    evidence_groups,
+    load_evidence,
 )
 from backend.services.data_quality import (
     detect_duplicates,
@@ -28,66 +25,39 @@ from backend.services.performance import (
     average_alarm_rate,
     data_completeness,
     metric_catalogue,
-    peak_alarm_rate,
+    rolling_alarm_peak,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
 
 class CorrelateIn(BaseModel):
-    events: list[dict[str, Any]]
-    window_minutes: int = 10
-    relationships: dict[str, list[str]] = Field(default_factory=dict)
+    model_config = ConfigDict(extra="forbid")
+    event_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        min_length=1, max_length=250
+    )
+    window_minutes: int = Field(default=10, ge=1, le=60)
 
 
 @router.post("/analysis/correlate")
 def correlate(body: CorrelateIn, actor=Depends(get_current_actor)):
-    parsed = []
-    for e in body.events:
-        ts = e.get("occurred_at")
-        if isinstance(ts, str):
-            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        parsed.append(
-            AlarmEvent(
-                event_id=str(e.get("event_id", "")),
-                tag_name=str(e.get("tag_name", "")),
-                asset_id=e.get("asset_id"),
-                process_unit=e.get("process_unit"),
-                occurred_at=ts or datetime.now(timezone.utc),
-                priority=e.get("priority"),
-                message=e.get("message"),
+    try:
+        with get_conn() as conn:
+            events, relationships = load_evidence(
+                conn, actor["site_id"], body.event_ids
             )
-        )
-    rels = {k: set(v) for k, v in body.relationships.items()}
-    groups = group_by_window(parsed, body.window_minutes)
-    out_groups = []
-    for group in groups:
-        out_groups.append(
-            {
-                "first_out": None if not group else first_out(group).__dict__,
-                "sequence": sequence_view(group),
-                "hypotheses": hypotheses_for(group, rels),
-                "asset_links": [],
-                "fingerprint": __import__(
-                    "backend.services.correlation", fromlist=["fingerprint"]
-                ).fingerprint(group),
-            }
-        )
-    return {
-        "window_minutes": body.window_minutes,
-        "group_count": len(groups),
-        "groups": out_groups,
-        "repeated_patterns": repeated_patterns(groups),
-    }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return evidence_groups(events, relationships, body.window_minutes)
 
 
 @router.post("/analysis/correlate/review")
-def save_correlation_review(body: dict[str, Any], actor=Depends(permission("audit"))):
-    from backend.services.governance import correlation_review_create
-
-    site = current_site.get()
-    with get_conn() as conn:
-        return correlation_review_create(conn, site, actor, body)
+def save_correlation_review(
+    body: CorrelationReviewIn, actor=Depends(permission("audit"))
+):
+    return create_correlation_review(body, actor)
 
 
 class DataQualityIn(BaseModel):
@@ -121,50 +91,50 @@ def performance_summary(
     hours: int = Query(default=24, ge=1, le=720),
 ):
     site = actor["site_id"]
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    bounds = (site, start.isoformat(), end.isoformat())
     with get_conn() as conn:
-        end = datetime.now(timezone.utc)
-        start = (end - timedelta(hours=hours)).isoformat()
-        events = conn.execute(
-            "SELECT occurred_at FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2",
-            (site, start, end.isoformat()),
-        ).fetchall()
-        count = len(events)
-        avg = average_alarm_rate(count, float(hours))
-        # peak per 10-min window
-        from collections import Counter
-
-        buckets: Counter = Counter()
-        for r in events:
-            dt = r["occurred_at"]
-            if isinstance(dt, str):
-                dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-            buckets[
-                dt.replace(minute=(dt.minute // 10) * 10, second=0, microsecond=0)
-            ] += 1
-        peak = peak_alarm_rate(list(buckets.values()))
+        events = [
+            dict(row)
+            for row in conn.execute(
+                """SELECT occurred_at, source_event_id, tag_name FROM alarm_events
+                   WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2
+                     AND state='ACTIVE'""",
+                bounds,
+            )
+        ]
         shelvings = conn.execute(
-            "SELECT COUNT(*) AS n FROM alarm_shelvings WHERE site_id=:p0", (site,)
+            """SELECT COUNT(*) AS n FROM alarm_shelvings
+               WHERE site_id=:p0 AND approved_by IS NOT NULL
+                 AND starts_at<:p2 AND expires_at>:p1
+                 AND (revoked_at IS NULL OR revoked_at>:p1)
+                 AND (revoked_at IS NULL OR revoked_at>starts_at)""",
+            bounds,
         ).fetchone()["n"]
         incidents = conn.execute(
-            "SELECT COUNT(*) AS n FROM incidents WHERE site_id=:p0", (site,)
+            """SELECT COUNT(*) AS n FROM incidents
+               WHERE site_id=:p0 AND created_at>=:p1 AND created_at<:p2""",
+            bounds,
+        ).fetchone()["n"]
+        standing = conn.execute(
+            """SELECT COUNT(*) AS n FROM alarm_instances
+               WHERE site_id=:p0 AND activated_at<:p1
+                 AND (cleared_at IS NULL OR cleared_at>=:p1)""",
+            (site, end.isoformat()),
         ).fetchone()["n"]
     return {
         "site_id": site,
         "hours": hours,
-        "event_count": count,
-        "average_alarm_rate": avg,
-        "peak_alarm_rate_10m": peak,
+        "period_start": start.isoformat(),
+        "period_end": end.isoformat(),
+        "event_count": len(events),
+        "average_alarm_rate": average_alarm_rate(len(events), float(hours)),
+        "peak_alarm_rate_10m": rolling_alarm_peak(r["occurred_at"] for r in events),
+        "standing_alarm_count": standing,
         "shelved_alarm_count": shelvings,
         "incident_count": incidents,
         "data_completeness": data_completeness(
-            [
-                {
-                    "occurred_at": r["occurred_at"],
-                    "source_event_id": "x",
-                    "tag_name": "x",
-                }
-                for r in events
-            ],
-            ["occurred_at", "source_event_id", "tag_name"],
+            events, ["occurred_at", "source_event_id", "tag_name"]
         ),
     }

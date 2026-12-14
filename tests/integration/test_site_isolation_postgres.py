@@ -374,3 +374,40 @@ def test_app_role_runs_the_lifecycle_inside_its_site(app_engine):
             {"site": SITE, "instance": result["instance_id"]},
         ).scalar_one()
         assert members == 1
+
+
+def test_api_uses_restricted_login_and_scopes_reused_connections(
+    app_engine, monkeypatch
+):
+    from backend.core.database import get_conn, verify_restricted_runtime
+
+    with pytest.raises(RuntimeError, match="restricted"):
+        verify_restricted_runtime(database_engine(URL))
+    monkeypatch.setattr(
+        settings, "DATABASE_URL", app_engine.url.render_as_string(hide_password=False)
+    )
+    monkeypatch.setattr(settings, "REQUIRE_RESTRICTED_POSTGRES", True)
+    monkeypatch.setattr(settings, "SEED", False)
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        assert client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}
+        ).is_success
+        assert (
+            client.get("/api/v1/alarms/unresolved?site_id=" + OTHER_SITE).status_code
+            == 403
+        )
+        allowed = client.get("/api/v1/alarms/unresolved")
+        assert allowed.is_success, allowed.text
+        assert allowed.json()["items"]
+        assert all(item["tag_name"] != "B-ONLY" for item in allowed.json()["items"])
+
+        with get_conn(site_id=OTHER_SITE) as db:
+            assert (
+                db.execute("SELECT COUNT(*) n FROM alarm_events").fetchone()["n"] == 1
+            )
+        with get_conn() as db:
+            assert (
+                db.execute("SELECT COUNT(*) n FROM alarm_events").fetchone()["n"] == 0
+            )

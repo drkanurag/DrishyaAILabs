@@ -225,3 +225,65 @@ def test_cross_site_acknowledgement_is_rejected(client):
         client.post(f"/api/v1/alarms/{foreign}/acknowledge?site_id={SITE}").status_code
         == 200
     )
+
+
+def test_unresolved_queue_paginates_instance_priority_and_keeps_acknowledged(client):
+    assert login(client, "admin").is_success
+    critical = client.post(
+        "/api/v1/events",
+        json={
+            "site_id": SITE,
+            "source_event_id": "queue-critical",
+            "tag_name": "QUEUE-TEST",
+            "alarm_type": "Pressure",
+            "asset_id": "queue-asset",
+            "state": "ACTIVE",
+            "priority": "CRITICAL",
+            "occurred_at": _stamp(75),
+        },
+    )
+    critical.raise_for_status()
+    item_id = critical.json()["event"]["event_id"]
+    assert client.post(f"/api/v1/alarms/{item_id}/acknowledge").is_success
+    first = client.get("/api/v1/alarms/unresolved?limit=1")
+    assert first.is_success, first.text
+    payload = first.json()
+    assert payload["next_offset"] == 1
+    assert payload["items"][0]["alarm_id"] == item_id
+    assert payload["items"][0]["acknowledged_at"] is not None
+    second = client.get("/api/v1/alarms/unresolved?limit=1&offset=1").json()
+    assert second["items"][0]["instance_id"] != payload["items"][0]["instance_id"]
+    assert (
+        client.get("/api/v1/alarms/unresolved?site_id=another-site").status_code == 403
+    )
+
+
+def test_performance_summary_counts_real_fields_and_rolling_peaks(client):
+    assert login(client, "admin").is_success
+    with get_conn() as db:
+        db.execute(
+            "UPDATE alarm_events SET occurred_at='2020-01-01T00:00:00+00:00' WHERE site_id=:p0",
+            (SITE,),
+        )
+        before = datetime.now(timezone.utc) - timedelta(minutes=30)
+        boundary = before.replace(
+            minute=(before.minute // 10) * 10, second=0, microsecond=0
+        )
+        for n, offset, source, state in [
+            (1, -1, "valid", "ACTIVE"),
+            (2, 1, "", "ACTIVE"),
+            (3, 2, "clear", "CLEARED"),
+        ]:
+            stamp = (boundary + timedelta(minutes=offset)).isoformat()
+            db.execute(
+                """INSERT INTO alarm_events
+                   (event_id,source_event_id,site_id,tag_name,alarm_type,priority,state,occurred_at,received_at,provenance,raw_payload)
+                   VALUES (:p0,:p1,:p2,'fixture','Pressure','HIGH',:p3,:p4,:p4,'SIMULATION','{}')""",
+                (str(n), source, SITE, state, stamp),
+            )
+    response = client.get("/api/v1/analysis/performance/summary?hours=1")
+    assert response.is_success, response.text
+    result = response.json()
+    assert result["event_count"] == 2
+    assert result["peak_alarm_rate_10m"] == 2
+    assert result["data_completeness"] == 0.5

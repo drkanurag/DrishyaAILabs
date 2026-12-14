@@ -13,7 +13,11 @@ class Settings:
     DATABASE_URL = os.getenv(
         "DATABASE_URL", "sqlite:///" + str(ROOT_DIR / "database" / "drishya_local.db")
     )
+    REQUIRE_RESTRICTED_POSTGRES = (
+        os.getenv("DRISHYA_REQUIRE_RESTRICTED_POSTGRES") == "1"
+    )
     AUTH_SECRET = os.getenv("AUTH_SECRET") or secrets.token_urlsafe(48)
+    EXTERNAL_WORKER = os.getenv("DRISHYA_EXTERNAL_WORKER") == "1"
     REDIS_URL = os.getenv("REDIS_URL")
     SEED = os.getenv("DRISHYA_SEED_DEMO") == "1"
     DEMO_PASSWORD = os.getenv("DRISHYA_DEMO_PASSWORD")

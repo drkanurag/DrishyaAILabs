@@ -777,6 +777,7 @@ class SopDocument(Base):
     equipment_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     tag_names: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     storage_ref: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    evidence_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -853,6 +854,13 @@ class NotificationDelivery(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    lease_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

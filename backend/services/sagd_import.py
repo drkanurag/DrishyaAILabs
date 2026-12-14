@@ -265,9 +265,20 @@ def _completed_import(db: Database, site_id: str, digest: str):
 def _version_conflict(db: Database, site_id: str, version: str):
     return db.execute(
         """SELECT file_sha256 FROM sagd_imports
-           WHERE site_id=:p0 AND dataset_version=:p1 AND status='COMPLETED'""",
+           WHERE site_id=:p0 AND COALESCE(revision_version,dataset_version)=:p1 AND status='COMPLETED'""",
         (site_id, version),
     ).fetchone()
+
+
+def _serialize_activation(db: Database, site_id: str) -> None:
+    if db.conn.dialect.name == "postgresql":
+        db.execute("SELECT pg_advisory_xact_lock(hashtext('sagd:' || :p0))", (site_id,))
+    else:
+        # SQLite serializes writers even when no active row exists yet.
+        db.execute(
+            "UPDATE sagd_active_revisions SET active_import_id=active_import_id WHERE site_id=:p0",
+            (site_id,),
+        )
 
 
 def import_workbook(
@@ -284,6 +295,8 @@ def import_workbook(
     if not resolved.is_file():
         raise FileNotFoundError("Workbook not found")
     digest = file_sha256(resolved)
+    if not dry_run:
+        _serialize_activation(db, site_id)
     existing = _completed_import(db, site_id, digest)
     if existing is not None:
         return {
@@ -310,7 +323,7 @@ def import_workbook(
             "imported_rows": len(rows),
             "rejected_rows": rejected,
             "duplicate_rows": repeated,
-            "duplicate_note": "Rows with identical fields; kept because each is a separate alarm.",
+            "duplicate_note": "Repeated fields are retained as original source observations; the log cannot establish whether these are duplicate logging or distinct events.",
             "dataset_version": version,
         }
     )
@@ -319,31 +332,17 @@ def import_workbook(
         return summary
 
     import_id = str(uuid.uuid4())
-    prev_version_id = None
-    if replace:
-        prev = db.execute(
-            """SELECT import_id FROM sagd_imports
-               WHERE site_id=:p0 AND status='COMPLETED'
-               ORDER BY created_at DESC LIMIT 1""",
-            (site_id,),
-        ).fetchone()
-        if prev is not None:
-            prev_version_id = prev["import_id"]
-            db.execute(
-                """UPDATE sagd_imports SET status='REPLACED'
-                   WHERE import_id=:p0""",
-                (prev_version_id,),
-            )
     db.execute(
         """INSERT INTO sagd_imports
-           (import_id, site_id, dataset_name, dataset_version, file_sha256, status,
+           (import_id, site_id, dataset_name, dataset_version, revision_version, file_sha256, status,
             source_rows, imported_rows, rejected_rows, duplicate_rows,
             coverage_start, coverage_end, imported_by, created_at, completed_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,'RUNNING',:p5,0,0,0,NULL,NULL,:p6,:p7,NULL)""",
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,'RUNNING',:p6,0,0,0,NULL,NULL,:p7,:p8,NULL)""",
         (
             import_id,
             site_id,
             DATASET_NAME,
+            import_id if clash else version,
             version,
             digest,
             summary["sheets"]["historical_rows"],
@@ -351,43 +350,50 @@ def import_workbook(
             _now(),
         ),
     )
-    try:
-        stored = _insert_rows(db, site_id, import_id, rows)
-        _save_markov(db, import_id, bundle)
-        db.execute(
-            """UPDATE sagd_imports
-               SET status='COMPLETED', imported_rows=:p0, rejected_rows=:p1,
-                   duplicate_rows=:p2, coverage_start=:p3, coverage_end=:p4,
-                   completed_at=:p5
-               WHERE import_id=:p6""",
-            (
-                stored,
-                rejected,
-                repeated,
-                bundle.viz_df["Date Timestamp"].min().to_pydatetime(),
-                bundle.viz_df["Date Timestamp"].max().to_pydatetime(),
-                _now(),
-                import_id,
-            ),
-        )
-        # Only after the new import fully succeeds, remove the previous
-        # version's stored rows. A failed import never destroys existing history.
-        if prev_version_id is not None:
-            db.execute(
-                """DELETE FROM sagd_historical_alarm_records
-                   WHERE site_id=:p0 AND import_id=:p1""",
-                (site_id, prev_version_id),
-            )
-    except Exception:
-        db.execute(
-            "UPDATE sagd_imports SET status='FAILED', completed_at=:p0 WHERE import_id=:p1",
-            (_now(), import_id),
-        )
-        raise
+    if not rows:
+        raise ValueError("Workbook contains no valid historical records")
+    stored = _insert_rows(db, site_id, import_id, rows)
+    if stored != len(rows):
+        raise ValueError("Workbook contains duplicate source row positions")
+    _save_markov(db, import_id, bundle)
+    db.execute(
+        """UPDATE sagd_imports
+           SET status='COMPLETED', imported_rows=:p0, rejected_rows=:p1,
+               duplicate_rows=:p2, coverage_start=:p3, coverage_end=:p4,
+               completed_at=:p5
+           WHERE import_id=:p6""",
+        (
+            stored,
+            rejected,
+            repeated,
+            bundle.viz_df["Date Timestamp"].min().to_pydatetime(),
+            bundle.viz_df["Date Timestamp"].max().to_pydatetime(),
+            _now(),
+            import_id,
+        ),
+    )
+    activate_revision(db, site_id, import_id)
     summary.update(
         {"status": "IMPORTED", "import_id": import_id, "stored_rows": stored}
     )
     return summary
+
+
+def activate_revision(db: Database, site_id: str, import_id: str) -> None:
+    _serialize_activation(db, site_id)
+    revision = db.execute(
+        """SELECT import_id FROM sagd_imports
+           WHERE site_id=:p0 AND import_id=:p1 AND status='COMPLETED'""",
+        (site_id, import_id),
+    ).fetchone()
+    if not revision:
+        raise LookupError("Dataset revision not found")
+    db.execute(
+        """INSERT INTO sagd_active_revisions (site_id, active_import_id)
+           VALUES (:p0,:p1) ON CONFLICT (site_id)
+           DO UPDATE SET active_import_id=excluded.active_import_id""",
+        (site_id, import_id),
+    )
 
 
 def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
@@ -397,10 +403,16 @@ def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
            ORDER BY created_at DESC LIMIT 1""",
         (site_id,),
     ).fetchone()
+    active = db.execute(
+        "SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0",
+        (site_id,),
+    ).fetchone()
     historical = db.execute(
         """SELECT COUNT(*) AS n, COUNT(DISTINCT tag_name) AS tags,
                   MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
-           FROM sagd_historical_alarm_records WHERE site_id=:p0""",
+           FROM sagd_historical_alarm_records WHERE site_id=:p0 AND import_id=(
+               SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0
+           )""",
         (site_id,),
     ).fetchone()
     operational = db.execute(
@@ -410,6 +422,7 @@ def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
     ).fetchone()
     return {
         "site_id": site_id,
+        "active_import_id": active["active_import_id"] if active else None,
         "historical": {
             "records": int(historical["n"] or 0),
             "unique_tags": int(historical["tags"] or 0),
@@ -431,7 +444,8 @@ def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
         "latest_import": (
             {
                 "import_id": latest["import_id"],
-                "dataset_version": latest["dataset_version"],
+                "dataset_version": latest["revision_version"]
+                or latest["dataset_version"],
                 "status": latest["status"],
                 "imported_rows": int(latest["imported_rows"]),
                 "coverage_start": str(latest["coverage_start"])
@@ -452,7 +466,7 @@ def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
 
 def import_history(db: Database, site_id: str, limit: int = 20) -> list[dict]:
     rows = db.execute(
-        """SELECT import_id, dataset_version, status, source_rows, imported_rows,
+        """SELECT import_id, COALESCE(revision_version,dataset_version) AS dataset_version, status, source_rows, imported_rows,
                   rejected_rows, duplicate_rows, coverage_start, coverage_end,
                   imported_by, created_at, completed_at
            FROM sagd_imports WHERE site_id=:p0

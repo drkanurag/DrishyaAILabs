@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.core.security import (
@@ -52,6 +53,64 @@ def list_alarms(
             (site_id, limit, offset),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
+
+
+class UnresolvedAlarm(BaseModel):
+    alarm_id: str
+    instance_id: str
+    tag_name: str
+    asset_id: str | None
+    console_id: str | None
+    alarm_type: str | None
+    state: str
+    priority: str
+    message: str | None
+    occurred_at: datetime
+    acknowledged_by: str | None
+    acknowledged_at: datetime | None
+    provenance: str
+    repeat_count: int
+
+
+class UnresolvedAlarmPage(BaseModel):
+    items: list[UnresolvedAlarm]
+    limit: int
+    offset: int
+    next_offset: int | None
+
+
+@router.get("/alarms/unresolved", response_model=UnresolvedAlarmPage)
+def list_unresolved_alarms(
+    site_id: str = Depends(selected_site),
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """SELECT ae.event_id AS alarm_id, ai.instance_id, ai.tag_name, ai.asset_id,
+                      ai.console_id, ai.alarm_type, 'ACTIVE' AS state, ae.priority, ae.message,
+                      ai.activated_at AS occurred_at, ai.acknowledged_by,
+                      ai.acknowledged_at, ae.provenance,
+                      (SELECT COUNT(*) FROM alarm_instance_events m
+                        JOIN alarm_events e ON e.event_id=m.event_id AND e.site_id=m.site_id
+                        WHERE m.site_id=ai.site_id AND m.instance_id=ai.instance_id
+                          AND e.state='ACTIVE' AND e.event_id<>ai.activation_event_id) AS repeat_count
+                 FROM alarm_instances ai
+                 JOIN alarm_events ae ON ae.event_id=ai.activation_event_id AND ae.site_id=ai.site_id
+                WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at <= :p1
+                ORDER BY CASE ae.priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1
+                             WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
+                         CASE WHEN ai.acknowledged_at IS NULL THEN 0 ELSE 1 END,
+                         ai.activated_at, ai.instance_id
+                LIMIT :p2 OFFSET :p3""",
+            (site_id, datetime.now(timezone.utc).isoformat(), limit + 1, offset),
+        ).fetchall()
+    return {
+        "items": [dict(row) for row in rows[:limit]],
+        "limit": limit,
+        "offset": offset,
+        "next_offset": offset + limit if len(rows) > limit else None,
+    }
 
 
 @router.get("/alarms/{alarm_id}")

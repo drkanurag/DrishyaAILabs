@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alarms/unresolved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Unresolved Alarms */
+        get: operations["list_unresolved_alarms_api_v1_alarms_unresolved_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alarms/{alarm_id}": {
         parameters: {
             query?: never;
@@ -450,6 +467,57 @@ export interface paths {
         put?: never;
         /** Upload */
         post: operations["upload_api_v1_datasets_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/imports/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import Jobs */
+        get: operations["import_jobs_api_v1_datasets_imports_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/imports/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Import Job */
+        get: operations["import_job_api_v1_datasets_imports_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/revisions/{import_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate */
+        post: operations["activate_api_v1_datasets_revisions__import_id__activate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1490,6 +1558,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sop-documents/{record_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sop Evidence */
+        get: operations["sop_evidence_api_v1_sop_documents__record_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system": {
         parameters: {
             query?: never;
@@ -1779,8 +1864,9 @@ export interface components {
             /**
              * Read Only
              * @default true
+             * @constant
              */
-            read_only: boolean;
+            read_only: true;
         };
         /** ConsoleWorkload */
         ConsoleWorkload: {
@@ -1795,14 +1881,8 @@ export interface components {
         };
         /** CorrelateIn */
         CorrelateIn: {
-            /** Events */
-            events: {
-                [key: string]: unknown;
-            }[];
-            /** Relationships */
-            relationships?: {
-                [key: string]: string[];
-            };
+            /** Event Ids */
+            event_ids: string[];
             /**
              * Window Minutes
              * @default 10
@@ -1812,11 +1892,7 @@ export interface components {
         /** CorrelationReviewIn */
         CorrelationReviewIn: {
             /** Event Ids */
-            event_ids?: string[];
-            /** Hypotheses */
-            hypotheses?: {
-                [key: string]: unknown;
-            };
+            event_ids: string[];
             /** Notes */
             notes?: string | null;
             /** Window End */
@@ -2172,6 +2248,8 @@ export interface components {
             effective_from?: string | null;
             /** Equipment Ids */
             equipment_ids?: string[];
+            /** Evidence Text */
+            evidence_text?: string | null;
             /** Expires At */
             expires_at?: string | null;
             /** Notes */
@@ -2186,6 +2264,51 @@ export interface components {
             title: string;
             /** Version */
             version: string;
+        };
+        /** UnresolvedAlarm */
+        UnresolvedAlarm: {
+            /** Acknowledged At */
+            acknowledged_at: string | null;
+            /** Acknowledged By */
+            acknowledged_by: string | null;
+            /** Alarm Id */
+            alarm_id: string;
+            /** Alarm Type */
+            alarm_type: string | null;
+            /** Asset Id */
+            asset_id: string | null;
+            /** Console Id */
+            console_id: string | null;
+            /** Instance Id */
+            instance_id: string;
+            /** Message */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Priority */
+            priority: string;
+            /** Provenance */
+            provenance: string;
+            /** Repeat Count */
+            repeat_count: number;
+            /** State */
+            state: string;
+            /** Tag Name */
+            tag_name: string;
+        };
+        /** UnresolvedAlarmPage */
+        UnresolvedAlarmPage: {
+            /** Items */
+            items: components["schemas"]["UnresolvedAlarm"][];
+            /** Limit */
+            limit: number;
+            /** Next Offset */
+            next_offset: number | null;
+            /** Offset */
+            offset: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -2263,6 +2386,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unresolved_alarms_api_v1_alarms_unresolved_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnresolvedAlarmPage"];
                 };
             };
             /** @description Validation Error */
@@ -2384,9 +2539,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["CorrelationReviewIn"];
             };
         };
         responses: {
@@ -3001,13 +3154,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -3102,6 +3249,99 @@ export interface operations {
             };
             header?: never;
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_jobs_api_v1_datasets_imports_jobs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_job_api_v1_datasets_imports_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_api_v1_datasets_revisions__import_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -5275,6 +5515,37 @@ export interface operations {
         };
     };
     approve_sop_api_v1_sop_documents__record_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sop_evidence_api_v1_sop_documents__record_id__evidence_get: {
         parameters: {
             query?: never;
             header?: never;

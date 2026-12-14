@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from backend.core.database import record_audit
+from backend.services.documents import is_approved, parse_timestamp
 from backend.services.shelving import (
     build_review_entry,
     expiry_for,
@@ -18,7 +19,7 @@ from backend.services.shelving import (
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def master_alarm_create(
@@ -204,12 +205,25 @@ def philosophy_active(conn, site_id):
 
 def sop_create(conn, site_id, actor, payload):
     rid = str(uuid.uuid4())
+    effective = (
+        parse_timestamp(payload["effective_from"])
+        if payload.get("effective_from")
+        else None
+    )
+    expires = (
+        parse_timestamp(payload["expires_at"]) if payload.get("expires_at") else None
+    )
+    if expires and expires <= (effective or _now()):
+        raise ValueError("SOP expiry must follow its effective time")
+    evidence = (payload.get("evidence_text") or "").strip()
+    if not evidence:
+        raise ValueError("approved storage requires SOP evidence text")
     conn.execute(
         """INSERT INTO sop_documents
         (record_id,site_id,document_id,title,doc_type,version,revision,approval_status,
          approved_by,approved_at,effective_from,expires_at,department,equipment_ids,tag_names,
-         storage_ref,notes,created_by,created_at)
-        VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,'DRAFT',NULL,NULL,:p7,:p8,:p9,:p10,:p11,:p12,:p13,:p14,:p15)""",
+         storage_ref,notes,created_by,created_at,evidence_text)
+        VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,'DRAFT',NULL,NULL,:p7,:p8,:p9,:p10,:p11,:p12,:p13,:p14,:p15,:p16)""",
         (
             rid,
             site_id,
@@ -218,15 +232,16 @@ def sop_create(conn, site_id, actor, payload):
             payload["doc_type"],
             payload["version"],
             payload.get("revision"),
-            payload.get("effective_from"),
-            payload.get("expires_at"),
+            effective.isoformat() if effective else None,
+            expires.isoformat() if expires else None,
             payload.get("department"),
             json.dumps(payload.get("equipment_ids", [])),
             json.dumps(payload.get("tag_names", [])),
-            payload.get("storage_ref"),
+            None,
             payload.get("notes"),
             actor["username"],
             _now().isoformat(),
+            evidence,
         ),
     )
     record_audit(
@@ -247,11 +262,17 @@ def sop_create(conn, site_id, actor, payload):
 
 
 def sop_approve(conn, site_id, actor, record_id):
-    conn.execute(
+    result = conn.execute(
         """UPDATE sop_documents SET approval_status='APPROVED', approved_by=:p0, approved_at=:p1
-           WHERE site_id=:p2 AND record_id=:p3""",
+           WHERE site_id=:p2 AND record_id=:p3 AND approval_status='DRAFT'
+           AND created_by<>:p0 AND evidence_text IS NOT NULL
+           AND (expires_at IS NULL OR expires_at>:p1)""",
         (actor["username"], _now().isoformat(), site_id, record_id),
     )
+    if result.rowcount != 1:
+        raise ValueError(
+            "approval requires a current draft with evidence and an independent reviewer"
+        )
     record_audit(
         conn,
         actor["username"],
@@ -269,7 +290,8 @@ def sop_list(conn, site_id, approved_only=False):
     if approved_only:
         sql += " AND approval_status='APPROVED'"
     sql += " ORDER BY document_id, version"
-    return [dict(r) for r in conn.execute(sql, (site_id,)).fetchall()]
+    rows = [dict(r) for r in conn.execute(sql, (site_id,)).fetchall()]
+    return [r for r in rows if is_approved(r)] if approved_only else rows
 
 
 def shelving_request(conn, site_id, actor, payload, max_duration_minutes):
@@ -326,79 +348,81 @@ def shelving_request(conn, site_id, actor, payload, max_duration_minutes):
     }
 
 
-def shelving_approve(conn, site_id, actor, shelving_id):
-    conn.execute(
-        """UPDATE alarm_shelvings SET status='ACTIVE', approved_by=:p0 WHERE site_id=:p1 AND shelving_id=:p2 AND status='PENDING'""",
-        (actor["username"], site_id, shelving_id),
-    )
+def _json_value(value, default):
+    return json.loads(value) if isinstance(value, str) else (value or default)
+
+
+def _shelving_transition(conn, site_id, actor, shelving_id, action, reason=None):
+    now = _now()
     row = conn.execute(
         "SELECT * FROM alarm_shelvings WHERE site_id=:p0 AND shelving_id=:p1",
         (site_id, shelving_id),
     ).fetchone()
-    if row:
-        hist = list(row["review_history"] or [])
-        hist.append(build_review_entry(actor["username"], "APPROVED", None, _now()))
-        conn.execute(
-            "UPDATE alarm_shelvings SET review_history=:p0 WHERE site_id=:p1 AND shelving_id=:p2",
-            (json.dumps(hist), site_id, shelving_id),
-        )
-    record_audit(
-        conn,
-        actor["username"],
-        actor["role"],
-        "SHELVING_APPROVE",
-        "alarm_shelving",
+    if not row:
+        raise ValueError("shelving request not found")
+    if is_expired(dict(row), now):
+        raise ValueError("shelving request has expired")
+    if action == "APPROVED":
+        if row["status"] != "PENDING" or row["requested_by"] == actor["username"]:
+            raise ValueError(
+                "approval requires an independent reviewer and pending request"
+            )
+        status = "ACTIVE"
+        fields = "approved_by=:p2"
+    else:
+        if row["status"] not in {"PENDING", "APPROVED", "ACTIVE"}:
+            raise ValueError("shelving is not revocable")
+        status = "REVOKED"
+        fields = "revoked_by=:p2, revoked_at=:p7"
+    history = _json_value(row["review_history"], [])
+    history.append(build_review_entry(actor["username"], action, reason, now))
+    query = (
+        f"UPDATE alarm_shelvings SET status=:p3, {fields}, review_history=:p4 "
+        "WHERE site_id=:p0 AND shelving_id=:p1 AND status=:p5 AND expires_at>:p6"
+    )
+    params = (
+        site_id,
         shelving_id,
-        site_id=site_id,
+        actor["username"],
+        status,
+        json.dumps(history),
+        row["status"],
+        now.isoformat(),
     )
-    return {"shelving_id": shelving_id, "status": "ACTIVE"}
-
-
-def shelving_revoke(conn, site_id, actor, shelving_id, reason=None):
-    now = _now()
-    conn.execute(
-        """UPDATE alarm_shelvings SET status='REVOKED', revoked_by=:p0, revoked_at=:p1 WHERE site_id=:p2 AND shelving_id=:p3""",
-        (actor["username"], now.isoformat(), site_id, shelving_id),
-    )
-    row = conn.execute(
-        "SELECT review_history FROM alarm_shelvings WHERE site_id=:p0 AND shelving_id=:p1",
-        (site_id, shelving_id),
-    ).fetchone()
-    if row:
-        hist = list(row["review_history"] or [])
-        hist.append(build_review_entry(actor["username"], "REVOKED", reason, now))
-        conn.execute(
-            "UPDATE alarm_shelvings SET review_history=:p0 WHERE site_id=:p1 AND shelving_id=:p2",
-            (json.dumps(hist), site_id, shelving_id),
-        )
+    if action != "APPROVED":
+        params += (now.isoformat(),)
+    if conn.execute(query, params).rowcount != 1:
+        raise ValueError("shelving state changed or expired")
     record_audit(
         conn,
         actor["username"],
         actor["role"],
-        "SHELVING_REVOKE",
+        "SHELVING_APPROVE" if action == "APPROVED" else "SHELVING_REVOKE",
         "alarm_shelving",
         shelving_id,
         {"reason": reason},
         site_id=site_id,
     )
-    return {"shelving_id": shelving_id, "status": "REVOKED"}
+    return {"shelving_id": shelving_id, "status": status}
+
+
+def shelving_approve(conn, site_id, actor, shelving_id):
+    return _shelving_transition(conn, site_id, actor, shelving_id, "APPROVED")
+
+
+def shelving_revoke(conn, site_id, actor, shelving_id, reason=None):
+    return _shelving_transition(conn, site_id, actor, shelving_id, "REVOKED", reason)
 
 
 def expire_overdue(conn, site_id, now=None):
     now = now or _now()
     rows = conn.execute(
-        "SELECT shelving_id, expires_at FROM alarm_shelvings WHERE site_id=:p0 AND status IN ('PENDING','APPROVED','ACTIVE')",
-        (site_id,),
+        """UPDATE alarm_shelvings SET status='EXPIRED', expired_at=:p0
+           WHERE site_id=:p1 AND status IN ('PENDING','APPROVED','ACTIVE')
+             AND expires_at<=:p0 RETURNING shelving_id""",
+        (now.isoformat(), site_id),
     ).fetchall()
-    expired = []
-    for r in rows:
-        if is_expired({"status": "ACTIVE", "expires_at": r["expires_at"]}, now):
-            conn.execute(
-                "UPDATE alarm_shelvings SET status='EXPIRED', expired_at=:p0 WHERE site_id=:p1 AND shelving_id=:p2",
-                (now.isoformat(), site_id, r["shelving_id"]),
-            )
-            expired.append(r["shelving_id"])
-    return expired
+    return [r["shelving_id"] for r in rows]
 
 
 def shelving_list(conn, site_id, status=None):
@@ -448,13 +472,66 @@ def change_proposal_create(conn, site_id, actor, payload):
 
 
 def change_proposal_decide(conn, site_id, actor, proposal_id, status, note=None):
-    if status not in {"APPROVED", "REJECTED", "IMPLEMENTED", "VERIFIED"}:
+    required = {
+        "APPROVED": "SUBMITTED",
+        "REJECTED": "SUBMITTED",
+        "IMPLEMENTED": "APPROVED",
+        "VERIFIED": "IMPLEMENTED",
+    }
+    if status not in required:
         raise ValueError("invalid status")
+    row = conn.execute(
+        "SELECT * FROM alarm_change_proposals WHERE site_id=:p0 AND proposal_id=:p1",
+        (site_id, proposal_id),
+    ).fetchone()
+    if not row or row["status"] != required[status]:
+        raise ValueError("proposal not found or state transition not allowed")
+    note = (note or "").strip()
+    if not note:
+        raise ValueError("stage evidence or decision rationale is required")
+    reviewers = _json_value(row["reviewers"], [])
+    name = actor["username"]
+    implementers = {
+        r.get("actor")
+        for r in reviewers
+        if isinstance(r, dict) and r.get("action") == "IMPLEMENTED"
+    }
+    if status in {"APPROVED", "REJECTED", "VERIFIED"} and (
+        name == row["submitted_by"] or name in implementers
+    ):
+        raise ValueError("review must be independent")
+    if status == "APPROVED" and (
+        not _json_value(row["evidence"], {})
+        or not _json_value(row["proposed_config"], {})
+        or any(
+            not (row[field] or "").strip()
+            for field in ("consequence_assessment", "safety_review", "process_review")
+        )
+    ):
+        raise ValueError(
+            "approval requires evidence, configuration and all assessments"
+        )
+    if status == "VERIFIED" and not row["implementation_record"]:
+        raise ValueError("verification requires recorded implementation evidence")
     now = _now()
-    conn.execute(
-        "UPDATE alarm_change_proposals SET status=:p0, decided_at=:p1, verification_record=COALESCE(:p2, verification_record) WHERE site_id=:p3 AND proposal_id=:p4",
-        (status, now.isoformat(), note, site_id, proposal_id),
+    reviewers.append(build_review_entry(name, status, note, now))
+    result = conn.execute(
+        """UPDATE alarm_change_proposals SET status=:p0, decided_at=:p1, reviewers=:p2,
+           implementation_record=CASE WHEN :p0='IMPLEMENTED' THEN :p3 ELSE implementation_record END,
+           verification_record=CASE WHEN :p0='VERIFIED' THEN :p3 ELSE verification_record END
+           WHERE site_id=:p4 AND proposal_id=:p5 AND status=:p6""",
+        (
+            status,
+            now.isoformat(),
+            json.dumps(reviewers),
+            note,
+            site_id,
+            proposal_id,
+            row["status"],
+        ),
     )
+    if result.rowcount != 1:
+        raise ValueError("proposal state changed")
     record_audit(
         conn,
         actor["username"],
@@ -472,7 +549,7 @@ def notification_route_create(conn, site_id, actor, payload):
     rid = str(uuid.uuid4())
     conn.execute(
         """INSERT INTO notification_routes (route_id,site_id,category,role_name,area,shift_name,active,created_by,created_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,1,:p6,:p7)""",
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,TRUE,:p6,:p7)""",
         (
             rid,
             site_id,
@@ -491,39 +568,47 @@ def notification_enqueue(conn, site_id, category, entity_id, recipient, route_id
     from backend.services.notifications import dedupe_key
 
     key = dedupe_key(category, entity_id, recipient)
-    existing = conn.execute(
-        "SELECT 1 FROM notification_deliveries WHERE site_id=:p0 AND dedupe_key=:p1",
-        (site_id, key),
-    ).fetchone()
-    if existing:
-        return {"status": "DEDUPED", "dedupe_key": key}
     did = str(uuid.uuid4())
-    conn.execute(
-        """INSERT INTO notification_deliveries (delivery_id,site_id,category,dedupe_key,recipient,route_id,status,created_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,'PENDING',:p6)""",
+    row = conn.execute(
+        """INSERT INTO notification_deliveries
+           (delivery_id,site_id,category,dedupe_key,recipient,route_id,status,attempts,created_at)
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,'PENDING',0,:p6)
+           ON CONFLICT(site_id,dedupe_key) DO NOTHING RETURNING delivery_id""",
         (did, site_id, category, key, recipient, route_id, _now().isoformat()),
-    )
+    ).fetchone()
+    if not row:
+        return {"status": "DEDUPED", "dedupe_key": key}
     return {"delivery_id": did, "status": "PENDING"}
 
 
 def connector_upsert(conn, site_id, actor, payload):
+    from backend.services.connectors import connector_config
+
+    cfg = connector_config(payload.get("config", {}))
+    if payload.get("read_only", True) is not True:
+        raise ValueError("Connectors must be read-only")
     cid = payload.get("connector_id") or str(uuid.uuid4())
-    conn.execute(
+    result = conn.execute(
         """INSERT INTO connector_configs (connector_id,site_id,kind,name,config,read_only,enabled,created_by,created_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8)
-           ON CONFLICT(connector_id) DO UPDATE SET name=excluded.name,config=excluded.config,enabled=excluded.enabled""",
+           VALUES (:p0,:p1,:p2,:p3,:p4,TRUE,:p5,:p6,:p7)
+           ON CONFLICT(connector_id) DO UPDATE SET name=excluded.name,config=excluded.config,
+               enabled=excluded.enabled,read_only=TRUE,last_health='{}',last_checked_at=NULL
+           WHERE connector_configs.site_id=excluded.site_id
+               AND connector_configs.kind=excluded.kind
+           RETURNING connector_id""",
         (
             cid,
             site_id,
             payload["kind"],
             payload["name"],
-            json.dumps(payload.get("config", {})),
-            bool(payload.get("read_only", True)),
+            json.dumps(cfg),
             bool(payload.get("enabled", False)),
             actor["username"],
             _now().isoformat(),
         ),
-    )
+    ).fetchone()
+    if result is None:
+        raise LookupError("Connector cannot be updated in this site and kind")
     record_audit(
         conn,
         actor["username"],
@@ -537,14 +622,40 @@ def connector_upsert(conn, site_id, actor, payload):
     return {"connector_id": cid}
 
 
-def connector_health_update(conn, site_id, connector_id, health):
-    conn.execute(
-        "UPDATE connector_configs SET last_health=:p0, last_checked_at=:p1 WHERE site_id=:p2 AND connector_id=:p3",
+def connector_health_update(conn, site_id, connector_id):
+    # There is no approved server-side adapter registry in this deployment.
+    # Never mark a client-selected connection healthy or probe a supplied URL.
+    health = {
+        "ok": False,
+        "status": "UNVERIFIED",
+        "message": "No approved server-side health adapter is configured",
+    }
+    row = conn.execute(
+        """UPDATE connector_configs SET last_health=:p0, last_checked_at=:p1
+           WHERE site_id=:p2 AND connector_id=:p3 AND read_only=TRUE
+           RETURNING connector_id""",
         (json.dumps(health), _now().isoformat(), site_id, connector_id),
-    )
+    ).fetchone()
+    if row is None:
+        raise LookupError("Read-only connector not found")
+    return health
 
 
 def correlation_review_create(conn, site_id, actor, payload):
+    from backend.services.correlation import (
+        evidence_groups,
+        load_evidence,
+        verified_timestamp,
+    )
+
+    start = verified_timestamp(payload["window_start"])
+    end = verified_timestamp(payload["window_end"])
+    if start >= end:
+        raise ValueError("Invalid correlation review window")
+    events, relationships = load_evidence(conn, site_id, payload.get("event_ids", []))
+    if any(not (start <= event.occurred_at <= end) for event in events):
+        raise ValueError("All evidence events must fall within the review window")
+    hypotheses = evidence_groups(events, relationships, 10)
     rid = str(uuid.uuid4())
     conn.execute(
         """INSERT INTO correlation_reviews (review_id,site_id,window_start,window_end,event_ids,notes,hypotheses,reviewer,created_at)
@@ -556,7 +667,7 @@ def correlation_review_create(conn, site_id, actor, payload):
             payload["window_end"],
             json.dumps(payload.get("event_ids", [])),
             payload.get("notes"),
-            json.dumps(payload.get("hypotheses", {})),
+            json.dumps(hypotheses, default=str),
             actor["username"],
             _now().isoformat(),
         ),

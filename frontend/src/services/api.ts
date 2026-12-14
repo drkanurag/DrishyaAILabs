@@ -1,3 +1,5 @@
+import type { AlarmEvent } from "@/types/plant";
+
 export type Profile = {
   user_id: string;
   username: string;
@@ -16,6 +18,34 @@ export class ApiError extends Error {
     super(message);
   }
 }
+export type UnresolvedAlarm = Pick<
+  AlarmEvent,
+  | "tag_name"
+  | "asset_id"
+  | "console_id"
+  | "alarm_type"
+  | "state"
+  | "priority"
+  | "message"
+  | "occurred_at"
+  | "acknowledged_by"
+  | "acknowledged_at"
+  | "provenance"
+> & { alarm_id: string; instance_id: string; repeat_count: number };
+
+export type UnresolvedAlarmPage = {
+  items: UnresolvedAlarm[];
+  limit: number;
+  offset: number;
+  next_offset: number | null;
+};
+
+const pendingReads = new Map<string, Promise<unknown>>();
+let sessionEpoch = 0;
+export function clearReadScope() {
+  sessionEpoch++;
+  pendingReads.clear();
+}
 export let site = "";
 export let profile: Profile;
 export let hours = 24;
@@ -23,6 +53,7 @@ export let role = "";
 export let username = "";
 export let environment = "";
 export function activate(user: Profile, range = hours) {
+  clearReadScope();
   profile = user;
   site = user.site_id;
   role = user.role;
@@ -51,7 +82,7 @@ export async function request<T>(
     const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
   }
-  const active = site;
+  const active = sessionEpoch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
   try {
@@ -79,7 +110,7 @@ export async function request<T>(
         ? e
         : new ApiError("Server unavailable or request timed out", 0);
     if (
-      active === site &&
+      active === sessionEpoch &&
       !path.includes("/auth/login") &&
       !path.includes("/auth/csrf")
     )
@@ -89,6 +120,18 @@ export async function request<T>(
     clearTimeout(timer);
   }
 }
+// Only share simultaneous reads; never cache server responses after resolution.
+function dashboardRead<T>(path: string): Promise<T> {
+  const key = scoped(path);
+  const pending = pendingReads.get(key);
+  if (pending) return pending as Promise<T>;
+  const read = request<T>(key).finally(() => {
+    if (pendingReads.get(key) === read) pendingReads.delete(key);
+  });
+  pendingReads.set(key, read);
+  return read;
+}
+
 export const post = <T = unknown>(path: string, body?: unknown) =>
   request<T>("/api/v1/" + path, { method: "POST", body: JSON.stringify(body) });
 export function csv(name: string, rows: object[]) {
@@ -181,7 +224,7 @@ export type HistoricalFloods = {
     started_at: string;
     ended_at: string;
     alarms: number;
-    peak_per_10_min: number;
+    peak_per_10_min: number | null;
     minutes: number;
   }[];
   episode_count: number;
@@ -237,7 +280,11 @@ export type ImportResult = {
   coverage_end?: string;
   file_sha256?: string;
   message?: string;
-  sheets?: { training_rows: number; test_rows: number; historical_rows: number };
+  sheets?: {
+    training_rows: number;
+    test_rows: number;
+    historical_rows: number;
+  };
   unique_tags?: number;
   severity_counts?: Record<string, number>;
   alarm_type_counts?: Record<string, number>;
@@ -307,7 +354,24 @@ export const api = {
             : "Import failed (" + res.status + ")",
           res.status,
         );
-      return body as ImportResult;
+      const jobId: string | undefined = body?.job_id;
+      if (!jobId) throw new ApiError("Import job could not be started", 0);
+      const statusUrl = scoped(`/api/v1/datasets/imports/jobs/${encodeURIComponent(jobId)}`);
+      while (!controller.signal.aborted) {
+        const response = await fetch(statusUrl, {
+          credentials: "include",
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!response.ok)
+          throw new ApiError("Could not retrieve import status", response.status);
+        const job = await response.json();
+        if (job.status === "COMPLETED") return job.result as ImportResult;
+        if (job.status === "FAILED")
+          throw new ApiError("Workbook import failed. Check the import job history.", 422);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      throw new ApiError("Import is still running. Check the dataset status later.", 0);
     } catch (error) {
       if (error instanceof ApiError) throw error;
       throw new ApiError("Upload failed or timed out", 0);
@@ -316,15 +380,24 @@ export const api = {
     }
   },
   getOverview: (siteId = site, hours = 24) =>
-    request<import("@/types/plant").OverviewMetrics>(
+    dashboardRead<import("@/types/plant").OverviewMetrics>(
       `/api/v1/metrics/overview?site_id=${siteId}&hours=${hours}`,
+    ),
+  getUnresolvedAlarms: (siteId = site, offset = 0, limit = 8) =>
+    dashboardRead<UnresolvedAlarmPage>(
+      "/api/v1/alarms/unresolved?" +
+        new URLSearchParams({
+          site_id: siteId,
+          offset: String(offset),
+          limit: String(limit),
+        }),
     ),
   getEvents: (params: Record<string, string | number | undefined> = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== "") qs.set(k, String(v));
     });
-    return request<import("@/types/plant").EventPage>(
+    return dashboardRead<import("@/types/plant").EventPage>(
       `/api/v1/events?${qs.toString()}`,
     );
   },
@@ -336,20 +409,22 @@ export const api = {
       { method: "POST" },
     );
   },
-  acknowledgeAlarm: (alarmId: string) =>
-    request<{
+  acknowledgeAlarm: (alarmId: string) => {
+    pendingReads.clear();
+    return request<{
       status: string;
       acknowledged_at: string;
       acknowledged_by: string;
     }>(`/api/v1/alarms/${alarmId}/acknowledge`, {
       method: "POST",
-    }),
+    }).finally(() => pendingReads.clear());
+  },
   getFloods: (siteId = site, hours = 24) =>
     request<import("@/types/plant").FloodsResponse>(
       `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
     ),
   getBadActors: (siteId = site, hours = 24) =>
-    request<import("@/types/plant").BadActorsResponse>(
+    dashboardRead<import("@/types/plant").BadActorsResponse>(
       `/api/v1/metrics/bad-actors?site_id=${siteId}&hours=${hours}`,
     ),
   getChatteringTags: (siteId = site, hours = 24) =>

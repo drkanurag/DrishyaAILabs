@@ -643,6 +643,7 @@
         "type": "object"
       },
       "ConnectorIn": {
+        "additionalProperties": false,
         "properties": {
           "config": {
             "additionalProperties": true,
@@ -652,6 +653,7 @@
           "connector_id": {
             "anyOf": [
               {
+                "maxLength": 64,
                 "type": "string"
               },
               {
@@ -666,14 +668,19 @@
             "type": "boolean"
           },
           "kind": {
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Kind",
             "type": "string"
           },
           "name": {
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
           "read_only": {
+            "const": true,
             "default": true,
             "title": "Read Only",
             "type": "boolean"
@@ -717,54 +724,51 @@
         "type": "object"
       },
       "CorrelateIn": {
+        "additionalProperties": false,
         "properties": {
-          "events": {
+          "event_ids": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
             },
-            "title": "Events",
+            "maxItems": 250,
+            "minItems": 1,
+            "title": "Event Ids",
             "type": "array"
-          },
-          "relationships": {
-            "additionalProperties": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "title": "Relationships",
-            "type": "object"
           },
           "window_minutes": {
             "default": 10,
+            "maximum": 60.0,
+            "minimum": 1.0,
             "title": "Window Minutes",
             "type": "integer"
           }
         },
         "required": [
-          "events"
+          "event_ids"
         ],
         "title": "CorrelateIn",
         "type": "object"
       },
       "CorrelationReviewIn": {
+        "additionalProperties": false,
         "properties": {
           "event_ids": {
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
+            "maxItems": 250,
+            "minItems": 1,
             "title": "Event Ids",
             "type": "array"
-          },
-          "hypotheses": {
-            "additionalProperties": true,
-            "title": "Hypotheses",
-            "type": "object"
           },
           "notes": {
             "anyOf": [
               {
+                "maxLength": 4000,
                 "type": "string"
               },
               {
@@ -774,17 +778,20 @@
             "title": "Notes"
           },
           "window_end": {
+            "maxLength": 64,
             "title": "Window End",
             "type": "string"
           },
           "window_start": {
+            "maxLength": 64,
             "title": "Window Start",
             "type": "string"
           }
         },
         "required": [
           "window_start",
-          "window_end"
+          "window_end",
+          "event_ids"
         ],
         "title": "CorrelationReviewIn",
         "type": "object"
@@ -846,10 +853,14 @@
             "type": "string"
           },
           "entity_id": {
+            "maxLength": 60,
+            "minLength": 1,
             "title": "Entity Id",
             "type": "string"
           },
           "recipient": {
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Recipient",
             "type": "string"
           },
@@ -1936,6 +1947,19 @@
             "title": "Equipment Ids",
             "type": "array"
           },
+          "evidence_text": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "minLength": 12,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Text"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -2007,6 +2031,166 @@
           "version"
         ],
         "title": "SopIn",
+        "type": "object"
+      },
+      "UnresolvedAlarm": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "acknowledged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged By"
+          },
+          "alarm_id": {
+            "title": "Alarm Id",
+            "type": "string"
+          },
+          "alarm_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alarm Type"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "console_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Console Id"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "string"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "repeat_count": {
+            "title": "Repeat Count",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tag_name": {
+            "title": "Tag Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alarm_id",
+          "instance_id",
+          "tag_name",
+          "asset_id",
+          "console_id",
+          "alarm_type",
+          "state",
+          "priority",
+          "message",
+          "occurred_at",
+          "acknowledged_by",
+          "acknowledged_at",
+          "provenance",
+          "repeat_count"
+        ],
+        "title": "UnresolvedAlarm",
+        "type": "object"
+      },
+      "UnresolvedAlarmPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedAlarm"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "next_offset"
+        ],
+        "title": "UnresolvedAlarmPage",
         "type": "object"
       },
       "ValidationError": {
@@ -2202,6 +2386,62 @@
         ]
       }
     },
+    "/api/v1/alarms/unresolved": {
+      "get": {
+        "operationId": "list_unresolved_alarms_api_v1_alarms_unresolved_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnresolvedAlarmPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Unresolved Alarms",
+        "tags": [
+          "alarms"
+        ]
+      }
+    },
     "/api/v1/alarms/{alarm_id}": {
       "get": {
         "operationId": "get_alarm_api_v1_alarms__alarm_id__get",
@@ -2336,9 +2576,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Body",
-                "type": "object"
+                "$ref": "#/components/schemas/CorrelationReviewIn"
               }
             }
           },
@@ -3093,18 +3331,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": true,
-                "title": "Health",
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -3249,7 +3475,7 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {}
@@ -3269,6 +3495,129 @@
           }
         },
         "summary": "Upload",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/imports/jobs": {
+      "get": {
+        "operationId": "import_jobs_api_v1_datasets_imports_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Jobs",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/imports/jobs/{job_id}": {
+      "get": {
+        "operationId": "import_job_api_v1_datasets_imports_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Job",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/revisions/{import_id}/activate": {
+      "post": {
+        "operationId": "activate_api_v1_datasets_revisions__import_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "title": "Import Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate",
         "tags": [
           "datasets"
         ]
@@ -6717,6 +7066,46 @@
           }
         },
         "summary": "Approve Sop",
+        "tags": [
+          "governance"
+        ]
+      }
+    },
+    "/api/v1/sop-documents/{record_id}/evidence": {
+      "get": {
+        "operationId": "sop_evidence_api_v1_sop_documents__record_id__evidence_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sop Evidence",
         "tags": [
           "governance"
         ]

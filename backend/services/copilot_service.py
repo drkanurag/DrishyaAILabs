@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import httpx
 
 from backend.core.database import get_conn, record_audit
+from backend.services.governance import sop_list
 
 
 def terms(text):
@@ -45,8 +46,6 @@ def retrieve(db, site, question):
             tags.add(tag)
             if asset:
                 assets.add(asset)
-            if r["sop_reference"]:
-                add("SOP", tag, tag, r["sop_reference"], 0.96 if ids else 0.55)
     for r in db.execute("SELECT * FROM assets WHERE site_id=:p0", (site,)):
         if r["asset_id"] in assets or (ids or words) & terms(
             r["asset_id"] + " " + r["name"]
@@ -83,17 +82,36 @@ def retrieve(db, site, question):
                 r["status"] + " · " + body,
                 0.9 if ids else 0.62,
             )
-    for r in db.execute(
-        "SELECT c.*,s.asset_id,s.title FROM document_sources s JOIN document_chunks c ON c.document_id=s.document_id WHERE s.site_id=:p0 ORDER BY s.created_at DESC LIMIT 500",
-        (site,),
-    ):
-        tokens = terms(r["title"] + " " + r["excerpt"])
-        if r["asset_id"] in assets or (ids or words) & tokens:
+    revisions = sorted(
+        sop_list(db, site, approved_only=True),
+        key=lambda row: (
+            str(row["effective_from"] or row["approved_at"]),
+            row["record_id"],
+        ),
+        reverse=True,
+    )
+    seen_docs = set()
+    for r in revisions:
+        if r["document_id"] in seen_docs or not r.get("evidence_text"):
+            continue
+        seen_docs.add(r["document_id"])
+        evidence_text = r["evidence_text"]
+        tokens = terms(r["title"] + " " + evidence_text)
+        raw_tags, raw_assets = r["tag_names"], r["equipment_ids"]
+        doc_tags = set(json.loads(raw_tags) if isinstance(raw_tags, str) else raw_tags)
+        doc_assets = set(
+            json.loads(raw_assets) if isinstance(raw_assets, str) else raw_assets
+        )
+        if doc_assets & assets or doc_tags & tags or (ids or words) & tokens:
+            sections = [
+                line.strip() for line in evidence_text.splitlines() if line.strip()
+            ]
+            excerpt = max(sections, key=lambda line: len(terms(line) & words))
             add(
                 "SOP",
-                r["chunk_id"],
-                r["title"],
-                r["excerpt"],
+                r["record_id"],
+                f"{r['title']} ({r['document_id']} v{r['version']})",
+                excerpt,
                 min(1, 0.7 + 0.3 * len(words & tokens) / max(1, len(words))),
             )
     for r in db.execute(

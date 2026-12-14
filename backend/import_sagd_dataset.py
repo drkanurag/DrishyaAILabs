@@ -16,7 +16,7 @@ import json
 import sys
 
 from backend.app.config import settings
-from backend.core.database import get_conn, init_database
+from backend.core.database import current_site, get_conn, init_database
 from backend.services.sagd_import import import_workbook
 
 
@@ -50,22 +50,26 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     init_database()
-    with get_conn() as db:
-        site = db.execute(
-            "SELECT site_id FROM sites WHERE site_id=:p0", (args.site_id,)
-        ).fetchone()
-        if site is None:
-            print(f"error: site {args.site_id!r} does not exist", file=sys.stderr)
-            return 2
-        result = import_workbook(
-            db,
-            path,
-            args.site_id,
-            actor="cli",
-            version=args.version,
-            replace=args.replace,
-            dry_run=args.dry_run,
-        )
+    token = current_site.set(args.site_id)
+    try:
+        with get_conn() as db:
+            site = db.execute(
+                "SELECT site_id FROM sites WHERE site_id=:p0", (args.site_id,)
+            ).fetchone()
+            if site is None:
+                print(f"error: site {args.site_id!r} does not exist", file=sys.stderr)
+                return 2
+            result = import_workbook(
+                db,
+                path,
+                args.site_id,
+                actor="cli",
+                version=args.version,
+                replace=args.replace,
+                dry_run=args.dry_run,
+            )
+    finally:
+        current_site.reset(token)
     print(json.dumps(result, indent=2, default=str))
     return 0
 

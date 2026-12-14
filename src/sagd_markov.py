@@ -58,49 +58,69 @@ def _matrix_power_df(probs: pd.DataFrame, steps: int) -> pd.DataFrame:
     return pd.DataFrame(mat, index=probs.index, columns=probs.columns)
 
 
-def _evaluate_markov_sequence(seq: pd.Series, probs: pd.DataFrame) -> dict[str, Any]:
-    """Evaluate 1-step argmax accuracy overall, Top-2 accuracy, and type-switch-only accuracy."""
-    arr = seq.to_numpy()
-    curr = arr[:-1]
-    nxt = arr[1:]
+def _chronological_holdout(df: pd.DataFrame):
+    """Split timestamp groups before fitting; mixed ties break adjacency."""
+    groups = []
+    for at, block in df.groupby("Date Timestamp", sort=True):
+        types = block["Naming"].dropna().unique()
+        groups.append(
+            (at, types[0] if len(types) == 1 and types[0] in STATES else None)
+        )
+    split = len(groups) * 4 // 5
+    train, holdout = groups[:split], groups[split:]
 
-    # Top-1 and Top-2 predictions given current state
-    top1_map = probs.idxmax(axis=1).to_dict()
-    top2_map = {
-        state: probs.loc[state].sort_values(ascending=False).index[:2].tolist()
-        for state in probs.index
+    def pairs(seq):
+        return [
+            (a, b)
+            for (_, a), (_, b) in zip(seq, seq[1:])
+            if a is not None and b is not None
+        ]
+
+    counts = pd.DataFrame(0, index=STATES, columns=STATES, dtype=int)
+    train_pairs, test_pairs = pairs(train), pairs(holdout)
+    for a, b in train_pairs:
+        counts.loc[a, b] += 1
+    freq = counts.sum(axis=0)
+    fallback = (
+        freq / freq.sum() if freq.sum() else pd.Series(1 / len(STATES), index=STATES)
+    )
+    probs = counts.div(counts.sum(axis=1).replace(0, np.nan), axis=0).fillna(fallback)
+    top = {
+        state: probs.loc[state]
+        .sort_values(ascending=False, kind="stable")
+        .index.tolist()
+        for state in STATES
     }
+    switches = [(a, b) for a, b in test_pairs if a != b]
+    targets = {a: next(b for b in top[a] if b != a) for a in STATES}
+    baseline = str(freq.idxmax()) if freq.sum() else None
 
-    # Conditional non-self argmax (when alarm type actually changes)
-    switch_pred_map = {}
-    for state in probs.index:
-        row = probs.loc[state].drop(index=state)
-        switch_pred_map[state] = str(row.idxmax())
+    def rate(values):
+        return sum(values) / len(values) if values else None
 
-    pred_top1 = np.array([top1_map[s] for s in curr])
-    top1_acc = float(np.mean(pred_top1 == nxt))
-    top2_acc = float(np.mean([n in top2_map[c] for c, n in zip(curr, nxt)]))
-
-    switch_mask = curr != nxt
-    switch_rate = float(np.mean(switch_mask))
-    if switch_mask.any():
-        curr_sw = curr[switch_mask]
-        nxt_sw = nxt[switch_mask]
-        pred_sw = np.array([switch_pred_map[s] for s in curr_sw])
-        switch_top1_acc = float(np.mean(pred_sw == nxt_sw))
-    else:
-        switch_top1_acc = 0.0
-
-    return {
-        "transitions_evaluated": int(len(curr)),
-        "persistence_rate": float(1.0 - switch_rate),
-        "switch_rate": switch_rate,
-        "overall_top1_accuracy": top1_acc,
-        "overall_top2_accuracy": top2_acc,
-        "switch_only_top1_accuracy": switch_top1_acc,
-        "switch_only_random_baseline": 0.25,
-        "switch_prediction_targets": switch_pred_map,
-    }
+    return (
+        counts,
+        probs,
+        {
+            "method": "Chronological group holdout; no wraparound or inferred tie order.",
+            "train_end": str(train[-1][0]) if train else None,
+            "holdout_start": str(holdout[0][0]) if holdout else None,
+            "train_pairs": len(train_pairs),
+            "transitions_evaluated": len(test_pairs),
+            "mixed_or_unknown_timestamp_groups": sum(v is None for _, v in groups),
+            "persistence_rate": rate([a == b for a, b in test_pairs]),
+            "frequency_baseline_state": baseline,
+            "frequency_baseline_accuracy": rate([b == baseline for _, b in test_pairs])
+            if baseline
+            else None,
+            "switch_rate": rate([a != b for a, b in test_pairs]),
+            "overall_top1_accuracy": rate([top[a][0] == b for a, b in test_pairs]),
+            "overall_top2_accuracy": rate([b in top[a][:2] for a, b in test_pairs]),
+            "switch_only_top1_accuracy": rate([targets[a] == b for a, b in switches]),
+            "switch_only_random_baseline": 0.25,
+            "switch_prediction_targets": targets,
+        },
+    )
 
 
 def _worked_operator_examples(
@@ -208,7 +228,7 @@ def _plot_markov_charts(
 
     sns.heatmap(p_chrono * 100, annot=True, fmt=".1f", cmap="YlGnBu", cbar=False, ax=axes[0, 1])
     axes[0, 1].set_title(
-        f"Chronological Timestamp-Ordered Matrix (%)\n(True Time Order; Self-Loops {np.diag(p_chrono).min()*100:.1f}%-{np.diag(p_chrono).max()*100:.1f}%)",
+        f"Chronological Timestamp-Ordered Matrix (%)\n(Training Timestamp Groups; Self-Loops {np.diag(p_chrono).min()*100:.1f}%-{np.diag(p_chrono).max()*100:.1f}%)",
         fontweight="bold",
     )
     axes[0, 1].set_ylabel("Current Alarm Type")
@@ -225,7 +245,7 @@ def _plot_markov_charts(
     _draw_state_diagram(
         axes[1, 1],
         p_chrono,
-        "State-Transition Network (Chronological, Edges >= 5.5%)\nTakeaway: Level acts as the plant hub when alarm types switch",
+        "State-Transition Network (Chronological, Edges >= 5.5%)",
     )
     fig.tight_layout(pad=2.0)
     charts.append(_save_fig(fig, charts_dir / "12_markov_transitions_and_network.png"))
@@ -255,7 +275,7 @@ def _plot_markov_charts(
 
     comp = pd.DataFrame({"Steady State (pi)": pi_chrono * 100, "Empirical Share": empirical_shares * 100})
     comp.plot(kind="bar", ax=ax2, color=["#0F766E", "#475569"])
-    ax2.set_title("Steady-State vs Empirical Shares\nTakeaway: Stationary distribution matches plant mix", fontweight="bold")
+    ax2.set_title("Steady-State vs Empirical Shares", fontweight="bold")
     ax2.set_ylabel("Share (%)")
     ax2.tick_params(axis="x", rotation=20)
 
@@ -263,22 +283,22 @@ def _plot_markov_charts(
         {
             "Metric": ["Overall Top-1\n(All Events)", "Overall Top-2\n(All Events)", "Switch-Only Top-1\n(Type Changes)", "Random Switch\nBaseline"],
             "Full Plant": [
-                eval_chrono["overall_top1_accuracy"] * 100,
-                eval_chrono["overall_top2_accuracy"] * 100,
-                eval_chrono["switch_only_top1_accuracy"] * 100,
+                (eval_chrono["overall_top1_accuracy"] if eval_chrono["overall_top1_accuracy"] is not None else np.nan) * 100,
+                (eval_chrono["overall_top2_accuracy"] if eval_chrono["overall_top2_accuracy"] is not None else np.nan) * 100,
+                (eval_chrono["switch_only_top1_accuracy"] if eval_chrono["switch_only_top1_accuracy"] is not None else np.nan) * 100,
                 25.0,
             ],
             "Evaporator": [
-                eval_evap["overall_top1_accuracy"] * 100,
-                eval_evap["overall_top2_accuracy"] * 100,
-                eval_evap["switch_only_top1_accuracy"] * 100,
+                (eval_evap["overall_top1_accuracy"] if eval_evap["overall_top1_accuracy"] is not None else np.nan) * 100,
+                (eval_evap["overall_top2_accuracy"] if eval_evap["overall_top2_accuracy"] is not None else np.nan) * 100,
+                (eval_evap["switch_only_top1_accuracy"] if eval_evap["switch_only_top1_accuracy"] is not None else np.nan) * 100,
                 25.0,
             ],
         }
     ).set_index("Metric")
     acc_df.plot(kind="bar", ax=ax3, color=["#2563EB", "#0F766E"])
     ax3.set_title(
-        f"Markov Prediction Accuracy\nTakeaway: Switches hit {eval_chrono['switch_only_top1_accuracy']*100:.1f}% / {eval_evap['switch_only_top1_accuracy']*100:.1f}% vs 25% random",
+        "Chronological Holdout Prediction Accuracy",
         fontweight="bold",
     )
     ax3.set_ylabel("Accuracy (%)")
@@ -297,16 +317,24 @@ def run_markov_analysis(
 ) -> dict[str, Any]:
     """Run Task 3 Markov chain analysis on published, chronological, and Evaporator sequences."""
     # Reconcile workbook published matrix (sheet order with wrap-around)
-    rebuilt_sheet_counts, rebuilt_sheet_probs = _build_transition_matrices(viz_df["Naming"], wrap_around=True)
-    matches_workbook_counts = bool((rebuilt_sheet_counts.loc[STATES, STATES] == workbook_counts.loc[STATES, STATES]).all().all())
+    rebuilt_sheet_counts, rebuilt_sheet_probs = _build_transition_matrices(
+        viz_df["Naming"], wrap_around=True
+    )
+    matches_workbook_counts = bool(
+        (
+            rebuilt_sheet_counts.loc[STATES, STATES]
+            == workbook_counts.loc[STATES, STATES]
+        )
+        .all()
+        .all()
+    )
 
-    # True chronological order (all events)
-    viz_chrono = viz_df.sort_values(["Date Timestamp", "Sheet_Order"], kind="mergesort").reset_index(drop=True)
-    chrono_counts, chrono_probs = _build_transition_matrices(viz_chrono["Naming"], wrap_around=False)
-
-    # True chronological order (Evaporator groups only)
-    evap_chrono = viz_chrono[viz_chrono["Is_Evaporator"]].reset_index(drop=True)
-    evap_counts, evap_probs = _build_transition_matrices(evap_chrono["Naming"], wrap_around=False)
+    chrono_counts, chrono_probs, eval_chrono = _chronological_holdout(viz_df)
+    evap_chrono = viz_df[viz_df["Is_Evaporator"]]
+    evap_counts, evap_probs, eval_evap = _chronological_holdout(evap_chrono)
+    keys = ["Date Timestamp", "TagName", "Severity", "Grouping of Alarms", "Naming"]
+    repeated = viz_df.duplicated(keys)
+    _, _, eval_dedup = _chronological_holdout(viz_df.loc[~repeated])
 
     # Steady-state & multi-step matrices
     pi_pub = _steady_state(workbook_probs.loc[STATES, STATES])
@@ -321,10 +349,6 @@ def run_markov_analysis(
     p2_chrono = _matrix_power_df(chrono_probs, 2)
     p3_chrono = _matrix_power_df(chrono_probs, 3)
 
-    eval_sheet = _evaluate_markov_sequence(viz_df["Naming"], workbook_probs.loc[STATES, STATES])
-    eval_chrono = _evaluate_markov_sequence(viz_chrono["Naming"], chrono_probs)
-    eval_evap = _evaluate_markov_sequence(evap_chrono["Naming"], evap_probs)
-
     charts = _plot_markov_charts(
         p_pub=workbook_probs.loc[STATES, STATES],
         p_chrono=chrono_probs,
@@ -338,20 +362,33 @@ def run_markov_analysis(
 
     return {
         "reconciliation": {
-            "viz_sheet_is_chronological": bool(viz_df["Date Timestamp"].is_monotonic_increasing),
+            "viz_sheet_is_chronological": bool(
+                viz_df["Date Timestamp"].is_monotonic_increasing
+            ),
             "published_matches_sheet_order_wraparound": matches_workbook_counts,
             "note": (
-                "The workbook's published Markov matrix reflects sheet row order with wrap-around (85,397 pairs). "
-                "Sorting Data for Visualization chronologically reduces self-loop persistence by ~4-7 percentage points."
+                "Published workbook and reconstructed sheet-order counts are descriptive. "
+                "Predictive metrics use strict chronological holdout without wraparound."
             ),
         },
         "published_workbook_matrix": {
             "counts": workbook_counts.loc[STATES, STATES].to_dict(orient="index"),
-            "probabilities": workbook_probs.loc[STATES, STATES].round(6).to_dict(orient="index"),
+            "probabilities": workbook_probs.loc[STATES, STATES]
+            .round(6)
+            .to_dict(orient="index"),
             "steady_state": pi_pub.round(6).to_dict(),
             "p2": p2_pub.round(6).to_dict(orient="index"),
             "p3": p3_pub.round(6).to_dict(orient="index"),
-            "evaluation": eval_sheet,
+            "evaluation": None,
+        },
+        "sheet_order_reconstruction": {
+            "counts": rebuilt_sheet_counts.to_dict(orient="index"),
+            "probabilities": rebuilt_sheet_probs.round(6).to_dict(orient="index"),
+            "wraparound_used_for_reconciliation_only": True,
+        },
+        "duplicate_sensitivity": {
+            "exact_repeated_rows": int(repeated.sum()),
+            "holdout_without_exact_repeats": eval_dedup,
         },
         "chronological_full_plant": {
             "counts": chrono_counts.to_dict(orient="index"),
@@ -361,7 +398,9 @@ def run_markov_analysis(
             "p2": p2_chrono.round(6).to_dict(orient="index"),
             "p3": p3_chrono.round(6).to_dict(orient="index"),
             "evaluation": eval_chrono,
-            "worked_operator_examples": _worked_operator_examples(chrono_probs, p2_chrono, p3_chrono),
+            "worked_operator_examples": _worked_operator_examples(
+                chrono_probs, p2_chrono, p3_chrono
+            ),
         },
         "chronological_evaporator_only": {
             "counts": evap_counts.to_dict(orient="index"),

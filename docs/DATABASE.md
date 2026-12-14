@@ -61,3 +61,20 @@ Indexes cover time, tag and asset searches within a site, incident status, repla
 6. Rehearse a second start and restore test. Only then schedule a separate deployment. For rollback, stop writers, restore the verified snapshot to a fresh database and reconnect the previous application. Reconcile intervening events from source. There is no automatic destructive downgrade.
 
 Custom or partially upgraded databases, orphan references, large installations and historic multi-site records require independent reconciliation. The migration is not a generic cross-engine importer.
+
+### Runtime rollout
+
+For PostgreSQL production the web process refuses the schema-owner login and
+requires a migrated database and an inheriting, restricted `drishya_app` login.
+Run Alembic (or the Compose `migrate` service) with the maintenance login before
+starting the web process. Do not provide that credential to the web container.
+For an existing Compose volume, first run `docker compose run --rm migrate`,
+then provision a separate PostgreSQL LOGIN role with INHERIT and membership in
+`drishya_app`, using psql's `\\password` prompt or your secret manager. Set
+`DRISHYA_RUNTIME_DATABASE_URL` to its URL; URL-encode credential components.
+Do not grant ownership, CREATEROLE, SUPERUSER, or BYPASSRLS to the runtime login.
+No rollback should reintroduce the database owner's credentials into the app.
+
+Application queries bind the active site for each transaction, including pooled
+connections. The only unscoped directory reads are site metadata and the
+verified login's memberships; tenant data is not visible without a site.

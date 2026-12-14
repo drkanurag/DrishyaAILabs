@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core.database import current_site, get_conn
 from backend.core.security import get_current_actor, permission
 from backend.services import governance as G
-from backend.services.documents import citation_check, is_approved
-from backend.services.notifications import CATEGORIES, route as route_notifications
+from backend.services.documents import evidence_citation_check
+from backend.services.notifications import CATEGORIES
+from backend.services.notifications import route as route_notifications
 from backend.services.shelving import validate_duration
 
 router = APIRouter(prefix="/api/v1", tags=["governance"])
@@ -120,6 +121,7 @@ class SopIn(BaseModel):
     equipment_ids: list[str] = Field(default_factory=list)
     tag_names: list[str] = Field(default_factory=list)
     storage_ref: str | None = None
+    evidence_text: str | None = Field(default=None, min_length=12, max_length=200_000)
     notes: str | None = None
 
 
@@ -127,14 +129,20 @@ class SopIn(BaseModel):
 def create_sop(body: SopIn, actor=Depends(permission("write:all"))):
     site = current_site.get()
     with get_conn() as conn:
-        return G.sop_create(conn, site, actor, body.model_dump())
+        try:
+            return G.sop_create(conn, site, actor, body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/sop-documents/{record_id}/approve")
 def approve_sop(record_id: str, actor=Depends(permission("audit"))):
     site = current_site.get()
     with get_conn() as conn:
-        return G.sop_approve(conn, site, actor, record_id)
+        try:
+            return G.sop_approve(conn, site, actor, record_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/sop-documents")
@@ -143,6 +151,8 @@ def list_sops(actor=Depends(get_current_actor), approved_only: bool = Query(Fals
     with get_conn() as conn:
         rows = G.sop_list(conn, site, approved_only=approved_only)
         for r in rows:
+            r.pop("storage_ref", None)
+            r.pop("evidence_text", None)
             r["equipment_ids"] = (
                 json.loads(r["equipment_ids"])
                 if isinstance(r["equipment_ids"], str)
@@ -166,19 +176,20 @@ def citation_check_endpoint(body: CitationCheckIn, actor=Depends(get_current_act
     site = actor["site_id"]
     with get_conn() as conn:
         rows = G.sop_list(conn, site, approved_only=True)
-        for r in rows:
-            r["equipment_ids"] = (
-                json.loads(r["equipment_ids"])
-                if isinstance(r["equipment_ids"], str)
-                else r["equipment_ids"]
-            )
-            r["tag_names"] = (
-                json.loads(r["tag_names"])
-                if isinstance(r["tag_names"], str)
-                else r["tag_names"]
-            )
-        approved = [r for r in rows if is_approved(r)]
-        return citation_check(body.answer, body.citations, approved)
+        return evidence_citation_check(body.answer, body.citations, rows)
+
+
+@router.get("/sop-documents/{record_id}/evidence")
+def sop_evidence(record_id: str, actor=Depends(get_current_actor)):
+    with get_conn() as conn:
+        rows = G.sop_list(conn, actor["site_id"], approved_only=True)
+        for row in rows:
+            if row["record_id"] == record_id and row.get("evidence_text"):
+                return {
+                    key: row[key]
+                    for key in ("record_id", "document_id", "version", "evidence_text")
+                }
+    raise HTTPException(404, "approved SOP revision not found")
 
 
 class ShelvingIn(BaseModel):
@@ -231,7 +242,10 @@ def list_shelvings(actor=Depends(get_current_actor), status: str | None = Query(
 def approve_shelving(shelving_id: str, actor=Depends(permission("audit"))):
     site = current_site.get()
     with get_conn() as conn:
-        return G.shelving_approve(conn, site, actor, shelving_id)
+        try:
+            return G.shelving_approve(conn, site, actor, shelving_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/shelvings/{shelving_id}/revoke")
@@ -240,7 +254,10 @@ def revoke_shelving(
 ):
     site = current_site.get()
     with get_conn() as conn:
-        return G.shelving_revoke(conn, site, actor, shelving_id, reason)
+        try:
+            return G.shelving_revoke(conn, site, actor, shelving_id, reason)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/shelvings/expire")
@@ -337,8 +354,8 @@ def list_notification_routes(actor=Depends(get_current_actor)):
 
 class EnqueueIn(BaseModel):
     category: str
-    entity_id: str
-    recipient: str
+    entity_id: str = Field(min_length=1, max_length=60)
+    recipient: str = Field(min_length=1, max_length=128)
     route_id: str | None = None
 
 
@@ -348,6 +365,22 @@ def enqueue_notification(body: EnqueueIn, actor=Depends(permission("write:all"))
         raise HTTPException(422, "unknown category")
     site = current_site.get()
     with get_conn() as conn:
+        member = conn.execute(
+            """SELECT 1 FROM users u JOIN memberships m ON m.user_id=u.user_id
+               WHERE m.site_id=:p0 AND u.username=:p1 AND u.is_active=TRUE""",
+            (site, body.recipient),
+        ).fetchone()
+        if not member:
+            raise HTTPException(422, "recipient is not an active site member")
+        if (
+            body.route_id
+            and not conn.execute(
+                """SELECT 1 FROM notification_routes WHERE site_id=:p0 AND route_id=:p1
+               AND category=:p2 AND active=TRUE""",
+                (site, body.route_id, body.category),
+            ).fetchone()
+        ):
+            raise HTTPException(422, "route is not active for this site and category")
         return G.notification_enqueue(
             conn, site, body.category, body.entity_id, body.recipient, body.route_id
         )
@@ -373,62 +406,76 @@ def test_routing(body: dict[str, Any], actor=Depends(get_current_actor)):
 
 
 class ConnectorIn(BaseModel):
-    connector_id: str | None = None
-    kind: str
-    name: str
+    model_config = ConfigDict(extra="forbid")
+    connector_id: str | None = Field(default=None, max_length=64)
+    kind: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
     config: dict[str, Any] = Field(default_factory=dict)
-    read_only: bool = True
+    read_only: Literal[True] = True
     enabled: bool = False
 
 
 @router.post("/connectors")
 def upsert_connector(body: ConnectorIn, actor=Depends(permission("write:all"))):
-    site = current_site.get()
-    with get_conn() as conn:
-        return G.connector_upsert(conn, site, actor, body.model_dump())
+    try:
+        with get_conn() as conn:
+            return G.connector_upsert(conn, actor["site_id"], actor, body.model_dump())
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/connectors")
 def list_connectors(actor=Depends(get_current_actor)):
-    site = actor["site_id"]
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM connector_configs WHERE site_id=:p0 ORDER BY created_at DESC",
-            (site,),
+            """SELECT connector_id,site_id,kind,name,read_only,enabled,created_by,
+                      created_at,last_checked_at
+               FROM connector_configs WHERE site_id=:p0 ORDER BY created_at DESC""",
+            (actor["site_id"],),
         ).fetchall()
-        out = []
-        for r in rows:
-            d = dict(r)
-            if isinstance(d.get("config"), str):
-                d["config"] = json.loads(d["config"])
-            if isinstance(d.get("last_health"), str):
-                d["last_health"] = json.loads(d["last_health"])
-            out.append(d)
-        return {"items": out}
+        return {
+            "items": [
+                {
+                    **dict(row),
+                    "config": {},
+                    "last_health": {"ok": False, "status": "UNVERIFIED"},
+                }
+                for row in rows
+            ]
+        }
 
 
 @router.post("/connectors/{connector_id}/health")
-def connector_health(
-    connector_id: str, health: dict[str, Any], actor=Depends(permission("write:all"))
-):
-    site = current_site.get()
-    with get_conn() as conn:
-        G.connector_health_update(conn, site, connector_id, health)
-    return {"status": "updated"}
+def connector_health(connector_id: str, actor=Depends(permission("write:all"))):
+    try:
+        with get_conn() as conn:
+            return G.connector_health_update(conn, actor["site_id"], connector_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 class CorrelationReviewIn(BaseModel):
-    window_start: str
-    window_end: str
-    event_ids: list[str] = Field(default_factory=list)
-    notes: str | None = None
-    hypotheses: dict[str, Any] = Field(default_factory=dict)
+    model_config = ConfigDict(extra="forbid")
+    window_start: str = Field(max_length=64)
+    window_end: str = Field(max_length=64)
+    event_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        min_length=1, max_length=250
+    )
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 @router.post("/correlation-reviews")
 def create_correlation_review(
     body: CorrelationReviewIn, actor=Depends(permission("audit"))
 ):
-    site = current_site.get()
-    with get_conn() as conn:
-        return G.correlation_review_create(conn, site, actor, body.model_dump())
+    try:
+        with get_conn() as conn:
+            return G.correlation_review_create(
+                conn, actor["site_id"], actor, body.model_dump()
+            )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

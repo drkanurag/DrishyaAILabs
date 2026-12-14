@@ -256,11 +256,21 @@ jobs:
           node-version: "24"
       - name: Create disposable simulation secrets
         run: |
-          for key in AUTH_SECRET POSTGRES_PASSWORD DRISHYA_DEMO_PASSWORD; do
+          for key in AUTH_SECRET POSTGRES_PASSWORD DRISHYA_DEMO_PASSWORD DRISHYA_RUNTIME_PASSWORD; do
             value="$(openssl rand -hex 32)"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
+            if [ "$key" = DRISHYA_RUNTIME_PASSWORD ]; then
+              printf '%s=%s%s%s\n' DRISHYA_RUNTIME_DATABASE_URL 'postgresql+psycopg://drishya_web:' "$value" '@postgres:5432/drishya' >> "$GITHUB_ENV"
+            fi
           done
+      - name: Provision a restricted simulation login
+        run: |
+          docker compose up -d --wait postgres
+          docker compose run --rm migrate
+          docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -v runtime_password="$DRISHYA_RUNTIME_PASSWORD" -U drishya -d drishya <<'SQL'
+          CREATE ROLE drishya_web LOGIN PASSWORD :'runtime_password' IN ROLE drishya_app;
+          SQL
       - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 180
       - run: docker compose exec -T redis redis-cli ping | grep PONG
       - run: docker compose exec -T postgres psql -U drishya -d drishya -Atc 'SELECT count(*) FROM alarm_events' | grep -E '^[1-9]'
@@ -273,7 +283,7 @@ jobs:
           docker compose exec -T postgres createdb -U drishya upgrade_test
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U drishya -d upgrade_test < database/migrations/001_initial_schema.sql
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U drishya -d upgrade_test < database/seeds/001_demo_plant.sql
-          docker compose exec -T backend python - < tests/check_legacy_postgres.py
+          docker compose run --rm -T migrate python - < tests/check_legacy_postgres.py
       - name: Browser workflows and screenshots
         working-directory: frontend
         run: |
@@ -291,7 +301,7 @@ jobs:
           if-no-files-found: ignore
       - name: Check authenticated SSE replay after disconnection
         if: success() || failure()
-        run: docker compose exec -T backend python - < tests/check_stream.py
+        run: docker compose exec -T -e DRISHYA_DEMO_PASSWORD backend python - < tests/check_stream.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

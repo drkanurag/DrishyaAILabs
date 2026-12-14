@@ -16,24 +16,20 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import dynamic from "next/dynamic";
 import { staggerContainer } from "@/animations/variants";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
-import { api, site, hours, role, environment } from "@/services/api";
-import { ageLabel, shiftName, sortAttention, unresolved_unack } from "@/lib/operator";
+import {
+  api,
+  site,
+  hours,
+  role,
+  environment,
+  type UnresolvedAlarmPage,
+} from "@/services/api";
+import { ageLabel, shiftName } from "@/lib/operator";
 import type { AlarmEvent, BadActor, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -43,13 +39,30 @@ const PRIORITY_COLORS: Record<string, string> = {
   LOW: "#18D7CB",
 };
 
+const TimelineChart = dynamic(
+  () => import("./overview-charts").then((m) => m.TimelineChart),
+  { loading: () => <SkeletonCard height="h-60" /> },
+);
+const PriorityChart = dynamic(
+  () => import("./overview-charts").then((m) => m.PriorityChart),
+  { loading: () => <SkeletonCard height="h-44" /> },
+);
+
 export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
-    const [badActors, setBadActors] = useState<BadActor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [badActors, setBadActors] = useState<BadActor[]>([]);
+  const [queue, setQueue] = useState<UnresolvedAlarmPage | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [recent, setRecent] = useState<AlarmEvent[] | null>(null);
+  const [overviewError, setOverviewError] = useState(false);
+  const [queueError, setQueueError] = useState(false);
+  const [actorError, setActorError] = useState(false);
+  const [recentError, setRecentError] = useState(false);
+  const [ackError, setAckError] = useState(false);
+  const [ackBusy, setAckBusy] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const [simulating, setSimulating] = useState(false);
-  const [sort, setSort] = useState<"priority" | "oldest">("priority");
   const [pendingAck, setPendingAck] = useState<string | null>(null);
   const [showAnalytics, setShowAnalytics] = useState(role !== "operator");
   const [onboarding, setOnboarding] = useState(false);
@@ -62,33 +75,79 @@ export default function OverviewPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const loadData = useCallback(async () => {
-    try {
-      const [ov, ev, ba] = await Promise.all([
-        api.getOverview(site, hours),
-        ,
-        api.getBadActors(site, hours),
-      ]);
-      setOverview(ov);
-      setEvents(ev.items);
-      setBadActors(ba.bad_actors);
-    } catch (err) {
-      console.error("Failed to load overview:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadData = useCallback(() => setRefresh((v) => v + 1), []);
+  useEffect(() => {
+    let current = true;
+    void api.getOverview(site, hours).then(
+      (value) => {
+        if (current) {
+          setOverview(value);
+          setOverviewError(false);
+        }
+      },
+      () => {
+        if (current) setOverviewError(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [refresh]);
 
   useEffect(() => {
-    loadData();
-    const refresh = () => {
-      void loadData();
+    let current = true;
+    void api.getUnresolvedAlarms(site, offset).then(
+      (value) => {
+        if (current) {
+          setQueue(value);
+          setQueueError(false);
+        }
+      },
+      () => {
+        if (current) setQueueError(true);
+      },
+    );
+    return () => {
+      current = false;
     };
-    window.addEventListener("alarm-update", refresh);
-    const timer = setInterval(refresh, 60000);
+  }, [refresh, offset]);
+
+  useEffect(() => {
+    if (!showAnalytics) return;
+    let current = true;
+    void api.getBadActors(site, hours).then(
+      (value) => {
+        if (current) {
+          setBadActors(value.bad_actors);
+          setActorError(false);
+        }
+      },
+      () => {
+        if (current) setActorError(true);
+      },
+    );
+    void api.getEvents({ site_id: site, limit: 3 }).then(
+      (value) => {
+        if (current) {
+          setRecent(value.items);
+          setRecentError(false);
+        }
+      },
+      () => {
+        if (current) setRecentError(true);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [refresh, showAnalytics]);
+
+  useEffect(() => {
+    window.addEventListener("alarm-update", loadData);
+    const timer = setInterval(loadData, 60000);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("alarm-update", refresh);
+      window.removeEventListener("alarm-update", loadData);
     };
   }, [loadData]);
 
@@ -96,41 +155,28 @@ export default function OverviewPage() {
     setSimulating(true);
     try {
       await api.simulateEvent(site, "PI-204A", 2);
-      await loadData();
+      loadData();
     } finally {
       setSimulating(false);
     }
   };
 
   const handleAcknowledge = async (id: string) => {
-    await api.acknowledgeAlarm(id);
-    await loadData();
+    if (ackBusy) return;
+    setAckBusy(true);
+    setAckError(false);
+    try {
+      await api.acknowledgeAlarm(id);
+      setPendingAck(null);
+      loadData();
+    } catch {
+      setAckError(true);
+    } finally {
+      setAckBusy(false);
+    }
   };
 
-  if (!loading && !overview)
-    return (
-      <p role="alert">
-        Overview unavailable. <button onClick={loadData}>Retry</button>
-      </p>
-    );
-  if (loading || !overview) {
-    return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <SkeletonCard height="h-80 lg:col-span-2" />
-          <SkeletonCard height="h-80" />
-        </div>
-      </div>
-    );
-  }
-
-  const pieData = Object.entries(overview.priority_distribution).map(
+  const pieData = Object.entries(overview?.priority_distribution ?? {}).map(
     ([name, val]) => ({
       name,
       value: val.count,
@@ -140,10 +186,8 @@ export default function OverviewPage() {
   );
 
   const topActor = badActors.find((a) => a.occurrences > 1);
-  const repeats = new Map(
-    badActors.map((actor) => [actor.tag_name, actor.occurrences]),
-  );
-  const attention = sortAttention(unresolved_unack(events, hours), sort);
+  const visibleQueue = queue?.offset === offset ? queue : null;
+  const attention = visibleQueue?.items ?? [];
 
   return (
     <div className="space-y-6">
@@ -156,13 +200,15 @@ export default function OverviewPage() {
             </h1>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[rgba(34,201,138,0.14)] text-[#22C98A] border border-[rgba(34,201,138,0.3)]">
               <span className="w-1.5 h-1.5 rounded-full bg-[#22C98A]" />
-              Backend Connected ({overview.environment})
+              {environment || "Environment unavailable"}
             </span>
           </div>
           <p className="text-sm text-[var(--text-secondary)] mt-1 break-words">
             {clock ? shiftName(clock) : "Shift not known yet"} ·{" "}
             {clock ? clock.toLocaleString() : ""} · Last data update:{" "}
-            {new Date(overview.last_updated).toLocaleTimeString()}
+            {overview && !overviewError
+              ? new Date(overview.last_updated).toLocaleTimeString()
+              : "Unavailable"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -189,44 +235,39 @@ export default function OverviewPage() {
       <AnimatedCard glow>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-semibold flex items-center gap-2">
+            <h2
+              id="attention-heading"
+              className="text-base font-semibold flex items-center gap-2"
+            >
               <ShieldAlert className="w-4 h-4 text-[#F05D70]" /> Needs Your
               Attention
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Active alarms that no one has acknowledged. Priority comes from
-              the plant configuration.
+              Unresolved alarms, including acknowledged alarms that remain
+              active. Priority comes from the plant configuration.
             </p>
           </div>
-          <label className="text-xs flex items-center gap-2">
-            Sort
-            <select
-              aria-label="Sort alarms needing attention"
-              className="field"
-              value={sort}
-              onChange={(event) =>
-                setSort(event.target.value === "oldest" ? "oldest" : "priority")
-              }
-            >
-              <option value="priority">Priority first</option>
-              <option value="oldest">Waiting longest</option>
-            </select>
-          </label>
         </div>
-        {attention.length === 0 ? (
+        {queueError ? (
+          <p role="alert">
+            Alarm queue unavailable. <button onClick={loadData}>Retry</button>
+          </p>
+        ) : !visibleQueue ? (
+          <p role="status" className="mt-3">
+            Loading alarm queue…
+          </p>
+        ) : attention.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)] mt-3">
-            No active alarm is waiting for acknowledgement in the selected{" "}
-            {hours}h window. Open the Alarm Centre to review acknowledged or
-            cleared alarms.
+            No unresolved alarms on this page.
           </p>
         ) : (
           <ul className="mt-3 space-y-2">
-            {attention.slice(0, 6).map((event) => {
+            {attention.map((event) => {
               const priority = (event.priority || "MEDIUM").toUpperCase();
-              const count = repeats.get(event.tag_name) || 0;
+              const count = event.repeat_count;
               return (
                 <li
-                  key={event.event_id}
+                  key={event.alarm_id}
                   className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex flex-col gap-2 md:flex-row md:items-center md:justify-between"
                 >
                   <div className="min-w-0">
@@ -248,7 +289,7 @@ export default function OverviewPage() {
                       </span>
                       {count > 1 ? (
                         <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547]">
-                          Repeated {count} times in {hours}h
+                          {count} occurrences
                         </span>
                       ) : null}
                     </div>
@@ -256,8 +297,10 @@ export default function OverviewPage() {
                       {event.message}
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)] mt-1">
-                      Occurred {ageLabel(event.occurred_at)} · State ACTIVE ·
-                      Not acknowledged
+                      Occurred {ageLabel(event.occurred_at)} · {event.state} ·{" "}
+                      {event.acknowledged_at
+                        ? "Acknowledged"
+                        : "Not acknowledged"}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -267,19 +310,18 @@ export default function OverviewPage() {
                     >
                       Open detail
                     </a>
-                    {pendingAck === event.event_id ? (
+                    {event.acknowledged_at ? null : pendingAck ===
+                      event.alarm_id ? (
                       <button
-                        onClick={async () => {
-                          await handleAcknowledge(event.event_id);
-                          setPendingAck(null);
-                        }}
+                        disabled={ackBusy}
+                        onClick={() => handleAcknowledge(event.alarm_id)}
                         className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#F05D70] text-[#07111B] min-h-11"
                       >
                         Confirm acknowledge
                       </button>
                     ) : (
                       <button
-                        onClick={() => setPendingAck(event.event_id)}
+                        onClick={() => setPendingAck(event.alarm_id)}
                         className="px-3 py-2 rounded-lg text-xs font-semibold bg-[rgba(24,215,203,0.16)] text-[var(--primary)] border border-[rgba(24,215,203,0.35)] min-h-11"
                       >
                         Acknowledge
@@ -291,6 +333,33 @@ export default function OverviewPage() {
             })}
           </ul>
         )}
+        {ackError && (
+          <p role="alert">
+            Acknowledgement failed. Check the connection and try again.
+          </p>
+        )}
+        <nav aria-label="Alarm queue pages" className="flex gap-4 mt-3">
+          <button
+            disabled={offset === 0}
+            onClick={() => {
+              setQueueError(false);
+              setOffset(Math.max(0, offset - 8));
+            }}
+          >
+            Previous
+          </button>
+          <button
+            disabled={queueError || visibleQueue?.next_offset == null}
+            onClick={() => {
+              if (visibleQueue?.next_offset != null) {
+                setQueueError(false);
+                setOffset(visibleQueue.next_offset);
+              }
+            }}
+          >
+            Next
+          </button>
+        </nav>
         <p className="text-[11px] text-[var(--text-secondary)] mt-2">
           Acknowledge means a person has seen the alarm. It does not clear the
           alarm or close an incident.
@@ -357,7 +426,13 @@ export default function OverviewPage() {
         </button>
       </div>
 
-      {showAnalytics ? (
+      {showAnalytics && overviewError && (
+        <p role="alert">
+          Overview unavailable. <button onClick={loadData}>Retry</button>
+        </p>
+      )}
+      {showAnalytics && !overview && !overviewError && <SkeletonCard />}
+      {showAnalytics && overview && !overviewError ? (
         <>
           {/* KPI Cards */}
           <motion.div
@@ -449,79 +524,10 @@ export default function OverviewPage() {
                 </div>
               </div>
               <div className="h-60 w-full min-w-0 max-w-full">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                  <AreaChart data={overview.timeline}>
-                    <defs>
-                      <linearGradient id="gradHigh" x1="0" y1="0" x2="0" y2="1">
-                        <stop
-                          offset="5%"
-                          stopColor="#F05D70"
-                          stopOpacity={0.45}
-                        />
-                        <stop
-                          offset="95%"
-                          stopColor="#F05D70"
-                          stopOpacity={0}
-                        />
-                      </linearGradient>
-                      <linearGradient id="gradLow" x1="0" y1="0" x2="0" y2="1">
-                        <stop
-                          offset="5%"
-                          stopColor="#18D7CB"
-                          stopOpacity={0.4}
-                        />
-                        <stop
-                          offset="95%"
-                          stopColor="#18D7CB"
-                          stopOpacity={0}
-                        />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="rgba(150,190,210,0.08)"
-                    />
-                    <XAxis
-                      dataKey="time"
-                      tickFormatter={(v) =>
-                        new Date(v).toLocaleString(undefined, {
-                          day: "numeric",
-                          month: "short",
-                          hour: "2-digit",
-                        })
-                      }
-                      stroke="#91A5B8"
-                      fontSize={11}
-                    />
-                    <YAxis stroke="#91A5B8" fontSize={11} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#0D1B28",
-                        borderColor: "rgba(150,190,210,0.2)",
-                        borderRadius: 10,
-                        fontSize: 12,
-                      }}
-                    />
-                    <Area
-                      isAnimationActive={!reduceMotion}
-                      animationDuration={350}
-                      type="monotone"
-                      dataKey="total"
-                      stroke="#18D7CB"
-                      fill="url(#gradLow)"
-                      strokeWidth={2}
-                    />
-                    <Area
-                      isAnimationActive={!reduceMotion}
-                      animationDuration={350}
-                      type="monotone"
-                      dataKey="high"
-                      stroke="#F05D70"
-                      fill="url(#gradHigh)"
-                      strokeWidth={2}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <TimelineChart
+                  data={overview.timeline}
+                  reduceMotion={reduceMotion}
+                />
               </div>
             </AnimatedCard>
 
@@ -533,32 +539,7 @@ export default function OverviewPage() {
                 Share across {hours}h events
               </p>
               <div className="h-44">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      isAnimationActive={!reduceMotion}
-                      animationDuration={350}
-                      data={pieData}
-                      dataKey="value"
-                      nameKey="name"
-                      innerRadius={48}
-                      outerRadius={70}
-                      paddingAngle={3}
-                    >
-                      {pieData.map((entry) => (
-                        <Cell key={entry.name} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#0D1B28",
-                        borderColor: "rgba(150,190,210,0.2)",
-                        borderRadius: 10,
-                        fontSize: 12,
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
+                <PriorityChart pieData={pieData} reduceMotion={reduceMotion} />
               </div>
               <div className="space-y-1.5 mt-2">
                 {pieData.map((d) => (
@@ -624,7 +605,7 @@ export default function OverviewPage() {
                     Priority Alarm Queue
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Active, unacknowledged alarms awaiting acknowledgement
+                    Unresolved alarms on the current queue page
                   </p>
                 </div>
                 <Link
@@ -646,9 +627,9 @@ export default function OverviewPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border)]">
-                    {attention.slice(0, 6).map((ev) => (
+                    {(queueError ? [] : attention).map((ev) => (
                       <tr
-                        key={ev.event_id}
+                        key={ev.alarm_id}
                         className="hover:bg-[var(--surface-elevated)]/40"
                       >
                         <td className="py-2.5 pr-3">
@@ -688,7 +669,12 @@ export default function OverviewPage() {
                         <td className="py-2.5 text-right">
                           {ev.state === "ACTIVE" && !ev.acknowledged_at ? (
                             <button
-                              onClick={() => handleAcknowledge(ev.event_id)}
+                              onClick={() => {
+                                setPendingAck(ev.alarm_id);
+                                document
+                                  .getElementById("attention-heading")
+                                  ?.scrollIntoView({ block: "center" });
+                              }}
                               className="px-2.5 py-1 rounded bg-[rgba(24,215,203,0.12)] text-[var(--primary)] hover:bg-[rgba(24,215,203,0.22)] font-medium"
                             >
                               Acknowledge
@@ -724,9 +710,11 @@ export default function OverviewPage() {
                   </span>
                 </div>
                 <p className="text-sm leading-relaxed text-[var(--text-primary)]">
-                  {topActor
-                    ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of the selected period volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
-                    : "No repeated alarm clusters detected in the selected window."}
+                  {actorError
+                    ? "Repeated alarm analysis unavailable."
+                    : topActor
+                      ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of the selected period volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
+                      : "No repeated alarm clusters detected in the selected window."}
                 </p>
                 <div className="grid grid-cols-2 gap-2.5 mt-4 text-xs">
                   <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
@@ -759,23 +747,29 @@ export default function OverviewPage() {
               </Link>
             </AnimatedCard>
           </div>
-
-          {/* Recent Operational Events */}
-          <AnimatedCard>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-semibold flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent
-                Operational Events
-              </h2>
-              <Link
-                href="/replay"
-                className="text-xs text-[var(--primary)] hover:underline"
-              >
-                Open Incident Replay →
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {attention.slice(0, 3).map((ev) => (
+        </>
+      ) : null}
+      {showAnalytics && (
+        <AnimatedCard>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent
+              Operational Events
+            </h2>
+            <Link
+              href="/replay"
+              className="text-xs text-[var(--primary)] hover:underline"
+            >
+              Open Incident Replay →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {recentError && <p role="alert">Recent events unavailable.</p>}
+            {!recent && !recentError && (
+              <p role="status">Loading recent events…</p>
+            )}
+            {!recentError &&
+              recent?.map((ev) => (
                 <div
                   key={ev.event_id}
                   className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
@@ -793,10 +787,9 @@ export default function OverviewPage() {
                   </div>
                 </div>
               ))}
-            </div>
-          </AnimatedCard>
-        </>
-      ) : null}
+          </div>
+        </AnimatedCard>
+      )}
     </div>
   );
 }

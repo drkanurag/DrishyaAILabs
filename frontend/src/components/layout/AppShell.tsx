@@ -146,20 +146,20 @@ function Shell({
     const es = new EventSource(scoped("/api/v1/events/stream"), {
       withCredentials: true,
     });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const batchRefresh = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        setLastSync(new Date().toISOString());
+        window.dispatchEvent(new Event("alarm-update"));
+      }, 1500);
+    };
     es.addEventListener("connected", () => {
       setStream("Connected");
-      setLastSync(new Date().toISOString());
-      window.dispatchEvent(new Event("alarm-update"));
+      batchRefresh();
     });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    es.addEventListener("alarm_event", () => {
-      if (!timer)
-        timer = setTimeout(() => {
-          timer = undefined;
-          setLastSync(new Date().toISOString());
-          window.dispatchEvent(new Event("alarm-update"));
-        }, 1500);
-    });
+    es.addEventListener("alarm_event", batchRefresh);
     es.onerror = () => setStream("Reconnecting");
     const fail = (e: Event) => {
       const err = (e as CustomEvent<ApiError>).detail;
