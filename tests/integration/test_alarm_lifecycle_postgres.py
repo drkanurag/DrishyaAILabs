@@ -287,7 +287,7 @@ def test_timestamps_and_constraints_match_a_fresh_install():
     for name in ("activated_at", "cleared_at", "acknowledged_at"):
         assert columns[name] == "timestamp with time zone"
     assert constraint is not None
-    assert head == "0009_sagd_historical"
+    assert head == "0010_industrial_governance"
 
     # The database rejects a clearance that precedes its activation.
     tag = "PG-CONSTRAINT"

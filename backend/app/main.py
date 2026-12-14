@@ -13,11 +13,13 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.api.routes import (
     alarms,
+    analysis,
     assets,
     auth,
     datasets,
     events,
     feedback,
+    governance,
     historical,
     incidents,
     investigations,
@@ -317,5 +319,7 @@ for module in (
     workspace,
     historical,
     datasets,
+    analysis,
+    governance,
 ):
     app.include_router(module.router)
