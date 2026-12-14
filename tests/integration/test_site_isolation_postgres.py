@@ -478,6 +478,12 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
                 db.execute("SELECT COUNT(*) n FROM alarm_events").fetchone()["n"] == 0
             )
 
+    # Keep this shared PostgreSQL module's later queue-claim test independent
+    # from the automatic deliveries created above.
+    from backend.services.notifications import deliver_inbox_batch
+
+    deliver_inbox_batch(SITE)
+
 
 def test_concurrent_notification_enqueue_and_claim_are_atomic(app_engine):
     from concurrent.futures import ThreadPoolExecutor
