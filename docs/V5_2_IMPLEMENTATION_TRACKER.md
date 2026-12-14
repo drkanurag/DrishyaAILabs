@@ -141,7 +141,9 @@ approves and the service is available.
   an already-applied 0013 revision does not rerun automatically.
 - Verified queue/KPI/handovers share the same normalized open-instance source.
   The PDF's fixed three occurrences in 60 seconds and the configurable
-  operational 30-minute recurrence indicator are separate.
+  operational 30-minute recurrence indicator are separate. The live notification
+  trigger also counts by canonical alarm identity, so same-tag alarms on
+  different equipment do not combine to raise a recurrence notice.
 - Verified latest plant lookup wins, previous dashboard reads abort, and
   pagination resets on site or time-range changes.
 - Isolated encrypted restore on PostgreSQL 16.2 against the updated schema:

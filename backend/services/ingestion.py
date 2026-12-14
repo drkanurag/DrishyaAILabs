@@ -136,8 +136,21 @@ def ingest_validated_event(
                 event.occurred_at - timedelta(minutes=CHATTERING_WINDOW_MINUTES)
             ).isoformat()
             n = db.execute(
-                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
-                (event.site_id, event.tag_name, start, end),
+                """SELECT COUNT(*) AS n FROM alarm_events
+                   WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE'
+                     AND occurred_at BETWEEN :p2 AND :p3
+                     AND asset_id IS NOT DISTINCT FROM :p4
+                     AND console_id IS NOT DISTINCT FROM :p5
+                     AND alarm_type IS NOT DISTINCT FROM :p6""",
+                (
+                    event.site_id,
+                    event.tag_name,
+                    start,
+                    end,
+                    event.asset_id,
+                    event.console_id,
+                    event.alarm_type,
+                ),
             ).fetchone()["n"]
             # Alert only on the transition from below to at/above the threshold,
             # so backfills and repeat calculations do not duplicate notices.

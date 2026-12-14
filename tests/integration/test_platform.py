@@ -725,3 +725,48 @@ def test_operational_repetition_threshold_can_be_selected(client):
     assert selected_rule["min_repetitions"] == 4
     assert selected_rule["window_minutes"] == 30
     assert client.get(url, params={"min_repetitions": 0}).status_code == 422
+
+
+def test_live_chattering_uses_full_alarm_identity(client):
+    from datetime import UTC, datetime, timedelta
+
+    assert login(client).is_success
+    tag = "SHARED-TAG-RECURRENCE"
+    start = datetime.now(UTC) - timedelta(minutes=10)
+
+    def ingest(source, offset, **scope):
+        payload = {
+            "source_event_id": source,
+            "site_id": SITE,
+            "tag_name": tag,
+            "asset_id": None,
+            "console_id": None,
+            "alarm_type": "Pressure",
+            "state": "ACTIVE",
+            "priority": "MEDIUM",
+            "occurred_at": (start + timedelta(seconds=offset)).isoformat(),
+            **scope,
+        }
+        return client.post("/api/v1/events", json=payload).raise_for_status().json()
+
+    def chattering_notices():
+        return [
+            row
+            for row in client.get("/api/v1/notifications")
+            .raise_for_status()
+            .json()["items"]
+            if row["category"] == "CHATTERING" and tag in row["message"]
+        ]
+
+    ingest("recurrence-initial", 0)
+    ingest("recurrence-different-asset", 1, asset_id="-")
+    ingest("recurrence-different-console", 2, console_id="-")
+    ingest("recurrence-different-type", 3, alarm_type="Temperature")
+    assert not chattering_notices()
+    ingest("recurrence-repeat-one", 4)
+    assert not chattering_notices()
+    ingest("recurrence-repeat-two", 5)
+    assert len(chattering_notices()) == 1
+    assert ingest("recurrence-repeat-two", 5)["status"] == "DUPLICATE_IGNORED"
+    ingest("recurrence-repeat-three", 6)
+    assert len(chattering_notices()) == 1
