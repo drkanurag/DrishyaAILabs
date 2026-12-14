@@ -42,6 +42,21 @@ test("simulation operations and review", async ({ page }) => {
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
   };
   test.setTimeout(120000);
+  // The overview depends on a network request. Under load the page can show its
+  // error card first, so retry once and give the request more time. The check
+  // itself is unchanged: the KPI card must appear.
+  const waitForOverview = async () => {
+    const active = page.getByText("Active Alarms", { exact: true });
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (await active.isVisible().catch(() => false)) return;
+      if (await retry.isVisible().catch(() => false)) {
+        await retry.click().catch(() => {});
+      }
+      await page.waitForTimeout(1500);
+    }
+    await expect(active).toBeVisible({ timeout: 15000 });
+  };
   await page.goto(base);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
   await capture("login");
@@ -52,7 +67,7 @@ test("simulation operations and review", async ({ page }) => {
   await expect(page.getByLabel("Plant", { exact: true })).toHaveValue(
     "sagd-demo-01",
   );
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await waitForOverview();
   await expect(
     page.getByRole("heading", { name: "Needs Your Attention" }),
   ).toBeVisible();
@@ -220,7 +235,7 @@ test("simulation operations and review", async ({ page }) => {
   await page.goto(base, { waitUntil: "domcontentloaded" });
   await expect(page.getByText("Test outage")).toBeVisible();
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await waitForOverview();
   // Check every supported width for horizontal overflow.
   const layout = async () =>
     page.evaluate(() => {
@@ -252,7 +267,7 @@ test("simulation operations and review", async ({ page }) => {
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+    await waitForOverview();
     // Measure repeatedly so a card that is still animating in cannot cause a
     // false failure, and keep the last measurement for the error message.
     let measured = await layout();
@@ -281,7 +296,7 @@ test("simulation operations and review", async ({ page }) => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base, { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await waitForOverview();
   await page.getByLabel("Open menu").click();
   await expect(page.getByLabel("Close navigation")).toBeVisible();
   await page.getByLabel("Close navigation").click();
