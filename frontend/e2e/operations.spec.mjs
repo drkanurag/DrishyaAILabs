@@ -218,8 +218,26 @@ test("simulation operations and review", async ({ page }) => {
       }
     }
     if (path === "handover") {
-      await page.getByText("Prepare handover").click();
-      await expect(page.getByText("Awaiting independent review")).toBeVisible();
+      const [queued] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.request().method() === "POST" &&
+            new URL(response.url()).pathname === "/api/v1/handovers/jobs",
+        ),
+        page.getByRole("button", { name: "Prepare handover" }).click(),
+      ]);
+      expect(queued.status(), "handover job should be accepted").toBe(202);
+      // Compose runs a separate worker; its sweep can take up to 10 seconds to
+      // start a job. Wait for the UI's terminal status, not the default 5s.
+      const status = page.locator("main section").first().getByRole("status");
+      await expect(status).toHaveText(
+        /Handover saved|Report failed|Unable to check|Still processing/,
+        { timeout: 35_000 },
+      );
+      expect(await status.innerText()).toBe("Handover saved.");
+      await expect(
+        page.getByRole("heading", { name: "Awaiting independent review" }),
+      ).toBeVisible();
     }
     await capture(path);
   }
