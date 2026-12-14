@@ -29,7 +29,7 @@ PostgreSQL database or the running Compose stack.
 |---|---|---|
 | P1-001 | Canonical identity correctness | NOT_STARTED (identity is still the `|`-separated string) |
 | P1-002 | Canonical alarm metadata | NOT_STARTED |
-| P1-003 | Correct unresolved alarm calculations | NOT_STARTED |
+| P1-003 | Correct unresolved alarm calculations | VERIFIED | operator dashboard (`frontend/src/app/page.tsx`) now renders only unresolved unacknowledged alarms from the new `overview.unresolved_unack` field, sourced from `backend/services/analytics.py:255` (`unresolved_alarms`) and returned directly by `get_overview_metrics` without the old latest-8 events fetch. `tests/integration/test_platform.py::test_state_carries_between_shifts` confirms the unresolved alarm survives an 8-hour window, rejects duplicate acknowledgement, and disappears on clear.
 | P1-004 | Correct activation and recurrence counts | NOT_STARTED |
 | P1-005 | Notification deduplication | NOT_STARTED |
 | P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |

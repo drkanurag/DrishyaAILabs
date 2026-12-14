@@ -33,7 +33,7 @@ import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import { api, site, hours, role, environment } from "@/services/api";
-import type { AlarmEvent, BadActor, OverviewMetrics } from "@/types/plant";
+import type { BadActor, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
   CRITICAL: "#F05D70",
@@ -45,20 +45,17 @@ const PRIORITY_COLORS: Record<string, string> = {
 export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
-  const [events, setEvents] = useState<AlarmEvent[]>([]);
   const [badActors, setBadActors] = useState<BadActor[]>([]);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [ov, ev, ba] = await Promise.all([
+      const [ov, ba] = await Promise.all([
         api.getOverview(site, hours),
-        api.getEvents({ site_id: site, hours, limit: 8 }),
         api.getBadActors(site, hours),
       ]);
       setOverview(ov);
-      setEvents(ev.items);
       setBadActors(ba.bad_actors);
     } catch (err) {
       console.error("Failed to load overview:", err);
@@ -411,7 +408,7 @@ export default function OverviewPage() {
             <div>
               <h2 className="text-sm font-semibold">Priority Alarm Queue</h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Most recent alarm events with operator acknowledgement
+                Unresolved, unacknowledged alarms for the current window
               </p>
             </div>
             <Link
@@ -433,7 +430,7 @@ export default function OverviewPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {events.slice(0, 6).map((ev) => (
+                {overview.unresolved_unack?.slice(0, 6).map((ev) => (
                   <tr
                     key={ev.event_id}
                     className="hover:bg-[var(--surface-elevated)]/40"
@@ -463,17 +460,13 @@ export default function OverviewPage() {
                     </td>
                     <td className="py-2.5 pr-3">
                       <span
-                        className={
-                          ev.state === "ACTIVE"
-                            ? "text-[#F05D70] font-medium"
-                            : "text-[#22C98A]"
-                        }
+                        className="text-[#F05D70] font-medium"
                       >
                         {ev.state}
                       </span>
                     </td>
                     <td className="py-2.5 text-right">
-                      {ev.state === "ACTIVE" && !ev.acknowledged_at ? (
+                      {!ev.acknowledged_at ? (
                         <button
                           onClick={() => handleAcknowledge(ev.event_id)}
                           className="px-2.5 py-1 rounded bg-[rgba(24,215,203,0.12)] text-[var(--primary)] hover:bg-[rgba(24,215,203,0.22)] font-medium"
@@ -559,7 +552,7 @@ export default function OverviewPage() {
           </Link>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {events.slice(0, 3).map((ev) => (
+          {overview.unresolved_unack?.slice(0, 3).map((ev) => (
             <div
               key={ev.event_id}
               className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
