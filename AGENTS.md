@@ -4,9 +4,31 @@
 
 - https://github.com/ripienaar/free-for-dev
 - https://github.com/multica-ai/andrej-karpathy-skills
-- https://github.com/paperclipai/paperclip
+- https://github.com/affaan-m/ECC
 
-See `docs/ENGINEERING_REFERENCES.md` for the inspected revisions and decisions.
+See `docs/ENGINEERING_REFERENCES.md` for the inspected revisions and decisions,
+and `docs/ENGINEERING_WORKFLOW.md` for the gated workflow.
+
+## Gated workflow
+
+Every change follows the same order. Do not skip a gate silently.
+
+1. **Plan.** Write a short plan: the problem, the change, the files, the test
+   that proves it and the rollback. Use `.agents/skills/` when a workflow fits.
+2. **RED.** Reproduce the defect or the missing behaviour with a failing test.
+3. **GREEN.** Make the smallest fix. Run that test again.
+4. **Verify.** Run `scripts/verify_all.sh`. It runs formatting, lint, the
+   secret scan, the agent-skill check, the backend suite and the frontend
+   gates.
+5. **Review.** Read the diff in a fresh pass. Check the security list in
+   `.agents/skills/drishya-security-review/SKILL.md` when the change touches
+   authentication, site isolation, uploads or secrets.
+6. **Record.** Update the tracker or the pull request with the commands you
+   ran and their results.
+
+Project skills are instructions, not executable policy. The check
+`python scripts/check_agent_skills.py` validates their format and rejects
+bypass or destructive instructions; it runs in CI.
 
 ## Think Before Coding
 

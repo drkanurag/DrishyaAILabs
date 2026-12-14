@@ -40,6 +40,7 @@ jobs:
           pip install pytest pytest-cov ruff==0.12.0 bandit pip-audit detect-secrets
           detect-secrets scan --exclude-files "node_modules|[.]git/|[.]ipynb|[.]csv|[.]json|[.]joblib|[.]secrets[.]baseline" > /tmp/secrets.json
           python scripts/check_secrets.py /tmp/secrets.json .secrets.baseline
+          python scripts/check_agent_skills.py
           ruff format --check backend database
           ruff check backend database --select F,E9
           bandit -r backend -lll

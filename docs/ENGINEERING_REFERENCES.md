@@ -54,3 +54,24 @@ drive isolated from any operational database. The task-based workflow in
 Used only to shortlist free tiers. Each candidate still needs a check of current
 pricing, commercial terms, quotas, privacy, region and compatibility before use.
 See `docs/FREE_RESOURCE_EVALUATION.md`.
+
+## ECC (agent engineering workflow)
+
+Inspected: https://github.com/affaan-m/ECC (MIT licence, repository README and
+the skills and hooks documentation). It is a coding-agent toolkit: agents,
+skills, hooks, rules, a memory format and a configuration scanner. It is not an
+application library, so no package from it is installed here.
+
+Adopted, as repository practice:
+
+- the gated plan -> test -> implement -> verify -> review loop in
+  `docs/ENGINEERING_WORKFLOW.md` and `AGENTS.md`;
+- three project skills under `.agents/skills/` with a checked format;
+- `scripts/check_agent_skills.py`, which rejects bypass and destructive
+  instructions and values shaped like secrets, plus its unit test;
+- `scripts/verify_all.sh`, one command for every local gate;
+- a fresh-pass review list and a security checklist.
+
+Not adopted: the ECC plugin, hook runtime, memory vault, hosted GitHub App and
+paid tier. This repository keeps its checks in CI, and no agent may merge,
+deploy or change plant data on its own.
