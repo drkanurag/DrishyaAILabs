@@ -319,6 +319,21 @@ def import_workbook(
         return summary
 
     import_id = str(uuid.uuid4())
+    prev_version_id = None
+    if replace:
+        prev = db.execute(
+            """SELECT import_id FROM sagd_imports
+               WHERE site_id=:p0 AND status='COMPLETED'
+               ORDER BY created_at DESC LIMIT 1""",
+            (site_id,),
+        ).fetchone()
+        if prev is not None:
+            prev_version_id = prev["import_id"]
+            db.execute(
+                """UPDATE sagd_imports SET status='REPLACED'
+                   WHERE import_id=:p0""",
+                (prev_version_id,),
+            )
     db.execute(
         """INSERT INTO sagd_imports
            (import_id, site_id, dataset_name, dataset_version, file_sha256, status,
@@ -337,16 +352,6 @@ def import_workbook(
         ),
     )
     try:
-        if replace:
-            db.execute(
-                """UPDATE sagd_imports SET status='REPLACED'
-                   WHERE site_id=:p0 AND status='COMPLETED'""",
-                (site_id,),
-            )
-            db.execute(
-                "DELETE FROM sagd_historical_alarm_records WHERE site_id=:p0",
-                (site_id,),
-            )
         stored = _insert_rows(db, site_id, import_id, rows)
         _save_markov(db, import_id, bundle)
         db.execute(
@@ -365,6 +370,14 @@ def import_workbook(
                 import_id,
             ),
         )
+        # Only after the new import fully succeeds, remove the previous
+        # version's stored rows. A failed import never destroys existing history.
+        if prev_version_id is not None:
+            db.execute(
+                """DELETE FROM sagd_historical_alarm_records
+                   WHERE site_id=:p0 AND import_id=:p1""",
+                (site_id, prev_version_id),
+            )
     except Exception:
         db.execute(
             "UPDATE sagd_imports SET status='FAILED', completed_at=:p0 WHERE import_id=:p1",

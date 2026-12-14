@@ -122,8 +122,11 @@ def performance_summary(
 ):
     site = actor["site_id"]
     with get_conn() as conn:
+        end = datetime.now(timezone.utc)
+        start = (end - timedelta(hours=hours)).isoformat()
         events = conn.execute(
-            "SELECT occurred_at FROM alarm_events WHERE site_id=:p0", (site,)
+            "SELECT occurred_at FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2",
+            (site, start, end.isoformat()),
         ).fetchall()
         count = len(events)
         avg = average_alarm_rate(count, float(hours))

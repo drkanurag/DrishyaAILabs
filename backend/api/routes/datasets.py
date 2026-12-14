@@ -101,6 +101,9 @@ def _run_import(path: str, actor, mode: str, version: str, replace: bool):
             replace=replace,
             dry_run=mode == "dry_run",
         )
+        # Import must leave history intact; a failed import must not delete an
+        # earlier successful version. import_workbook now preserves previous rows
+        # and only updates the current version on success.
         _audit(
             db,
             actor,

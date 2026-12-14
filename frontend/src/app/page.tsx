@@ -33,7 +33,7 @@ import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import { api, site, hours, role, environment } from "@/services/api";
-import { ageLabel, shiftName, sortAttention } from "@/lib/operator";
+import { ageLabel, shiftName, sortAttention, unresolved_unack } from "@/lib/operator";
 import type { AlarmEvent, BadActor, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
@@ -46,8 +46,7 @@ const PRIORITY_COLORS: Record<string, string> = {
 export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
-  const [events, setEvents] = useState<AlarmEvent[]>([]);
-  const [badActors, setBadActors] = useState<BadActor[]>([]);
+    const [badActors, setBadActors] = useState<BadActor[]>([]);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
   const [sort, setSort] = useState<"priority" | "oldest">("priority");
@@ -67,7 +66,7 @@ export default function OverviewPage() {
     try {
       const [ov, ev, ba] = await Promise.all([
         api.getOverview(site, hours),
-        api.getEvents({ site_id: site, hours, limit: 8 }),
+        ,
         api.getBadActors(site, hours),
       ]);
       setOverview(ov);
@@ -144,12 +143,7 @@ export default function OverviewPage() {
   const repeats = new Map(
     badActors.map((actor) => [actor.tag_name, actor.occurrences]),
   );
-  const attention = sortAttention(
-    events.filter(
-      (event) => event.state === "ACTIVE" && !event.acknowledged_at,
-    ),
-    sort,
-  );
+  const attention = sortAttention(unresolved_unack(events, hours), sort);
 
   return (
     <div className="space-y-6">
@@ -630,7 +624,7 @@ export default function OverviewPage() {
                     Priority Alarm Queue
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
-                    Most recent alarm events with operator acknowledgement
+                    Active, unacknowledged alarms awaiting acknowledgement
                   </p>
                 </div>
                 <Link
@@ -652,7 +646,7 @@ export default function OverviewPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--border)]">
-                    {events.slice(0, 6).map((ev) => (
+                    {attention.slice(0, 6).map((ev) => (
                       <tr
                         key={ev.event_id}
                         className="hover:bg-[var(--surface-elevated)]/40"
@@ -781,7 +775,7 @@ export default function OverviewPage() {
               </Link>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {events.slice(0, 3).map((ev) => (
+              {attention.slice(0, 3).map((ev) => (
                 <div
                   key={ev.event_id}
                   className="p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)]"
