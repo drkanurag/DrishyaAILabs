@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from copy import deepcopy
+from threading import Lock
+
 from fastapi import APIRouter, Depends, Query
 
 from backend.core.database import get_conn
@@ -23,6 +27,33 @@ def _filter(actor, start, end, tag, alarm_group, alarm_type, severity):
     )
 
 
+_overview_cache: OrderedDict = OrderedDict()
+_overview_lock = Lock()
+_MAX_OVERVIEWS = 128
+
+
+def _cached_overview(db, filters):
+    row = db.execute(
+        "SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0",
+        (filters.site_id,),
+    ).fetchone()
+    if not row:
+        return analytics.overview(db, filters)
+    filters.pin_revision(row["active_import_id"])
+    key = (db.conn.engine, filters.where, tuple(filters.params))
+    with _overview_lock:
+        if key in _overview_cache:
+            _overview_cache.move_to_end(key)
+            return deepcopy(_overview_cache[key])
+    result = analytics.overview(db, filters)
+    with _overview_lock:
+        _overview_cache[key] = deepcopy(result)
+        _overview_cache.move_to_end(key)
+        if len(_overview_cache) > _MAX_OVERVIEWS:
+            _overview_cache.popitem(last=False)
+    return result
+
+
 @router.get("/overview")
 def overview(
     start: str | None = Query(None, max_length=32),
@@ -34,7 +65,7 @@ def overview(
     actor=Depends(get_current_actor),
 ):
     with get_conn() as db:
-        return analytics.overview(
+        return _cached_overview(
             db, _filter(actor, start, end, tag, alarm_group, alarm_type, severity)
         )
 

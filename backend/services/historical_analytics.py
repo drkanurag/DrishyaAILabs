@@ -39,6 +39,7 @@ class Filter:
         severity: int | None = None,
     ) -> None:
         self.site_id = site_id
+        self.revision_id: str | None = None
         self.start, self.end = start, end
         self.tag, self.alarm_group, self.alarm_type, self.severity = (
             tag,
@@ -64,6 +65,11 @@ class Filter:
         if severity is not None:
             self.params.append(int(severity))
             self.parts.append(f"severity=:p{len(self.params) - 1}")
+
+    def pin_revision(self, revision_id: str) -> None:
+        self.revision_id = revision_id
+        self.parts[1] = f"import_id=:p{len(self.params)}"
+        self.params.append(revision_id)
 
     @property
     def where(self) -> str:
@@ -126,7 +132,9 @@ def _range_metadata(db: Database, f: Filter) -> dict[str, Any]:
 def overview(db: Database, f: Filter) -> dict[str, Any]:
     totals = db.execute(
         f"""SELECT COUNT(*) AS records, COUNT(DISTINCT tag_name) AS tags,
-                   COUNT(DISTINCT alarm_group) AS groups_
+                   COUNT(DISTINCT alarm_group) AS groups_,
+                   COUNT(CASE WHEN is_3k_series THEN 1 END) AS series,
+                   MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
             FROM sagd_historical_alarm_records WHERE {f.where}""",
         tuple(f.params),
     ).fetchone()
@@ -145,18 +153,18 @@ def overview(db: Database, f: Filter) -> dict[str, Any]:
             WHERE {f.where} GROUP BY plant_area""",
         tuple(f.params),
     ).fetchall()
-    series = db.execute(
-        f"""SELECT COUNT(*) AS n FROM sagd_historical_alarm_records
-            WHERE {f.where} AND is_3k_series""",
-        tuple(f.params),
-    ).fetchone()
     return {
-        "range": _range_metadata(db, f),
+        "range": {
+            "first_at": str(totals["first_at"]) if totals["first_at"] else None,
+            "last_at": str(totals["last_at"]) if totals["last_at"] else None,
+            "source": "HISTORICAL CASE DATA",
+            "timezone": "source timestamps have no timezone; shown as recorded",
+        },
         "totals": {
             "records": int(totals["records"]),
             "unique_tags": int(totals["tags"]),
             "alarm_groups": int(totals["groups_"]),
-            "three_k_series": int(series["n"]),
+            "three_k_series": int(totals["series"]),
             "evaporator_records": int(
                 next((r["n"] for r in areas if r["plant_area"] == "Evaporator"), 0)
             ),
