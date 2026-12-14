@@ -36,9 +36,13 @@ function ActivationPanel({
   eventId: string;
   onChanged: () => void;
 }) {
-  const { data, refresh } = useData<{ activation: Activation | null }>(
-    "alarms/" + encodeURIComponent(eventId),
-  );
+  const { data, refresh } = useData<{
+    activation: Activation | null;
+    tag_metadata: {
+      sop_reference?: string | null;
+      description?: string | null;
+    } | null;
+  }>("alarms/" + encodeURIComponent(eventId));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -107,6 +111,24 @@ function ActivationPanel({
           {busy ? "Acknowledging..." : "Acknowledge Alarm"}
         </button>
       )}
+      <div className="pt-3 mt-1 border-t border-[var(--border)] space-y-1.5">
+        <h3>Suggested checks</h3>
+        {data.tag_metadata?.sop_reference ? (
+          <>
+            <p className="leading-relaxed">{data.tag_metadata.sop_reference}</p>
+            <p className="text-[var(--text-secondary)]">
+              Source: plant alarm tag record (approved procedure reference).
+              Read the approved document before you act. This panel does not
+              change any plant setting.
+            </p>
+          </>
+        ) : (
+          <p className="text-[var(--text-secondary)]">
+            No approved troubleshooting procedure is available for this alarm.
+            Consult the shift supervisor.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

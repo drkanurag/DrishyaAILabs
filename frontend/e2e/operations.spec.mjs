@@ -23,7 +23,7 @@ test("simulation operations and review", async ({ page }) => {
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await expect(page.locator("main")).toHaveCSS("opacity", "1");
     if (name !== "login") {
-      await expect(page.getByText(/^Event stream.*Connected$/i)).toBeAttached();
+      await expect(page.getByTestId("connection-status")).toHaveText(/Live/);
       await expect(page.locator("main .animate-pulse")).toHaveCount(0);
       if (name.includes("overview"))
         await expect(
@@ -53,6 +53,9 @@ test("simulation operations and review", async ({ page }) => {
     "sagd-demo-01",
   );
   await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Needs Your Attention" }),
+  ).toBeVisible();
   await capture("overview");
   await page.keyboard.press("Control+k");
   await page.getByPlaceholder(/Search modules/).fill("PI-204");
@@ -62,6 +65,20 @@ test("simulation operations and review", async ({ page }) => {
   await page.keyboard.press("Escape");
   await page.getByLabel("Toggle sidebar").click();
   await page.getByLabel("Toggle sidebar").click();
+  // Add one fresh alarm so a repeated run on the same database still has an
+  // open PI-204A alarm to acknowledge.
+  const csrf = (await page.context().cookies()).find(
+    (cookie) => cookie.name === "drishya_csrf",
+  );
+  const simulated = await page.request.post(
+    `${base}/api/v1/events/simulate?tag_name=PI-204A&count=1`,
+    {
+      headers: csrf
+        ? { "X-CSRF-Token": decodeURIComponent(csrf.value) }
+        : {},
+    },
+  );
+  expect(simulated.ok()).toBeTruthy();
   await open("alarms");
   await Promise.all([
     page.waitForResponse((r) => r.url().includes("search=PI-204A") && r.ok()),
@@ -117,6 +134,8 @@ test("simulation operations and review", async ({ page }) => {
     page.getByText("Evaluate repeated pressure notifications"),
   ).toBeVisible();
   for (const [path, ready] of [
+    ["equipment", "Search equipment"],
+    ["help", "Five common tasks"],
     ["historical", "Monthly alarm volume"],
     ["case-study", "Exhibit 1"],
     ["data-health", "Historical case data"],

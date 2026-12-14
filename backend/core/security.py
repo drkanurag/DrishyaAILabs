@@ -118,7 +118,9 @@ def resolve_actor(token, site=None):
         sites = [
             dict(r)
             for r in db.execute(
-                "SELECT s.site_id,s.name,s.environment,m.role_name AS role,COALESCE(c.engineer_review,0) AS engineer_review FROM memberships m JOIN sites s ON s.site_id=m.site_id LEFT JOIN site_controls c ON c.site_id=s.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
+                # The oldest site is the home site, so a new site does not
+                # become the default by sorting first.
+                "SELECT s.site_id,s.name,s.environment,m.role_name AS role,COALESCE(c.engineer_review,0) AS engineer_review FROM memberships m JOIN sites s ON s.site_id=m.site_id LEFT JOIN site_controls c ON c.site_id=s.site_id WHERE m.user_id=:p0 ORDER BY s.created_at, s.site_id",
                 (user["user_id"],),
             )
         ]
