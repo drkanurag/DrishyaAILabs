@@ -55,7 +55,17 @@ test("simulation operations and review", async ({ page }) => {
       }
       await page.waitForTimeout(1500);
     }
-    await expect(active).toBeVisible({ timeout: 15000 });
+    try {
+      await expect(active).toBeVisible({ timeout: 15000 });
+    } catch (error) {
+      const body = await page
+        .locator("body")
+        .innerText()
+        .catch(() => "<unreadable>");
+      throw new Error(
+        `${error.message}\nURL: ${page.url()}\nBODY: ${body.slice(0, 400)}`,
+      );
+    }
   };
   await page.goto(base);
   await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
