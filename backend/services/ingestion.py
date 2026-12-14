@@ -39,7 +39,7 @@ def _enqueue_operational_notice(
 
     recipients = db.execute(
         """SELECT u.username FROM memberships m JOIN users u ON u.user_id=m.user_id
-           WHERE m.site_id=:p0 AND u.is_active=TRUE ORDER BY u.username""",
+           WHERE m.site_id=:p0 AND u.is_active IS TRUE ORDER BY u.username""",
         (site,),
     ).fetchall()
     for row in recipients:
