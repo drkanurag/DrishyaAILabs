@@ -39,6 +39,10 @@ def route(
             continue
         if route.get("category") != category:
             continue
+        if route.get("area") or route.get("shift_name"):
+            raise ValueError(
+                "area and shift routing require trusted recipient assignments"
+            )
         if route.get("role_name") and route["role_name"] != role:
             continue
         if route.get("area") and route["area"] != area:
@@ -82,10 +86,13 @@ def claim_delivery(conn, site_id, now, *, lease_seconds=60, max_attempts=5):
     row = conn.execute(
         f"""UPDATE notification_deliveries SET status='SENDING', attempts=attempts+1,
                lease_until=:p3, lease_token=:p4
-             WHERE site_id=:p0 AND {predicate} AND delivery_id=(
-               SELECT delivery_id FROM notification_deliveries WHERE site_id=:p0 AND {predicate}
+             WHERE site_id=:p0 AND needs_review=FALSE AND message IS NOT NULL
+               AND {predicate} AND delivery_id=(
+               SELECT delivery_id FROM notification_deliveries WHERE site_id=:p0
+                 AND needs_review=FALSE AND message IS NOT NULL AND {predicate}
                ORDER BY created_at, delivery_id LIMIT 1
-             ) RETURNING delivery_id, category, recipient, route_id, attempts, lease_token""",
+             ) RETURNING delivery_id, category, inbox_category, priority, message,
+               resource_type, resource_id, recipient, route_id, attempts, lease_token""",
         (
             site_id,
             stamp,
@@ -159,26 +166,43 @@ def deliver_inbox_batch(site_id, *, maximum=25):
             try:
                 with get_conn() as conn:
                     now = datetime.now(UTC)
-                    priority = {
-                        "CRITICAL_ALARM": "CRITICAL",
-                        "HIGH_PRIORITY_ALARM": "HIGH",
-                        "FLOOD": "HIGH",
-                    }.get(delivery["category"], "MEDIUM")
+                    if not delivery["inbox_category"] or not delivery["message"]:
+                        raise RuntimeError("delivery payload is incomplete")
                     conn.execute(
                         """INSERT INTO notifications
-                           (notification_id,site_id,category,priority,message,recipient_username,created_at)
-                           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6)
+                           (notification_id,site_id,category,priority,message,recipient_username,
+                            resource_type,resource_id,created_at)
+                           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8)
                            ON CONFLICT(notification_id) DO NOTHING""",
                         (
                             delivery["delivery_id"],
                             site_id,
-                            delivery["category"],
-                            priority,
+                            delivery["inbox_category"],
+                            delivery["priority"],
+                            delivery["message"],
                             delivery["recipient"],
-                            delivery["recipient"],
+                            delivery["resource_type"],
+                            delivery["resource_id"],
                             now.isoformat(),
                         ),
                     )
+                    inbox = conn.execute(
+                        """SELECT site_id,category,priority,message,recipient_username,
+                                  resource_type,resource_id
+                           FROM notifications WHERE notification_id=:p0""",
+                        (delivery["delivery_id"],),
+                    ).fetchone()
+                    expected = (
+                        site_id,
+                        delivery["inbox_category"],
+                        delivery["priority"],
+                        delivery["message"],
+                        delivery["recipient"],
+                        delivery["resource_type"],
+                        delivery["resource_id"],
+                    )
+                    if not inbox or tuple(inbox.values()) != expected:
+                        raise RuntimeError("inbox row does not match delivery payload")
                     if not finish_delivery(
                         conn, site_id, delivery, now, delivered=True
                     ):

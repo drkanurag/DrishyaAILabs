@@ -13,6 +13,7 @@ from backend.app.main import app
 from backend.core.database import database_engine, get_conn, init_database
 from backend.core.security import verify_password
 from backend.services.ingestion import replay
+from backend.services.notifications import deliver_inbox_batch
 
 SITE = "sagd-demo-01"
 PASSWORD = secrets.token_urlsafe(24)
@@ -175,6 +176,7 @@ def test_csv_and_cursor(client):
         and not replay(SITE, rows[0]["seq"])
         and not replay("other", 0)
     )
+    assert deliver_inbox_batch(SITE) >= 1
     notifications = client.get("/api/v1/notifications").json()["items"]
     assert client.post(
         "/api/v1/notifications/" + notifications[0]["notification_id"] + "/read"
@@ -766,6 +768,7 @@ def test_live_chattering_uses_full_alarm_identity(client):
     ingest("recurrence-repeat-one", 4)
     assert not chattering_notices()
     ingest("recurrence-repeat-two", 5)
+    assert deliver_inbox_batch(SITE) >= 1
     assert len(chattering_notices()) == 1
     assert ingest("recurrence-repeat-two", 5)["status"] == "DUPLICATE_IGNORED"
     ingest("recurrence-repeat-three", 6)

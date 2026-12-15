@@ -34,37 +34,60 @@ def notify(db, site, category, message, priority="MEDIUM"):
 def _enqueue_operational_notice(
     db, site, category, event_id, inbox_category, message, priority="MEDIUM"
 ):
-    """Atomically add a durable delivery and its existing inbox notification."""
+    """Queue an inbox payload for the durable notification worker."""
     from backend.services.governance import notification_enqueue
+    from backend.services.notifications import route as match_routes
 
     recipients = db.execute(
-        """SELECT u.username FROM memberships m JOIN users u ON u.user_id=m.user_id
+        """SELECT u.username,m.role_name FROM memberships m JOIN users u ON u.user_id=m.user_id
            WHERE m.site_id=:p0 AND u.is_active=1 ORDER BY u.username""",
         (site,),
     ).fetchall()
+    routes = [
+        dict(row)
+        for row in db.execute(
+            """SELECT * FROM notification_routes WHERE site_id=:p0 AND category=:p1
+               AND active=TRUE ORDER BY route_id""",
+            (site, category),
+        ).fetchall()
+    ]
+    unsupported_routes = [
+        row for row in routes if row.get("area") or row.get("shift_name")
+    ]
+    routable_routes = [row for row in routes if row not in unsupported_routes]
+    if unsupported_routes:
+        record_audit(
+            db,
+            "system",
+            "system",
+            "NOTIFICATION_UNTRUSTED_ROUTE_FALLBACK",
+            "notification_route",
+            category,
+            {
+                "route_ids": [row["route_id"] for row in unsupported_routes],
+                "recipient_scope": "active_site_members",
+            },
+            site,
+        )
     for row in recipients:
         recipient = row["username"]
-        queued = notification_enqueue(
-            db, site, category, f"{event_id}:{inbox_category}", recipient
-        )
-        if queued["status"] != "PENDING":
+        matching = match_routes(category, routable_routes, role=row["role_name"])
+        if routes and not matching and not unsupported_routes:
             continue
-        # Preserve the existing operator-facing category and message. The
-        # delivery id makes the worker's inbox write idempotent.
-        db.execute(
-            """INSERT INTO notifications
-               (notification_id,site_id,category,priority,message,created_at,recipient_username)
-               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6)
-               ON CONFLICT(notification_id) DO NOTHING""",
-            (
-                queued["delivery_id"],
-                site,
-                inbox_category,
-                priority,
-                message,
-                datetime.now(timezone.utc).isoformat(),
-                recipient,
-            ),
+        notification_enqueue(
+            db,
+            site,
+            category,
+            f"{event_id}:{inbox_category}",
+            recipient,
+            matching[0]["route_id"] if matching else None,
+            inbox_category=inbox_category,
+            priority=priority,
+            message=message,
+            resource_type="alarm_event",
+            resource_id=event_id,
+            role_name=row["role_name"],
+            legacy_route_fallback=bool(unsupported_routes),
         )
 
 

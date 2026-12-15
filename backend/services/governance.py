@@ -547,6 +547,8 @@ def change_proposal_decide(conn, site_id, actor, proposal_id, status, note=None)
 
 def notification_route_create(conn, site_id, actor, payload):
     rid = str(uuid.uuid4())
+    if payload.get("area") or payload.get("shift_name"):
+        raise ValueError("area and shift routes require trusted recipient assignments")
     conn.execute(
         """INSERT INTO notification_routes (route_id,site_id,category,role_name,area,shift_name,active,created_by,created_at)
            VALUES (:p0,:p1,:p2,:p3,:p4,:p5,TRUE,:p6,:p7)""",
@@ -565,32 +567,79 @@ def notification_route_create(conn, site_id, actor, payload):
 
 
 def notification_enqueue(
-    conn, site_id, category, entity_id, recipient, route_id=None, *, actor=None
+    conn,
+    site_id,
+    category,
+    entity_id,
+    recipient,
+    route_id=None,
+    *,
+    inbox_category,
+    priority,
+    message,
+    resource_type=None,
+    resource_id=None,
+    role_name=None,
+    legacy_route_fallback=False,
+    actor=None,
 ):
     from backend.services.notifications import dedupe_key
 
+    if not message or not message.strip():
+        raise ValueError("notification message is required")
+    from backend.services.notifications import route as match_routes
+
+    configured = conn.execute(
+        """SELECT * FROM notification_routes WHERE site_id=:p0
+           AND category=:p1 AND active=TRUE ORDER BY route_id""",
+        (site_id, category),
+    ).fetchall()
+    configured = [dict(row) for row in configured]
+    unsupported = [
+        row for row in configured if row.get("area") or row.get("shift_name")
+    ]
+    routable = [row for row in configured if row not in unsupported]
+    matches = match_routes(category, routable, role=role_name)
+    if route_id:
+        selected = next((row for row in matches if row["route_id"] == route_id), None)
+        if not selected:
+            raise ValueError("recipient does not match an active site/category route")
+        if selected["area"] or selected["shift_name"]:
+            raise ValueError(
+                "area and shift routing require trusted recipient assignments"
+            )
+    elif routable:
+        if not matches:
+            if not (legacy_route_fallback and unsupported):
+                raise ValueError(
+                    "recipient does not match an active site/category route"
+                )
+        else:
+            selected = matches[0]
+            route_id = selected["route_id"]
+    elif unsupported and not legacy_route_fallback:
+        raise ValueError("recipient does not match an active site/category route")
     key = dedupe_key(category, entity_id, recipient)
     did = str(uuid.uuid4())
     row = conn.execute(
         """INSERT INTO notification_deliveries
-           (delivery_id,site_id,category,dedupe_key,recipient,route_id,status,attempts,created_at)
-           SELECT :p0,:p1,:p2,:p3,:p4,:p5,'PENDING',0,:p6
-           WHERE NOT EXISTS (
-               SELECT 1 FROM notification_deliveries
-               WHERE site_id=:p8 AND dedupe_key=:p7 AND recipient=:p9
-           )
+           (delivery_id,site_id,category,inbox_category,priority,message,resource_type,
+            resource_id,dedupe_key,recipient,route_id,status,attempts,created_at)
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,:p9,:p10,'PENDING',0,:p11)
            ON CONFLICT(site_id,dedupe_key) DO NOTHING RETURNING delivery_id""",
         (
             did,
             site_id,
             category,
+            inbox_category,
+            priority,
+            message,
+            resource_type,
+            resource_id,
             key,
             recipient,
             route_id,
             _now().isoformat(),
-            f"{category}:{entity_id}:{recipient}",
-            site_id,
-            recipient,
         ),
     ).fetchone()
     if not row:

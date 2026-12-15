@@ -38,7 +38,7 @@ PostgreSQL database or the running Compose stack.
 | P1-002 | Canonical alarm metadata | NOT_STARTED |
 | P1-003 | Correct unresolved alarm calculations | TESTED: queue, overview and handovers use unresolved activation instances. Acknowledged but uncleared instances remain visible. |
 | P1-004 | Correct activation and recurrence counts | TESTED: recurrence and chattering use canonical groups; list and queue repeats exclude the initial activation. |
-| P1-005 | Notification deduplication | TESTED: atomic site-scoped structured-key enqueue (including legacy-key compatibility), concurrent worker leases, retry/backoff, and append-only attempt history. |
+| P1-005 | Notification deduplication | TESTED: site-scoped SHA-256 dedupe key with one `ON CONFLICT` path, concurrent worker leases, retry/backoff, and append-only attempt history. Legacy unhashed keys are not compared in the enqueue query. |
 | P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |
 
 ## Phase 3 — Machine learning
@@ -60,7 +60,7 @@ evaluation artifact or workbook was added to the branch.
 | P1-012 | Row-level security on site-owned tables | VERIFIED | `0008_site_isolation_rls` enables RLS on all 26 tables that have a `site_id` column, including `alarm_instances` and `alarm_instance_events`. One `site_isolation` policy compares `site_id` with the `drishya.site_id` setting. `tests/integration/test_site_isolation_postgres.py` read site A data only as site A, saw no rows without a site setting, and got a row-level security error on a write to site B. It also showed that an update or delete of another site's rows changed 0 rows. |
 | P1-013 | Restrictive database roles | VERIFIED | Roles `drishya_app` (DML) and `drishya_readonly` (SELECT) are `NOSUPERUSER NOBYPASSRLS`, and `alembic_version` is not readable by either. The test connects with real LOGIN roles that are members of these roles, not with the owner, and checks the catalogue. The owner login is unchanged, so RLS is not yet forced on the application. |
 | P1-014 | Durable workers | TESTED | System metrics expose worker heartbeat and site-scoped queue and failure counts; unshared heartbeat is explicitly unknown. |
-| P1-015 | Backup restoration | TESTED | `scripts/verify_encrypted_backup.sh` and the isolated PostgreSQL 16 fixture workflow passed authentication, encrypted restore, site isolation and audit checks (local and branch CI evidence below). This is synthetic test coverage only. Production backup inventory, retention/PITR, key custody and representative restore readiness remain unverified; see `docs/DISASTER_RECOVERY.md`. |
+| P1-015 | Backup restoration | IN_PROGRESS | Isolated PostgreSQL 16 fixture authentication, encrypted restore, site isolation and audit checks passed. This verifies the synthetic recovery test only; production backup inventory, retention/PITR, key custody and representative restore readiness remain unverified. Synthetic lag and restore-validation measurements are not achieved production RPO/RTO; see `docs/DISASTER_RECOVERY.md`. |
 
 P1-016 branch protection and P1-017 branch deletion remain BLOCKED: no `gh`
 client or administration token in this environment.
@@ -178,45 +178,61 @@ approves and the service is available.
   disabled pending independent validation of both 90% recall and 70%
   specificity.
 
-## Follow-up verification for the notification and flood fixes
+## Verification for notification, recovery and historical flood changes (2026-12-15)
 
 - RED: `python -m pytest tests/integration/test_ingestion_notifications.py -q`
-  exposed the missing durable delivery rows for automatic FLOOD and CHATTERING
-  notices. The first probe also caught that the inbox schema has no `title` or
-  `is_read` columns; the regression assertions and worker insert now use the
-  existing `notifications` and `notification_reads` schema.
-- GREEN: the notification integration tests passed after the change; they cover
-  ALARM, FLOOD and CHATTERING enqueue, per-member inbox content, duplicate event
-  suppression and idempotent worker delivery. `tests/integration/test_site_isolation_postgres.py`
-  also now asserts automatic critical-alarm delivery under the restricted
-  PostgreSQL role and that another site cannot read those deliveries. That
-  PostgreSQL assertion was not executable locally because no test database was
-  available; hosted CI must exercise it.
-- `scripts/verify_all.sh` (invoked with Git for Windows Bash) returned
-  `VERIFY_OK`: Ruff format/check, tooling lint, secret scan, agent skill check,
-  backend suite (**135 passed, 19 PostgreSQL-only skips**), frontend typecheck,
-  lint, unit tests (**18 passed**) and production build passed. The workbook
-  integration ran against the authorized 85,397-row dataset. The PostgreSQL
-  skips require `DRISHYA_TEST_POSTGRES_URL`.
-- Current-head GitHub Actions at `2944ca8`: run
-  [49344289813](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49344289813)
-  passed backend/ML (**133 passed, 21 skipped**), PostgreSQL lifecycle and
-  restricted-role isolation (**19 passed**), frontend (**18 passed**), Docker
-  Compose, audit protection, legacy PostgreSQL migration rehearsal, Playwright
-  browser workflows and authenticated SSE replay. The earlier run's browser
-  attempt reached the test's simulated 503 then hit the rate limiter (429); a
-  fresh-stack rerun and this current-head run passed without changing or
-  skipping assertions.
-- Current-head encrypted recovery workflow
-  [49344289859](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49344289859)
-  passed. It measured **0.179 s** synthetic recovery lag (one committed
-  fixture marker absent) and **0.271 s** restore/validation on a pre-provisioned
-  target. These are not production RPO/RTO results.
-- The local full verification run is also recorded above. Docker migration
-  rehearsal and Playwright were unavailable locally because Docker Desktop's
-  Linux engine was not running; the hosted current-head CI provides that
-  evidence.
-- Flood benchmark evidence and its SQLite query plan are recorded above. One
-  before/after local comparison is directional only; it does not establish a
-  production performance guarantee. Synthetic recovery-drill figures remain
-  separate from production backup readiness and RPO/RTO targets.
+  reproduced missing durable ALARM/FLOOD/CHATTERING outbox payloads and
+  premature direct inbox writes. Regression coverage now checks stored payload,
+  route and site isolation, de-duplication, retries and audit, legacy backfill
+  versus quarantine, and idempotent inbox materialization. Existing platform
+  notification assertions now invoke the worker and still verify inbox/read
+  behavior. Independent review found legacy area/shift routes could interrupt
+  event ingestion; a RED regression reproduced this. Such existing routes now
+  fall back to active members within the same site, with an audit record, while
+  creation of new untrusted routes remains rejected.
+- PostgreSQL migration and isolation evidence: with a disposable PostgreSQL 16
+  database, the complete backend command in `scripts/verify_all.sh` passed
+  **161 tests** (including migration compatibility, restricted-role RLS and
+  automatic notification delivery). This run included the authorized SAGD
+  workbook; no PostgreSQL-only cases were skipped. Alembic upgraded through
+  `0014_notification_payloads`; its composite flood index is created
+  concurrently. `ruff format --check`, both Ruff checks, secret scan and agent
+  skill check passed. The explicit SQLite datetime binding regression passed;
+  the final backend run reported only the existing Starlette `TestClient`
+  deprecation warning, with no SQLite datetime adapter warnings.
+- Frontend: `npm --prefix frontend run typecheck`, `lint`, `test` (**20 passed
+  across 6 files**) and `build` passed. A fresh isolated Docker Compose project
+  migrated successfully, started healthy PostgreSQL, Redis, backend, worker and
+  frontend services, created a restricted runtime login, then passed
+  `npx playwright test e2e --reporter=line` (**1 passed**). The Playwright
+  workflow exercised its expected unauthenticated 401 and simulated metrics 503
+  while the end-to-end operation passed. The stack and its project volumes were
+  removed after the run. Its `frontend/screens/overview.png` capture was read.
+- Dependency and security review: `npm --prefix frontend audit
+  --audit-level=high` found **0 vulnerabilities**. `python -m pip_audit -r
+  requirements.txt -r docker/runtime.txt` found no known vulnerabilities in
+  project requirements. The separate `python -m pip_audit --local` scan of the
+  shared Anaconda environment reported unrelated environment packages; that
+  result is not treated as the project dependency audit.
+- Full authorized SAGD workbook benchmark: **85,397 records, 701 tags**. The
+  flood query plan on SQLite used the covering
+  `idx_sagd_site_import_time (site_id, import_id, occurred_at, row_hash)` index
+  for the pinned active import, with no temporary sort. The calculation still
+  scans the active revision to preserve exact rolling-window and duplicate
+  sensitivity semantics. Current local first/cold response was **3,392.30 ms**;
+  warm median **2,554.09 ms**; warm p95 **2,724.89 ms** (25 timed reads, first 5
+  excluded for warm distribution). This is local in-process SQLite evidence.
+  It is slower than the prior recorded local run (729.00/731.17/869.81 ms), so
+  the code/index change does **not** establish a performance improvement. The
+  optimization result remains IN_PROGRESS; no hosted or production latency
+  claim is made. PostgreSQL `EXPLAIN ANALYZE` on representative production data
+  is still outstanding.
+- Recovery evidence remains synthetic: see `docs/DISASTER_RECOVERY.md`.
+  P1-015 stays **IN_PROGRESS** until production backup inventory, retention,
+  independent key custody, point-in-time restore and representative service
+  recovery have been verified. RPO/RTO values are planning targets only.
+- Forecasting remains disabled: independent validation has not met both 90%
+  recall and 70% specificity.
+- `scripts/verify_all.sh` ran with a disposable PostgreSQL URL and the
+  authorized workbook path and returned `VERIFY_OK`. The branch was not merged.
+  GitHub Actions for the new commit must still complete before PR approval.

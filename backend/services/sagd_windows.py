@@ -7,7 +7,7 @@ from itertools import groupby
 
 def rolling_floods(times, window, threshold, start, end, *, sorted_times=False):
     """Return (start, end, peak) for runs with count > threshold in (t-W, t]."""
-    if not times or start is None or end is None or start >= end:
+    if start is None or end is None or start >= end:
         return []
     if sorted_times:
         counts = [(at, sum(1 for _ in group)) for at, group in groupby(times)]

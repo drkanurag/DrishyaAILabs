@@ -22,6 +22,7 @@ def run(workbook: Path) -> None:
             DRISHYA_DEMO_PASSWORD=secrets.token_urlsafe(24),
             DATABASE_URL=f"sqlite:///{tmp}/benchmark.db",
             REDIS_URL="",
+            DRISHYA_EXTERNAL_WORKER="1",
         )
         from fastapi.testclient import TestClient
         from backend.app.config import settings
@@ -36,6 +37,12 @@ def run(workbook: Path) -> None:
             with get_conn(site_id="sagd-demo-01") as db:
                 import_workbook(db, workbook, "sagd-demo-01", "admin")
                 flood_filter = Filter("sagd-demo-01")
+                active = db.execute(
+                    "SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0",
+                    ("sagd-demo-01",),
+                ).fetchone()
+                if active and active["active_import_id"]:
+                    flood_filter.pin_revision(active["active_import_id"])
                 plan = db.execute(
                     "EXPLAIN QUERY PLAN SELECT occurred_at, import_id, row_hash "
                     "FROM sagd_historical_alarm_records WHERE "
@@ -53,16 +60,20 @@ def run(workbook: Path) -> None:
                 headers={"X-CSRF-Token": client.cookies["drishya_csrf"]},
                 json={"username": "admin", "password": settings.DEMO_PASSWORD},
             ).raise_for_status()
-            path = "/api/v1/historical/overview"
+            path = "/api/v1/historical/floods"
             now = perf_counter()
-            result = client.get(path).raise_for_status().json()
-            cold = (perf_counter() - now) * 1000
+            cold_flood_result = client.get(path).raise_for_status().json()
+            cold_flood = (perf_counter() - now) * 1000
+            result = client.get("/api/v1/historical/overview").raise_for_status().json()
             counts = result["totals"]
             assert (counts["records"], counts["unique_tags"]) == (85_397, 701)
             results = {
                 "historical_records": counts["records"],
                 "tags": counts["unique_tags"],
-                "first_historical_response_ms": round(cold, 2),
+                "first_flood_response_ms": round(cold_flood, 2),
+                "flood_duplicate_sensitivity": cold_flood_result[
+                    "duplicate_sensitivity"
+                ],
                 "app_startup_ms_excluding_workbook_import": round(app_startup_ms, 2),
                 "flood_query_plan": [dict(row) for row in plan],
                 "flood_indexes": [dict(row) for row in flood_indexes],
@@ -72,12 +83,9 @@ def run(workbook: Path) -> None:
                 "/api/v1/historical/floods",
                 "/api/v1/metrics/overview?hours=24",
             ]:
-                if path == "/api/v1/historical/overview":
-                    first_ms = cold
-                else:
-                    started = perf_counter()
-                    client.get(path).raise_for_status()
-                    first_ms = (perf_counter() - started) * 1000
+                started = perf_counter()
+                client.get(path).raise_for_status()
+                first_ms = (perf_counter() - started) * 1000
                 times = []
                 for _ in range(25):
                     now = perf_counter()

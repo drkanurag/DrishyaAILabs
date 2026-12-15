@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+import pytest
+
 from backend.services.shelving import (
     build_review_entry,
     expiry_for,
@@ -99,8 +101,8 @@ def test_notifications_routing_and_dedupe():
             "active": True,
         },
     ]
-    matched = route("CRITICAL_ALARM", routes, role="operator", area="A", shift="day")
-    assert len(matched) == 1
+    with pytest.raises(ValueError, match="trusted recipient assignments"):
+        route("CRITICAL_ALARM", routes, role="operator", area="A", shift="day")
     try:
         route("UNKNOWN", routes, role="operator")
         assert False

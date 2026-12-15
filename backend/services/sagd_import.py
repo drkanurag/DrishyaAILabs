@@ -200,7 +200,7 @@ def _insert_rows(db: Database, site_id: str, import_id: str, rows: list[tuple]) 
                 site_id,
                 import_id,
                 order,
-                occurred_at,
+                occurred_at if postgres else occurred_at.isoformat(sep=" "),
                 tag,
                 value,
                 group,
@@ -347,7 +347,7 @@ def import_workbook(
             digest,
             summary["sheets"]["historical_rows"],
             actor,
-            _now(),
+            _now() if db.conn.dialect.name == "postgresql" else _now().isoformat(),
         ),
     )
     if not rows:
@@ -366,9 +366,17 @@ def import_workbook(
             stored,
             rejected,
             repeated,
-            bundle.viz_df["Date Timestamp"].min().to_pydatetime(),
-            bundle.viz_df["Date Timestamp"].max().to_pydatetime(),
-            _now(),
+            (
+                bundle.viz_df["Date Timestamp"].min().to_pydatetime()
+                if db.conn.dialect.name == "postgresql"
+                else bundle.viz_df["Date Timestamp"].min().isoformat(sep=" ")
+            ),
+            (
+                bundle.viz_df["Date Timestamp"].max().to_pydatetime()
+                if db.conn.dialect.name == "postgresql"
+                else bundle.viz_df["Date Timestamp"].max().isoformat(sep=" ")
+            ),
+            _now() if db.conn.dialect.name == "postgresql" else _now().isoformat(),
             import_id,
         ),
     )

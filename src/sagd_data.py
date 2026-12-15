@@ -172,7 +172,7 @@ def _normalise_viz_sheet(raw: pd.DataFrame) -> pd.DataFrame:
     viz["Year"] = viz["Date Timestamp"].dt.year
     viz["Month"] = viz["Date Timestamp"].dt.month
     viz["YearMonth"] = viz["Date Timestamp"].dt.to_period("M").astype(str)
-    viz["DayOfWeek"] = viz["Date Timestamp"].dt.dayofweek
+    viz["DayOfWeek"] = viz["Date Timestamp"].dt.day_of_week
     viz["DayName"] = viz["Date Timestamp"].dt.day_name()
     viz["Hour"] = viz["Date Timestamp"].dt.hour
     viz["Shift"] = viz["Hour"].map(_assign_shift)

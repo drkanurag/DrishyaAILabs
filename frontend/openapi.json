@@ -862,11 +862,53 @@
             "title": "Entity Id",
             "type": "string"
           },
+          "inbox_category": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Inbox Category",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "priority": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Priority",
+            "type": "string"
+          },
           "recipient": {
             "maxLength": 128,
             "minLength": 1,
             "title": "Recipient",
             "type": "string"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Type"
           },
           "route_id": {
             "anyOf": [
@@ -883,7 +925,10 @@
         "required": [
           "category",
           "entity_id",
-          "recipient"
+          "recipient",
+          "inbox_category",
+          "priority",
+          "message"
         ],
         "title": "EnqueueIn",
         "type": "object"
@@ -1537,6 +1582,26 @@
           "category"
         ],
         "title": "NotificationRouteIn",
+        "type": "object"
+      },
+      "NotificationRouteTestIn": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "recipient": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Recipient",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category",
+          "recipient"
+        ],
+        "title": "NotificationRouteTestIn",
         "type": "object"
       },
       "OperationalRepetitionRule": {
@@ -5859,9 +5924,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Body",
-                "type": "object"
+                "$ref": "#/components/schemas/NotificationRouteTestIn"
               }
             }
           },

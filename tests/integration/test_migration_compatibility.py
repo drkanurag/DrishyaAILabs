@@ -62,4 +62,76 @@ def test_main_schema_migrates_to_unified_history_without_data_loss(tmp_path):
 
 
 def test_verified_schema_migrates_to_unified_history_without_data_loss(tmp_path):
-    _preserve_site_through_upgrade(tmp_path / "verified-schema.db", "0002_site_controls")
+    _preserve_site_through_upgrade(
+        tmp_path / "verified-schema.db", "0002_site_controls"
+    )
+
+
+def test_notification_payload_migration_backfills_and_flags_unrecoverable_rows(
+    tmp_path,
+):
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'notification-payload.db').as_posix()}"
+    )
+    try:
+        with engine.begin() as connection:
+            _upgrade(connection, "0013_canonical_alarm_identity")
+            connection.execute(
+                text(
+                    "INSERT INTO sites(site_id,name,created_at) VALUES('payload-site','Payload test','2026-01-01')"
+                )
+            )
+            connection.execute(
+                text(
+                    """INSERT INTO notifications
+                       (notification_id,site_id,category,priority,message,recipient_username,created_at)
+                       VALUES('recoverable','payload-site','FLOOD','HIGH','Flood at P-1','u','2026-01-01')"""
+                )
+            )
+            connection.execute(
+                text(
+                    """INSERT INTO notification_deliveries
+                       (delivery_id,site_id,category,dedupe_key,recipient,status,attempts,created_at)
+                       VALUES('recoverable','payload-site','FLOOD','old-key','u','PENDING',0,'2026-01-01'),
+                             ('missing','payload-site','FLOOD','missing-key','u','PENDING',0,'2026-01-01')"""
+                )
+            )
+            _upgrade(connection, "head")
+            recovered = (
+                connection.execute(
+                    text(
+                        "SELECT inbox_category,priority,message,needs_review,status FROM notification_deliveries WHERE delivery_id='recoverable'"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            missing = (
+                connection.execute(
+                    text(
+                        "SELECT message,needs_review,status,last_error FROM notification_deliveries WHERE delivery_id='missing'"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert tuple(recovered.values()) == (
+                "FLOOD",
+                "HIGH",
+                "Flood at P-1",
+                0,
+                "PENDING",
+            )
+            assert missing["message"] is None
+            assert missing["needs_review"] == 1
+            assert missing["status"] == "FAILED"
+            assert "manual review required" in missing["last_error"]
+            review_audit = connection.execute(
+                text(
+                    """SELECT COUNT(*) FROM audit_logs WHERE action='NOTIFICATION_REVIEW_REQUIRED'
+                       AND resource_id='missing'"""
+                )
+            ).scalar_one()
+            assert review_audit == 1
+    finally:
+        engine.dispose()

@@ -287,7 +287,7 @@ def test_timestamps_and_constraints_match_a_fresh_install():
     for name in ("activated_at", "cleared_at", "acknowledged_at"):
         assert columns[name] == "timestamp with time zone"
     assert constraint is not None
-    assert head == "0013_canonical_alarm_identity"
+    assert head == "0014_notification_payloads"
 
     # The database rejects a clearance that precedes its activation.
     tag = "PG-CONSTRAINT"
@@ -500,7 +500,7 @@ def test_upgrade_rolls_back_earlier_site_when_mixed_order_is_ambiguous():
             conn.execute(
                 sa.text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            == "0013_canonical_alarm_identity"
+                == "0014_notification_payloads"
         )
         conn.rollback()
 

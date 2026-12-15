@@ -338,7 +338,10 @@ def create_notification_route(
         raise HTTPException(422, "unknown category")
     site = current_site.get()
     with get_conn() as conn:
-        return G.notification_route_create(conn, site, actor, body.model_dump())
+        try:
+            return G.notification_route_create(conn, site, actor, body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/notification-routes")
@@ -356,6 +359,11 @@ class EnqueueIn(BaseModel):
     category: str
     entity_id: str = Field(min_length=1, max_length=60)
     recipient: str = Field(min_length=1, max_length=128)
+    inbox_category: str = Field(min_length=1, max_length=64)
+    priority: str = Field(min_length=1, max_length=32)
+    message: str = Field(min_length=1, max_length=2000)
+    resource_type: str | None = Field(default=None, max_length=64)
+    resource_id: str | None = Field(default=None, max_length=128)
     route_id: str | None = None
 
 
@@ -366,49 +374,59 @@ def enqueue_notification(body: EnqueueIn, actor=Depends(permission("write:all"))
     site = current_site.get()
     with get_conn() as conn:
         member = conn.execute(
-            """SELECT 1 FROM users u JOIN memberships m ON m.user_id=u.user_id
-               WHERE m.site_id=:p0 AND u.username=:p1 AND u.is_active=TRUE""",
+            """SELECT m.role_name FROM users u JOIN memberships m ON m.user_id=u.user_id
+               WHERE m.site_id=:p0 AND u.username=:p1 AND u.is_active=1""",
             (site, body.recipient),
         ).fetchone()
         if not member:
             raise HTTPException(422, "recipient is not an active site member")
-        if (
-            body.route_id
-            and not conn.execute(
-                """SELECT 1 FROM notification_routes WHERE site_id=:p0 AND route_id=:p1
-               AND category=:p2 AND active=TRUE""",
-                (site, body.route_id, body.category),
-            ).fetchone()
-        ):
-            raise HTTPException(422, "route is not active for this site and category")
-        return G.notification_enqueue(
-            conn,
-            site,
-            body.category,
-            body.entity_id,
-            body.recipient,
-            body.route_id,
-            actor=actor,
-        )
+        try:
+            return G.notification_enqueue(
+                conn,
+                site,
+                body.category,
+                body.entity_id,
+                body.recipient,
+                body.route_id,
+                inbox_category=body.inbox_category,
+                priority=body.priority,
+                message=body.message,
+                resource_type=body.resource_type,
+                resource_id=body.resource_id,
+                role_name=member["role_name"],
+                actor=actor,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+class NotificationRouteTestIn(BaseModel):
+    category: str
+    recipient: str = Field(min_length=1, max_length=128)
 
 
 @router.post("/notification-routes/test")
-def test_routing(body: dict[str, Any], actor=Depends(get_current_actor)):
+def test_routing(body: NotificationRouteTestIn, actor=Depends(get_current_actor)):
     site = actor["site_id"]
     with get_conn() as conn:
+        member = conn.execute(
+            """SELECT m.role_name FROM users u JOIN memberships m ON m.user_id=u.user_id
+               WHERE m.site_id=:p0 AND u.username=:p1 AND u.is_active=1""",
+            (site, body.recipient),
+        ).fetchone()
+        if not member:
+            raise HTTPException(422, "recipient is not an active site member")
         rows = conn.execute(
-            "SELECT * FROM notification_routes WHERE site_id=:p0", (site,)
+            """SELECT * FROM notification_routes WHERE site_id=:p0
+               AND category=:p1 AND active=TRUE ORDER BY route_id""",
+            (site, body.category),
         ).fetchall()
         routes = [dict(r) for r in rows]
-    return {
-        "routes": route_notifications(
-            body.get("category", "INFORMATIONAL"),
-            routes,
-            role=body.get("role"),
-            area=body.get("area"),
-            shift=body.get("shift"),
-        )
-    }
+    try:
+        matched = route_notifications(body.category, routes, role=member["role_name"])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"recipient": body.recipient, "routes": matched}
 
 
 class ConnectorIn(BaseModel):

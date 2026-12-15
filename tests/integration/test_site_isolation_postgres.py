@@ -399,6 +399,23 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
             == 403
         )
         client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        routed = client.post(
+            "/api/v1/notification-routes/test",
+            json={"category": "INFORMATIONAL", "recipient": "admin"},
+        )
+        assert routed.is_success, routed.text
+        enqueued = client.post(
+            "/api/v1/notifications/enqueue",
+            json={
+                "category": "INFORMATIONAL",
+                "entity_id": f"pg-enqueue-{uuid.uuid4()}",
+                "recipient": "admin",
+                "inbox_category": "INFORMATIONAL",
+                "priority": "MEDIUM",
+                "message": "PostgreSQL enqueue integration",
+            },
+        )
+        assert enqueued.is_success, enqueued.text
         simulated = client.post("/api/v1/events/simulate?count=3")
         assert simulated.is_success, simulated.text
         assert len(simulated.json()["results"]) == 3
@@ -439,7 +456,7 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
                     ),
                     delivery_params,
                 ).scalar_one()
-                == 3
+                == 0
             )
         with _as(app_engine, OTHER_SITE) as conn:
             assert (
@@ -482,7 +499,19 @@ def test_api_uses_restricted_login_and_scopes_reused_connections(
     # from the automatic deliveries created above.
     from backend.services.notifications import deliver_inbox_batch
 
-    deliver_inbox_batch(SITE)
+    assert deliver_inbox_batch(SITE) >= 3
+    with _as(app_engine, SITE) as conn:
+        assert (
+            conn.execute(
+                sa.text(
+                    "SELECT COUNT(*) FROM notifications WHERE notification_id IN ("
+                    + delivery_slots
+                    + ")"
+                ),
+                delivery_params,
+            ).scalar_one()
+            == 3
+        )
 
 
 def test_concurrent_notification_enqueue_and_claim_are_atomic(app_engine):
@@ -508,7 +537,16 @@ def test_concurrent_notification_enqueue_and_claim_are_atomic(app_engine):
 
     entity = f"test-{uuid.uuid4()}"
     roles = concurrently(
-        lambda db: notification_enqueue(db, SITE, "MAINTENANCE", entity, "admin")
+        lambda db: notification_enqueue(
+            db,
+            SITE,
+            "MAINTENANCE",
+            entity,
+            "admin",
+            inbox_category="MAINTENANCE",
+            priority="MEDIUM",
+            message="Maintenance event",
+        )
     )
     assert sorted(row["status"] for row in roles) == ["DEDUPED"] * 3 + ["PENDING"]
     did = next(row["delivery_id"] for row in roles if row["status"] == "PENDING")

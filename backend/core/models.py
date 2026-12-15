@@ -13,9 +13,11 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -526,9 +528,7 @@ class ModelEvaluation(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
-    __table_args__ = (
-        Index("idx_notifications_site_read", "site_id", "is_read", "created_at"),
-    )
+    __table_args__ = (Index("ix_notifications_time", "site_id", "created_at"),)
 
     notification_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     site_id: Mapped[str] = mapped_column(
@@ -536,14 +536,24 @@ class Notification(Base):
     )
     category: Mapped[str] = mapped_column(String(64), nullable=False)
     priority: Mapped[str] = mapped_column(String(32), nullable=False, default="MEDIUM")
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     resource_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     recipient_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+class NotificationRead(Base):
+    __tablename__ = "notification_reads"
+    __table_args__ = (PrimaryKeyConstraint("notification_id", "user_id"),)
+
+    notification_id: Mapped[str] = mapped_column(
+        ForeignKey("notifications.notification_id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
     )
 
 
@@ -848,12 +858,20 @@ class NotificationDelivery(Base):
         ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
     )
     category: Mapped[str] = mapped_column(String(64), nullable=False)
+    inbox_category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    priority: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resource_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     dedupe_key: Mapped[str] = mapped_column(String(255), nullable=False)
     recipient: Mapped[str] = mapped_column(String(128), nullable=False)
     route_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     next_attempt_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

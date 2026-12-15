@@ -52,15 +52,34 @@ class Database:
     def __init__(self, conn):
         self.conn = conn
 
+    def _bind_params(self, params):
+        values = {f"p{i}": value for i, value in enumerate(params)}
+        if self.conn.dialect.name == "sqlite":
+            return {
+                key: value.isoformat(sep=" ") if isinstance(value, datetime) else value
+                for key, value in values.items()
+            }
+        return values
+
     def execute(self, sql, params=()):
         query = text(sql)
-        result = self.conn.execute(query, {f"p{i}": v for i, v in enumerate(params)})
+        result = self.conn.execute(query, self._bind_params(params))
+        return result.mappings() if result.returns_rows else result
+
+    def stream(self, sql, params=(), *, batch_size=10000):
+        """Stream PostgreSQL results; use SQLite's faster native fetch path."""
+        if self.conn.dialect.name == "sqlite":
+            return self.execute(sql, params).fetchall()
+        connection = self.conn.execution_options(
+            stream_results=True, yield_per=batch_size
+        )
+        result = connection.execute(
+            text(sql), {f"p{i}": v for i, v in enumerate(params)}
+        )
         return result.mappings() if result.returns_rows else result
 
     def executemany(self, sql, rows):
-        return self.conn.execute(
-            text(sql), [{f"p{i}": v for i, v in enumerate(row)} for row in rows]
-        )
+        return self.conn.execute(text(sql), [self._bind_params(row) for row in rows])
 
 
 def set_transaction_site(db: Database, site_id: str | None) -> None:
@@ -135,13 +154,23 @@ def init_database(*, administration: bool = False):
         return
     config = Config()
     config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
-    with engine.begin() as conn:
-        if engine.dialect.name == "postgresql":
-            conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))
-        else:
+    if engine.dialect.name == "postgresql":
+        # Hold a session lock while allowing Alembic to commit each revision.
+        # The notification migration creates a PostgreSQL index concurrently,
+        # which cannot run inside init_database's previous outer transaction.
+        with engine.connect() as conn:
+            conn.execute(text("SELECT pg_advisory_lock(725195)"))
+            conn.commit()
+            try:
+                config.attributes["connection"] = conn
+                command.upgrade(config, "head")
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(725195)"))
+    else:
+        with engine.begin() as conn:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
-        config.attributes["connection"] = conn
-        command.upgrade(config, "head")
+            config.attributes["connection"] = conn
+            command.upgrade(config, "head")
     if settings.SEED:
         with get_conn() as conn:
             if engine.dialect.name == "postgresql":

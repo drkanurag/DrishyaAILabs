@@ -21,6 +21,13 @@ def actor(name):
     return {"username": name, "role": "supervisor"}
 
 
+def enqueue(db, *args, **kwargs):
+    kwargs.setdefault("inbox_category", "INFORMATIONAL")
+    kwargs.setdefault("priority", "MEDIUM")
+    kwargs.setdefault("message", "maintenance notification")
+    return gov.notification_enqueue(db, *args, **kwargs)
+
+
 def test_shelving_cannot_approve_own_or_overdue_request(db, monkeypatch):
     time = datetime(2026, 1, 1, tzinfo=UTC)
     monkeypatch.setattr(gov, "_now", lambda: time)
@@ -58,9 +65,10 @@ def test_change_proposal_requires_sequential_independent_evidence(db):
             "safety_review": "reviewed",
         },
     )["proposal_id"]
-    decide = lambda user, state, note="evidence": gov.change_proposal_decide(
-        db, "site", actor(user), pid, state, note
-    )
+
+    def decide(user, state, note="evidence"):
+        return gov.change_proposal_decide(db, "site", actor(user), pid, state, note)
+
     with pytest.raises(ValueError):
         decide("reviewer", "IMPLEMENTED")
     with pytest.raises(ValueError):
@@ -75,14 +83,8 @@ def test_change_proposal_requires_sequential_independent_evidence(db):
 
 
 def test_notification_enqueue_deduplicates_and_initializes_attempts(db):
-    assert (
-        gov.notification_enqueue(db, "site", "MAINTENANCE", "one", "u")["status"]
-        == "PENDING"
-    )
-    assert (
-        gov.notification_enqueue(db, "site", "MAINTENANCE", "one", "u")["status"]
-        == "DEDUPED"
-    )
+    assert enqueue(db, "site", "MAINTENANCE", "one", "u")["status"] == "PENDING"
+    assert enqueue(db, "site", "MAINTENANCE", "one", "u")["status"] == "DEDUPED"
     assert (
         db.execute("SELECT attempts FROM notification_deliveries").fetchone()[
             "attempts"
@@ -119,7 +121,7 @@ def test_delivery_lease_retry_and_stale_completion(db):
     from backend.services.notifications import claim_delivery, finish_delivery
 
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    gov.notification_enqueue(db, "site", "MAINTENANCE", "one", "u")
+    enqueue(db, "site", "MAINTENANCE", "one", "u")
     assert not claim_delivery(db, "another", now)
     first = claim_delivery(db, "site", now)
     assert first["attempts"] == 1
@@ -137,7 +139,7 @@ def test_notification_delivery_audit_has_every_accepted_transition(db):
     from backend.services.notifications import claim_delivery, finish_delivery
 
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    queued = gov.notification_enqueue(db, "site", "MAINTENANCE", "one", "u")
+    queued = enqueue(db, "site", "MAINTENANCE", "one", "u")
     delivery = claim_delivery(db, "site", now)
     assert finish_delivery(db, "site", delivery, now, delivered=False)
     later = now + timedelta(seconds=15)
@@ -159,24 +161,18 @@ def test_notification_delivery_audit_has_every_accepted_transition(db):
 
 
 def test_notification_dedup_does_not_alias_entity_and_recipient(db):
-    first = gov.notification_enqueue(db, "site", "MAINTENANCE", "part:x", "u")
-    second = gov.notification_enqueue(db, "site", "MAINTENANCE", "part", "x:u")
+    first = enqueue(db, "site", "MAINTENANCE", "part:x", "u")
+    second = enqueue(db, "site", "MAINTENANCE", "part", "x:u")
     assert first["status"] == second["status"] == "PENDING"
     assert first["delivery_id"] != second["delivery_id"]
 
 
-def test_notification_legacy_key_prevents_redelivery_but_not_false_collision(db):
+def test_notification_hash_constraint_deduplicates_without_legacy_key_predicate(db):
     db.execute(
         """INSERT INTO notification_deliveries
            (delivery_id,site_id,category,dedupe_key,recipient,status,attempts,created_at)
            VALUES ('legacy','site','MAINTENANCE','MAINTENANCE:part:x:u','u',
                    'DELIVERED',1,'2026-01-01T00:00:00+00:00')"""
     )
-    assert (
-        gov.notification_enqueue(db, "site", "MAINTENANCE", "part:x", "u")["status"]
-        == "DEDUPED"
-    )
-    assert (
-        gov.notification_enqueue(db, "site", "MAINTENANCE", "part", "x:u")["status"]
-        == "PENDING"
-    )
+    assert enqueue(db, "site", "MAINTENANCE", "part:x", "u")["status"] == "PENDING"
+    assert enqueue(db, "site", "MAINTENANCE", "part", "x:u")["status"] == "PENDING"

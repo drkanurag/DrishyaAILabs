@@ -73,9 +73,33 @@ The latest branch run at `2944ca8` measured **0.179 s** synthetic recovery
 lag (one committed fixture marker absent) and **0.271 s** restore and validation
 time against a pre-provisioned target. This is also fixture-only evidence.
 
+At branch commit `83e1aba`, CI run [49345590808](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49345590808)
+passed the recovery workflow. Recovery run
+[49345590835](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49345590835)
+measured **0.182 s** synthetic lag with one fixture marker absent and **0.402 s**
+for restore validation on a pre-provisioned target. These results describe the
+fixture and test setup only; they do not establish production backup readiness,
+production RPO/RTO, or achievement of the planning targets above.
+
 The timing excludes cluster provisioning, production archive transfer, WAL
 replay at representative volume, application restart and traffic recovery. The
 drill reads no configured production database, backup or key. Production
 readiness still requires evidence of offsite encrypted backups, independently
 managed keys and roles, retention and point-in-time recovery, and authorized
 representative-size restore and service recovery drills.
+
+## Status in this branch
+
+P1-015 remains **IN_PROGRESS**. The automated encrypted restore workflow and
+the PostgreSQL migration/integration tests exercise disposable synthetic
+fixtures. They do not validate actual production backup creation, retention,
+offsite replication, key access, point-in-time recovery or recovery of the full
+service. The measured sub-second synthetic lag and restore durations above are
+test-fixture measurements only. The 15-minute/24-hour RPO and 4-hour/8-hour RTO
+figures remain targets, not achieved results.
+
+The current branch adds Alembic revision `0014_notification_payloads`; a
+production recovery rehearsal must use an isolated restore and apply
+`alembic upgrade head` before validating inbox delivery, site isolation and
+audit history. No production backup, historical data or production key was used
+for the local tests documented in `docs/V5_2_IMPLEMENTATION_TRACKER.md`.

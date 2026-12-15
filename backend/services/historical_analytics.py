@@ -322,7 +322,15 @@ def floods(
     limit: int = 50,
 ) -> dict[str, Any]:
     """More than ``threshold`` alarms in a rolling window is a flood."""
-    site_range = _range_metadata(db, Filter(f.site_id))
+    revision = db.execute(
+        "SELECT active_import_id FROM sagd_active_revisions WHERE site_id=:p0",
+        (f.site_id,),
+    ).fetchone()
+    active_import = revision["active_import_id"] if revision else None
+    site_filter = Filter(f.site_id)
+    if active_import:
+        site_filter.pin_revision(active_import)
+    site_range = _range_metadata(db, site_filter)
     first, last = site_range["first_at"], site_range["last_at"]
     start = _as_datetime(first) if first else None
     end = _as_datetime(last) if last else None
@@ -341,13 +349,44 @@ def floods(
         alarm_type=f.alarm_type,
         severity=f.severity,
     )
-    rows = db.execute(
-        f"""SELECT occurred_at, import_id, row_hash FROM sagd_historical_alarm_records
-            WHERE {scan.where} ORDER BY occurred_at""",
+    range_filter = Filter(
+        f.site_id,
+        start=f.start,
+        end=f.end,
+        tag=f.tag,
+        alarm_group=f.alarm_group,
+        alarm_type=f.alarm_type,
+        severity=f.severity,
+    )
+    if active_import:
+        scan.pin_revision(active_import)
+        range_filter.pin_revision(active_import)
+    rows = db.stream(
+        f"""SELECT occurred_at, import_id, row_hash
+            FROM sagd_historical_alarm_records WHERE {scan.where}
+            ORDER BY occurred_at""",
         tuple(scan.params),
-    ).fetchall()
-    times = [_as_datetime(row["occurred_at"]) for row in rows]
+    )
+    times, sensitivity_times = [], []
+    seen = set()
+    repeated_rows = 0
+    for row in rows:
+        at = _as_datetime(row["occurred_at"])
+        times.append(at)
+        key = (row["import_id"], row["row_hash"])
+        if row["row_hash"] and key in seen:
+            repeated_rows += 1
+        else:
+            sensitivity_times.append(at)
+            if row["row_hash"]:
+                seen.add(key)
+    # Release driver rows and the exact-repeat set before the window passes.
+    del rows, seen
     observed = rolling_floods(times, window, threshold, start, end, sorted_times=True)
+    unique_observed = rolling_floods(
+        sensitivity_times, window, threshold, start, end, sorted_times=True
+    )
+
     episodes = [
         {
             "started_at": str(begin),
@@ -364,20 +403,6 @@ def floods(
         max(0, (end - start).total_seconds())
         if start is not None and end is not None
         else 0
-    )
-    sensitivity_times = []
-    seen = set()
-    repeated_rows = 0
-    for time, row in zip(times, rows):
-        key = (row["import_id"], row["row_hash"])
-        if row["row_hash"] and key in seen:
-            repeated_rows += 1
-            continue
-        if row["row_hash"]:
-            seen.add(key)
-        sensitivity_times.append(time)
-    dedup = rolling_floods(
-        sensitivity_times, window, threshold, start, end, sorted_times=True
     )
     monthly: dict[str, int] = {}
     for episode in episodes:
@@ -401,14 +426,19 @@ def floods(
         "observation_basis": "Estimate using the site log timestamp envelope intersected with the requested range; silence and unknown downtime are not distinguishable.",
         "duplicate_sensitivity": {
             "repeated_rows_in_scan": repeated_rows,
-            "episodes_without_exact_repeats": len(dedup),
+            "episodes_without_exact_repeats": len(unique_observed),
             "time_in_flood_percent_without_exact_repeats": (
-                round(100 * sum((b - a).total_seconds() for a, b, _ in dedup) / span, 2)
+                round(
+                    100
+                    * sum((b - a).total_seconds() for a, b, _ in unique_observed)
+                    / span,
+                    2,
+                )
                 if span
                 else None
             ),
         },
-        "range": _range_metadata(db, f),
+        "range": _range_metadata(db, range_filter),
         "note": "The case recommends keeping flood time under 1% of total time.",
     }
 
