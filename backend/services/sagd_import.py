@@ -14,6 +14,7 @@ Import rules:
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,8 +52,12 @@ def row_hash(
     alarm_group: str,
     alarm_type: str,
 ) -> str:
-    text = f"{occurred_at.isoformat()}|{tag_name}|{severity}|{alarm_group}|{alarm_type}"
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    payload = json.dumps(
+        [occurred_at.isoformat(), tag_name, int(severity), alarm_group, alarm_type],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _now() -> datetime:

@@ -243,3 +243,10 @@ approves and the service is available.
 - GREEN: `npm run api:types` in `frontend` regenerated the file from the checked-in OpenAPI document. The diff adds `NotificationRouteTestIn`, the route fields and the typed request body. No endpoint or runtime behavior changed.
 - Verification: `npm run typecheck`, `npm run lint`, `npm test` (**20 passed across 6 files**) and `npm run build` passed. Regeneration produced the reviewed 21-line generated-type correction.
 - Rollback: restore `frontend/src/types/generated-api.ts` from the prior revision. The documented OpenAPI source remains unchanged.
+
+## Historical row hash collision fix (2026-12-17)
+
+- RED: `python -m pytest tests/unit/test_sagd_row_hash.py -q` reproduced a collision for rows whose alarm group/type delimiter boundaries differed; **1 failed, 1 passed**.
+- GREEN: `row_hash` now hashes compact structured JSON with UTF-8 and preserves Unicode. No existing dataset rows are rewritten; only future imports use the corrected digest.
+- Verification: targeted unit test **2 passed**; Ruff format and lint passed after formatting the new test.
+- Rollback: revert the `row_hash` implementation and its unit test. Existing sealed dataset revisions remain unchanged.
