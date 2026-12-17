@@ -66,6 +66,11 @@ class Database:
 @contextmanager
 def get_conn():
     with database_engine(settings.DATABASE_URL).begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(
+                text("SELECT set_config('app.site_id', :site, true)"),
+                {"site": current_site.get() or ""},
+            )
         yield Database(conn)
 
 

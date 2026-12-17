@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 NAME=drishya_v52_parity
 PORT=55435
-BASE="postgresql+psycopg://postgres:test@127.0.0.1:${PORT}"
+BASE="postgresql+psycopg://postgres:test@127.0.0.1:${PORT}" # pragma: allowlist secret
 
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1; }
 trap cleanup EXIT

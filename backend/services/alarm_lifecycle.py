@@ -89,13 +89,112 @@ def record_membership(db, site_id: str, event_id: str, instance_id: str) -> None
     )
 
 
+def _closed_instance_containing(db, site_id: str, identity: str, occurred_at: str):
+    return db.execute(
+        """SELECT instance_id, canonical_alarm_id, activation_event_id,
+                  activated_at, cleared_at, acknowledged_at
+           FROM alarm_instances
+           WHERE site_id=:p0 AND canonical_alarm_id=:p1 AND cleared_at IS NOT NULL
+             AND activated_at <= :p2 AND cleared_at >= :p2
+           ORDER BY activated_at DESC, instance_id DESC LIMIT 1""",
+        (site_id, identity, occurred_at),
+    ).fetchone()
+
+
+def _latest_closed_instance(db, site_id: str, identity: str):
+    return db.execute(
+        """SELECT instance_id, canonical_alarm_id, activation_event_id,
+                  activated_at, cleared_at, acknowledged_at
+           FROM alarm_instances
+           WHERE site_id=:p0 AND canonical_alarm_id=:p1 AND cleared_at IS NOT NULL
+           ORDER BY cleared_at DESC, instance_id DESC LIMIT 1""",
+        (site_id, identity),
+    ).fetchone()
+
+
 def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
     """Project one ingested alarm event onto its activation instances."""
     identity = _event_identity(record)
     site_id = record["site_id"]
     state = record["state"]
 
+    existing_membership = instance_for_event(db, site_id, record)
+    if existing_membership is not None:
+        return {
+            "canonical_alarm_id": identity,
+            "instance_id": existing_membership["instance_id"],
+            "status": "ALREADY_LINKED",
+        }
+
+    if db.conn.dialect.name == "postgresql":
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
+            (identity,),
+        )
+
     if state == "ACTIVE":
+        event_time = as_utc(record["occurred_at"])
+
+        # Check if a late ACTIVE belongs to an already-closed historical activation interval.
+        hist = _closed_instance_containing(db, site_id, identity, record["occurred_at"])
+        if hist is not None:
+            record_membership(db, site_id, record["event_id"], hist["instance_id"])
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": hist["instance_id"],
+                "status": "HISTORICAL_ACTIVE_MATCHED",
+            }
+
+        latest_closed = _latest_closed_instance(db, site_id, identity)
+        open_inst = _open_instance(db, site_id, identity)
+        if open_inst is not None:
+            activation_time = as_utc(open_inst["activated_at"])
+            if event_time < activation_time:
+                if open_inst["acknowledged_at"] is None and (
+                    latest_closed is None
+                    or event_time >= as_utc(latest_closed["cleared_at"])
+                ):
+                    db.execute(
+                        """UPDATE alarm_instances
+                           SET activated_at=:p0, activation_event_id=:p1
+                           WHERE instance_id=:p2 AND site_id=:p3 AND cleared_at IS NULL""",
+                        (
+                            record["occurred_at"],
+                            record["event_id"],
+                            open_inst["instance_id"],
+                            site_id,
+                        ),
+                    )
+                    record_membership(
+                        db, site_id, record["event_id"], open_inst["instance_id"]
+                    )
+                    return {
+                        "canonical_alarm_id": identity,
+                        "instance_id": open_inst["instance_id"],
+                        "status": "ALREADY_ACTIVE",
+                    }
+                return {
+                    "canonical_alarm_id": identity,
+                    "instance_id": None,
+                    "status": "LATE_ACTIVE_BEFORE_OPEN",
+                }
+            record_membership(db, site_id, record["event_id"], open_inst["instance_id"])
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": open_inst["instance_id"],
+                "status": "ALREADY_ACTIVE",
+            }
+
+        if latest_closed is not None and event_time < as_utc(
+            latest_closed["cleared_at"]
+        ):
+            # Do not open a live uncleared activation for an out-of-order historical ACTIVE.
+            return {
+                "canonical_alarm_id": identity,
+                "instance_id": None,
+                "status": "LATE_ACTIVE_AFTER_CLOSED",
+            }
+
         instance_id = str(uuid.uuid4())
         inserted = db.execute(
             """INSERT INTO alarm_instances

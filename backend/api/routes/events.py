@@ -143,15 +143,19 @@ async def stream(
         global subscribers
         nonlocal cursor
         subscribers += 1
+        last_auth_check = asyncio.get_running_loop().time()
         try:
             yield f"id: {cursor}\nretry: 2000\nevent: connected\ndata: {{}}\n\n"
             while not await request.is_disconnected():
-                try:
-                    await run_in_threadpool(
-                        resolve_actor, request.cookies["drishya_session"], site_id
-                    )
-                except HTTPException:
-                    return
+                now_loop = asyncio.get_running_loop().time()
+                if now_loop - last_auth_check >= 30.0:
+                    try:
+                        await run_in_threadpool(
+                            resolve_actor, request.cookies["drishya_session"], site_id
+                        )
+                    except HTTPException:
+                        return
+                    last_auth_check = now_loop
                 items = await run_in_threadpool(replay, site_id, cursor)
                 for item in items:
                     cursor = item.pop("seq")
@@ -182,6 +186,8 @@ def list_events(
     start: datetime | None = None,
     end: datetime | None = None,
     order: Literal["asc", "desc"] = "desc",
+    cursor_time: datetime | None = None,
+    cursor_id: str | None = None,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
@@ -222,17 +228,49 @@ def list_events(
             )
             + ")"
         )
+    if (cursor_time is None) ^ (cursor_id is None):
+        raise HTTPException(422, "Both cursor_time and cursor_id are required together")
+
+    base_where = " AND ".join(clauses)
+    base_params = list(params)
+    if cursor_time is not None and cursor_id is not None:
+        if not cursor_time.tzinfo:
+            raise HTTPException(422, "UTC offset required for cursor_time")
+        ctime = bind(cursor_time.astimezone(timezone.utc).isoformat())
+        cid = bind(cursor_id)
+        cmp_op = "<" if order == "desc" else ">"
+        clauses.append(f"(occurred_at, event_id) {cmp_op} ({ctime}, {cid})")
+
     where = " AND ".join(clauses)
     with get_conn() as db:
         n = db.execute(
-            f"SELECT count(*) AS n FROM alarm_events WHERE {where}", params
+            f"SELECT count(*) AS n FROM alarm_events WHERE {base_where}", base_params
         ).fetchone()["n"]
-        rows = db.execute(
-            f"""SELECT event_id,source_event_id,site_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,acknowledged_by,acknowledged_at,occurred_at,received_at,provenance FROM alarm_events WHERE {where}
-        ORDER BY occurred_at {order},event_id LIMIT {bind(limit)} OFFSET {bind(offset)}""",
-            params,
+        offset_clause = (
+            ""
+            if (cursor_time is not None and cursor_id is not None)
+            else f" OFFSET {bind(offset)}"
         )
-        return dict(total=n, limit=limit, offset=offset, items=[dict(r) for r in rows])
+        rows = [
+            dict(r)
+            for r in db.execute(
+                f"""SELECT event_id,source_event_id,site_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,acknowledged_by,acknowledged_at,occurred_at,received_at,provenance FROM alarm_events WHERE {where}
+            ORDER BY occurred_at {order},event_id {order} LIMIT {bind(limit + 1)}{offset_clause}""",
+                params,
+            )
+        ]
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        next_ct = page_rows[-1]["occurred_at"] if (has_more and page_rows) else None
+        next_cid = page_rows[-1]["event_id"] if (has_more and page_rows) else None
+        return dict(
+            total=n,
+            limit=limit,
+            offset=offset,
+            next_cursor_time=next_ct,
+            next_cursor_id=next_cid,
+            items=page_rows,
+        )
 
 
 @router.get("/{event_id}", response_model=AlarmEventResponse)

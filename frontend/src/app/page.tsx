@@ -15,7 +15,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -49,29 +49,56 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const pending = useRef<AbortController | null>(null);
+  const queued = useRef(false);
+  const mounted = useRef(true);
+
+  const loadData = useCallback(async (): Promise<void> => {
+    if (pending.current) {
+      queued.current = true;
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
     try {
-      const [ov, ba] = await Promise.all([
-        api.getOverview(site, hours),
-        api.getBadActors(site, hours),
+      const [ov, ba] = await Promise.allSettled([
+        api.getOverview(site, hours, controller.signal),
+        api.getBadActors(site, hours, controller.signal),
       ]);
-      setOverview(ov);
-      setBadActors(ba.bad_actors);
+      if (mounted.current && !controller.signal.aborted) {
+        if (ov.status === "fulfilled") setOverview(ov.value);
+        else console.error("Failed to load overview:", ov.reason);
+        if (ba.status === "fulfilled") setBadActors(ba.value.bad_actors);
+      }
     } catch (err) {
-      console.error("Failed to load overview:", err);
+      if (!controller.signal.aborted) console.error("Failed to load overview:", err);
     } finally {
-      setLoading(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        if (mounted.current) {
+          setLoading(false);
+          if (queued.current) {
+            queued.current = false;
+            void loadData();
+          }
+        }
+      }
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    mounted.current = true;
+    void loadData();
     const refresh = () => {
       void loadData();
     };
     window.addEventListener("alarm-update", refresh);
     const timer = setInterval(refresh, 60000);
     return () => {
+      mounted.current = false;
+      queued.current = false;
+      pending.current?.abort();
+      pending.current = null;
       clearInterval(timer);
       window.removeEventListener("alarm-update", refresh);
     };
@@ -408,7 +435,7 @@ export default function OverviewPage() {
             <div>
               <h2 className="text-sm font-semibold">Priority Alarm Queue</h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Unresolved, unacknowledged alarms for the current window
+                Open activations awaiting acknowledgement
               </p>
             </div>
             <Link
@@ -541,8 +568,8 @@ export default function OverviewPage() {
       <AnimatedCard>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent
-            Operational Events
+            <Clock className="w-4 h-4 text-[var(--primary)]" /> Latest
+            Unacknowledged Activations
           </h2>
           <Link
             href="/replay"

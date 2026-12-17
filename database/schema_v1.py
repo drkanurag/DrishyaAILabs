@@ -267,7 +267,33 @@ notifications = Table(
     Column("category", Text, nullable=False),
     Column("priority", Text, nullable=False),
     Column("message", Text, nullable=False),
+    Column("instance_id", Text),
+    Column("dedup_key", Text),
     Column("created_at", Text, nullable=False),
+)
+
+notification_outbox = Table(
+    "notification_outbox",
+    metadata,
+    Column("outbox_id", Text, primary_key=True),
+    Column(
+        "notification_id",
+        Text,
+        ForeignKey("notifications.notification_id"),
+        nullable=False,
+    ),
+    Column("site_id", Text, ForeignKey("sites.site_id"), nullable=False),
+    Column("channel", Text, nullable=False, server_default="IN_APP"),
+    Column("payload", Text, nullable=False, server_default="{}"),
+    Column("status", Text, nullable=False, server_default="PENDING"),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("max_attempts", Integer, nullable=False, server_default="5"),
+    Column("next_attempt_at", Text, nullable=False),
+    Column("lease_owner", Text),
+    Column("lease_expires_at", Text),
+    Column("last_error", Text),
+    Column("created_at", Text, nullable=False),
+    Column("delivered_at", Text),
 )
 
 notification_reads = Table(
@@ -371,6 +397,25 @@ Index(
 )
 Index("ix_status", incidents.c.site_id, incidents.c.status)
 Index("ix_stream", event_stream.c.site_id, event_stream.c.seq)
+Index(
+    "ix_events_site_time_id",
+    alarm_events.c.site_id,
+    alarm_events.c.occurred_at.desc(),
+    alarm_events.c.event_id.desc(),
+)
+Index(
+    "ix_notifications_dedup",
+    notifications.c.site_id,
+    notifications.c.dedup_key,
+    unique=True,
+    sqlite_where=notifications.c.dedup_key.isnot(None),
+    postgresql_where=notifications.c.dedup_key.isnot(None),
+)
+Index(
+    "ix_outbox_status_next",
+    notification_outbox.c.status,
+    notification_outbox.c.next_attempt_at,
+)
 for t in (
     audit_logs,
     notifications,

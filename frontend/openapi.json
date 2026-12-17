@@ -621,6 +621,28 @@
             "title": "Limit",
             "type": "integer"
           },
+          "next_cursor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor Id"
+          },
+          "next_cursor_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor Time"
+          },
           "offset": {
             "minimum": 0.0,
             "title": "Offset",
@@ -1148,6 +1170,13 @@
             },
             "title": "Timeline",
             "type": "array"
+          },
+          "unresolved_unack": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedAlarm"
+            },
+            "title": "Unresolved Unack",
+            "type": "array"
           }
         },
         "required": [
@@ -1332,6 +1361,106 @@
           "code"
         ],
         "title": "Site",
+        "type": "object"
+      },
+      "UnresolvedAlarm": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "console_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Console Id"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tag_name": {
+            "title": "Tag Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "event_id",
+          "asset_id",
+          "console_id",
+          "tag_name",
+          "priority",
+          "message",
+          "state",
+          "occurred_at",
+          "provenance",
+          "acknowledged_at"
+        ],
+        "title": "UnresolvedAlarm",
         "type": "object"
       },
       "ValidationError": {
@@ -2249,6 +2378,39 @@
               ],
               "title": "Order",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor_time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor Id"
             }
           },
           {

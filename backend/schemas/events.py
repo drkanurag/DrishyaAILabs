@@ -35,4 +35,6 @@ class EventPage(BaseModel):
     total: int = Field(ge=0)
     limit: int = Field(ge=1)
     offset: int = Field(ge=0)
+    next_cursor_time: str | None = None
+    next_cursor_id: str | None = None
     items: list[AlarmEventResponse]

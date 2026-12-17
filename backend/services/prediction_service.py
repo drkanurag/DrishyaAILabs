@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -50,9 +51,21 @@ def _digest_matches(
         return False
 
 
+@lru_cache(maxsize=32)
+def read_json_cached(path_str: str, size: int, mtime_ns: int) -> dict[str, Any]:
+    return json.loads(Path(path_str).read_text(encoding="utf-8"))
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    stat = path.stat()
+    return copy.deepcopy(
+        read_json_cached(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    )
+
+
 def get_model_registry() -> dict[str, Any]:
     if REGISTRY_PATH.exists():
-        data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        data = read_json(REGISTRY_PATH)
         for m in data["models"]:
             path = ROOT_DIR / m["artifact_path"]
             m["artifact_verified"] = path.is_file() and _digest_matches(
@@ -68,7 +81,7 @@ def get_model_registry() -> dict[str, Any]:
                 and m["artifact_verified"]
             ):
                 try:
-                    obj = json.loads(path.read_text())
+                    obj = read_json(path)
                     m["artifact_verified"] = (
                         m["feature_schema"] == ["alarm_type", "asset_id", "occurred_at"]
                         and obj["model_version"] == m["model_version"]
@@ -144,9 +157,11 @@ def predict_chattering_for_tag(
     # Data freshness is measured against the analysis cutoff and the selected
     # tag scope, never against wall-clock time.
     freshness_minutes: float | None = None
-    scoped = events_df[events_df["tag_name"] == tag_name]
-    if scoped.empty:
-        scoped = events_df
+    scoped = events_df[
+        (events_df["tag_name"] == tag_name) & (events_df["asset_id"] == asset_id)
+    ]
+    if console_id is not None:
+        scoped = scoped[scoped["console_id"] == console_id]
     if not scoped.empty:
         latest_ts = pd.to_datetime(
             scoped["occurred_at"], errors="coerce", utc=True, format="mixed"

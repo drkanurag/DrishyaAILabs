@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.schemas.alarm import AlarmEventInput
-from backend.services.alarm_lifecycle import derive_instance
+from backend.services.alarm_lifecycle import canonical_alarm_id, derive_instance
 from backend.services.alarm_policy import (
     CHATTERING_MINIMUM_ACTIVATIONS,
     CHATTERING_WINDOW_MINUTES,
@@ -15,19 +15,32 @@ from backend.services.alarm_policy import (
     FLOOD_WINDOW_MINUTES,
     crossed_threshold,
 )
+from backend.services.notifications import (
+    create_notification_idempotent,
+    notification_key,
+)
 
 
-def notify(db, site, category, message, priority="MEDIUM"):
-    db.execute(
-        "INSERT INTO notifications(notification_id,site_id,category,priority,message,created_at) VALUES (:p0,:p1,:p2,:p3,:p4,:p5)",
-        (
-            str(uuid.uuid4()),
-            site,
-            category,
-            priority,
-            message,
-            datetime.now(timezone.utc).isoformat(),
-        ),
+def notify(
+    db,
+    site,
+    category,
+    message,
+    priority="MEDIUM",
+    *,
+    instance_id: str | None = None,
+    dedup_key: str | None = None,
+    enqueue_outbox: bool = False,
+):
+    return create_notification_idempotent(
+        db,
+        site,
+        category,
+        message,
+        priority=priority,
+        instance_id=instance_id,
+        dedup_key=dedup_key,
+        enqueue_outbox=enqueue_outbox,
     )
 
 
@@ -116,14 +129,21 @@ def ingest_validated_event(
             "INSERT INTO event_stream(site_id,event_id) VALUES (:p0,:p1)",
             (event.site_id, uid),
         )
-        derive_instance(db, record)
-        if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
+        lifecycle = derive_instance(db, record)
+        instance_id = lifecycle.get("instance_id")
+        if (
+            event.state == "ACTIVE"
+            and event.priority in ("HIGH", "CRITICAL")
+            and instance_id is not None
+        ):
             notify(
                 db,
                 event.site_id,
                 "ALARM",
                 event.tag_name + " · " + event.priority,
                 event.priority,
+                instance_id=instance_id,
+                enqueue_outbox=True,
             )
         if event.state == "ACTIVE":
             from datetime import timedelta
@@ -132,13 +152,36 @@ def ingest_validated_event(
             start = (
                 event.occurred_at - timedelta(minutes=CHATTERING_WINDOW_MINUTES)
             ).isoformat()
+            identity = canonical_alarm_id(
+                event.site_id,
+                event.asset_id,
+                event.console_id,
+                event.tag_name,
+                event.alarm_type,
+            )
             n = db.execute(
-                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
-                (event.site_id, event.tag_name, start, end),
+                """SELECT COUNT(*) AS n FROM alarm_events
+                   WHERE site_id=:p0
+                     AND tag_name=:p1
+                     AND COALESCE(asset_id,'')=COALESCE(:p2,'')
+                     AND COALESCE(console_id,'')=COALESCE(:p3,'')
+                     AND COALESCE(alarm_type,'')=COALESCE(:p4,'')
+                     AND state='ACTIVE'
+                     AND occurred_at BETWEEN :p5 AND :p6""",
+                (
+                    event.site_id,
+                    event.tag_name,
+                    event.asset_id,
+                    event.console_id,
+                    event.alarm_type,
+                    start,
+                    end,
+                ),
             ).fetchone()["n"]
             # Alert only on the transition from below to at/above the threshold,
-            # so backfills and repeat calculations do not duplicate notices.
+            # scoped by full alarm identity and deduplicated atomically.
             if crossed_threshold(n - 1, n, CHATTERING_MINIMUM_ACTIVATIONS):
+                bucket = event.occurred_at.strftime("%Y-%m-%dT%H:%M")
                 notify(
                     db,
                     event.site_id,
@@ -146,6 +189,10 @@ def ingest_validated_event(
                     event.tag_name
                     + f" · {CHATTERING_MINIMUM_ACTIVATIONS} activations in "
                     f"{CHATTERING_WINDOW_MINUTES} minutes",
+                    dedup_key=notification_key(
+                        event.site_id, "CHATTERING", f"{identity}:{bucket}"
+                    ),
+                    enqueue_outbox=True,
                 )
             console = event.console_id or "UNASSIGNED"
             policy = db.execute(
@@ -161,12 +208,17 @@ def ingest_validated_event(
                 (event.site_id, console, start, end),
             ).fetchone()["n"]
             if crossed_threshold(n - 1, n, entry):
+                bucket = event.occurred_at.strftime("%Y-%m-%dT%H:%M")
                 notify(
                     db,
                     event.site_id,
                     "FLOOD",
                     f"{console} · {entry} activations in {FLOOD_WINDOW_MINUTES} minutes",
                     "HIGH",
+                    dedup_key=notification_key(
+                        event.site_id, "FLOOD", f"{console}:{bucket}"
+                    ),
+                    enqueue_outbox=True,
                 )
         record_audit(
             db,
