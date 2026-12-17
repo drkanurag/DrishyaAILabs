@@ -1,8 +1,6 @@
 """Lifecycle concurrency and schema tests against a real PostgreSQL database.
 
-Set ``DRISHYA_TEST_POSTGRES_URL`` to run them, for example:
-
-    postgresql+psycopg://postgres:test@127.0.0.1:5432/drishya_test
+Set ``DRISHYA_TEST_POSTGRES_URL`` to a disposable PostgreSQL SQLAlchemy URL.
 
 The module drops and recreates the ``public`` schema in that database. Never
 point it at a database that holds records you want to keep.
@@ -11,6 +9,7 @@ point it at a database that holds records you want to keep.
 from __future__ import annotations
 
 import os
+import secrets
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -26,7 +25,7 @@ from backend.core.database import current_site, database_engine, get_conn
 from backend.services.alarm_lifecycle import canonical_alarm_id, derive_instance
 
 URL = os.getenv("DRISHYA_TEST_POSTGRES_URL")
-PASSWORD = "pg-lifecycle-pass-2026"
+PASSWORD = secrets.token_urlsafe(24)
 SITE = "sagd-demo-01"
 
 pytestmark = pytest.mark.skipif(
