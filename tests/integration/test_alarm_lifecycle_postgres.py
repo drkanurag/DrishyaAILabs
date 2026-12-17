@@ -321,17 +321,18 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
             sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
             {"r": runtime_role},
         ).fetchone()
+        pw_literal = runtime_pw.replace("'", "''")
         if not exists:
             conn.execute(
                 sa.text(
-                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD :pw NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
-                ),
-                {"pw": runtime_pw},
+                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD '{pw_literal}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                )
             )
         else:
             conn.execute(
-                sa.text(f"ALTER ROLE {runtime_role} WITH PASSWORD :pw NOBYPASSRLS"),
-                {"pw": runtime_pw},
+                sa.text(
+                    f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+                )
             )
         conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {runtime_role}"))
         conn.execute(
@@ -360,9 +361,9 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
             {"eid": str(uuid.uuid4()), "ts": now_iso},
         )
 
-    runtime_url = parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
-        hide_password=False
-    )
+    runtime_url = parsed.set(
+        username=runtime_role, password=runtime_pw
+    ).render_as_string(hide_password=False)
     monkeypatch.setattr(settings, "DATABASE_URL", runtime_url)
     monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
 
@@ -370,7 +371,10 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
     tok_none = current_site.set(None)
     try:
         with get_conn() as db:
-            assert db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0
+            assert (
+                db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"]
+                == 0
+            )
         with pytest.raises(sa.exc.DBAPIError):
             with get_conn() as db:
                 db.execute(
@@ -401,4 +405,3 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
         assert res.status_code == 200
         ev = client.get(f"/api/v1/events?site_id={SITE}&limit=5")
         assert ev.status_code == 200
-

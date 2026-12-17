@@ -116,16 +116,23 @@ def _has_raw_clearance_between(
     db, record: dict[str, Any], start_ts: Any, end_ts: Any
 ) -> bool:
     """Return True if any raw CLEARED event exists in (start_ts, end_ts] for the full alarm identity."""
+    is_pg = db.conn.dialect.name == "postgresql"
+    time_filter = (
+        "occurred_at::timestamptz > :p5 AND occurred_at::timestamptz <= :p6"
+        if is_pg
+        else "occurred_at > :p5 AND occurred_at <= :p6"
+    )
+    start_val = as_utc(start_ts) if is_pg else as_utc(start_ts).isoformat()
+    end_val = as_utc(end_ts) if is_pg else as_utc(end_ts).isoformat()
     row = db.execute(
-        """SELECT 1 FROM alarm_events
+        f"""SELECT 1 FROM alarm_events
            WHERE site_id = :p0
              AND tag_name = :p1
              AND COALESCE(asset_id, '') = COALESCE(:p2, '')
              AND COALESCE(console_id, '') = COALESCE(:p3, '')
              AND COALESCE(alarm_type, '') = COALESCE(:p4, '')
              AND state = 'CLEARED'
-             AND occurred_at > :p5
-             AND occurred_at <= :p6
+             AND {time_filter}
            LIMIT 1""",
         (
             record["site_id"],
@@ -133,8 +140,8 @@ def _has_raw_clearance_between(
             record.get("asset_id"),
             record.get("console_id"),
             record.get("alarm_type"),
-            start_ts,
-            end_ts,
+            start_val,
+            end_val,
         ),
     ).fetchone()
     return row is not None
