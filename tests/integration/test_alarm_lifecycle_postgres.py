@@ -702,3 +702,147 @@ def test_bootstrap_succeeds_under_strict_rls(monkeypatch):
         ).fetchone()
         assert row is not None
         assert row["site_id"] == "boot-site-01"
+
+
+def test_0010_and_0011_backfill_and_repair_under_force_rls_and_multi_site():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    ev_a = str(uuid.uuid4())
+    inst_a = str(uuid.uuid4())
+    ev_b = str(uuid.uuid4())
+    inst_b = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "0009_strict_rls_and_runtime_role")
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,:s,'mig10-a','P-204','C1','MIG10-A','Pressure','ACTIVE','CRITICAL','Crit A',:ts,:ts,'TEST','{}')"
+            ),
+            {"eid": ev_a, "s": SITE, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_instances(instance_id,canonical_alarm_id,site_id,asset_id,console_id,tag_name,alarm_type,activation_event_id,activated_at,acknowledged_at,acknowledged_by) "
+                "VALUES (:iid,'mig10-canon-a',:s,'P-204','C1','MIG10-A','Pressure',:eid,:ts,:ts,'admin')"
+            ),
+            {"iid": inst_a, "s": SITE, "eid": ev_a, "ts": now_iso},
+        )
+        conn.execute(sa.text("SELECT set_config('app.site_id', 'west-rls', true)"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,'west-rls','mig10-b','P-205','C2','MIG10-B','Temp','ACTIVE','HIGH','High B',:ts,:ts,'TEST','{}')"
+            ),
+            {"eid": ev_b, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_instances(instance_id,canonical_alarm_id,site_id,asset_id,console_id,tag_name,alarm_type,activation_event_id,activated_at) "
+                "VALUES (:iid,'mig10-canon-b','west-rls','P-205','C2','MIG10-B','Temp',:eid,:ts)"
+            ),
+            {"iid": inst_b, "eid": ev_b, "ts": now_iso},
+        )
+
+        # Upgrade to 0010 -> both sites backfilled with 0 NULLs
+        command.upgrade(config, "0010_effective_priority")
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        assert (
+            conn.execute(
+                sa.text(
+                    "SELECT effective_priority FROM alarm_instances WHERE instance_id = :i"
+                ),
+                {"i": inst_a},
+            ).scalar_one()
+            == "CRITICAL"
+        )
+        # Simulate corrupted non-null effective_priority from earlier 0010
+        conn.execute(
+            sa.text(
+                "UPDATE alarm_instances SET effective_priority = 'MEDIUM' WHERE instance_id = :i"
+            ),
+            {"i": inst_a},
+        )
+        # Upgrade to 0011 -> repairs to CRITICAL and preserves ACK
+        command.upgrade(config, "head")
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        row_a = (
+            conn.execute(
+                sa.text(
+                    "SELECT effective_priority, acknowledged_by FROM alarm_instances WHERE instance_id = :i"
+                ),
+                {"i": inst_a},
+            )
+            .mappings()
+            .one()
+        )
+        assert row_a["effective_priority"] == "CRITICAL"
+        assert row_a["acknowledged_by"] == "admin"
+
+        conn.execute(sa.text("SELECT set_config('app.site_id', 'west-rls', true)"))
+        assert (
+            conn.execute(
+                sa.text(
+                    "SELECT effective_priority FROM alarm_instances WHERE instance_id = :i"
+                ),
+                {"i": inst_b},
+            ).scalar_one()
+            == "HIGH"
+        )
+
+
+def test_resolve_actor_loads_per_site_engineer_review_for_multi_site_account(
+    monkeypatch,
+):
+    from backend.core.security import create_access_token, resolve_actor
+
+    with database_engine(URL).begin() as conn:
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        conn.execute(
+            sa.text(
+                "INSERT INTO site_controls(site_id, engineer_review) VALUES (:s, 1) "
+                "ON CONFLICT(site_id) DO UPDATE SET engineer_review = 1"
+            ),
+            {"s": SITE},
+        )
+        conn.execute(sa.text("SELECT set_config('app.site_id', 'west-rls', true)"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO site_controls(site_id, engineer_review) VALUES ('west-rls', 0) "
+                "ON CONFLICT(site_id) DO UPDATE SET engineer_review = 0"
+            )
+        )
+        admin_row = (
+            conn.execute(
+                sa.text(
+                    "SELECT user_id, token_version FROM users ORDER BY created_at LIMIT 1"
+                )
+            )
+            .mappings()
+            .one()
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memberships(user_id, site_id, role_name) "
+                "VALUES (:u, :s, 'admin'), (:u, 'west-rls', 'admin') ON CONFLICT DO NOTHING"
+            ),
+            {"u": admin_row["user_id"], "s": SITE},
+        )
+
+    token = create_access_token(admin_row["user_id"], admin_row["token_version"])
+    actor_a = resolve_actor(token, site=SITE)
+    actor_b = resolve_actor(token, site="west-rls")
+    assert actor_a["engineer_review"] is True
+    assert actor_b["engineer_review"] is False
+    by_site = {s["site_id"]: s["engineer_review"] for s in actor_a["sites"]}
+    assert by_site[SITE] is True
+    assert by_site["west-rls"] is False

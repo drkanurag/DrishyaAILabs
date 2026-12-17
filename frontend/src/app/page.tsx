@@ -461,7 +461,7 @@ export default function OverviewPage() {
               <tbody className="divide-y divide-[var(--border)]">
                 {overview.unresolved_unack?.slice(0, 6).map((ev) => (
                   <tr
-                    key={ev.event_id}
+                    key={ev.instance_id || ev.event_id}
                     className="hover:bg-[var(--surface-elevated)]/40"
                   >
                     <td className="py-2.5 pr-3">

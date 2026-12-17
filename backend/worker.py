@@ -16,11 +16,25 @@ from backend.services.notifications import dispatch_outbox_batch
 logger = logging.getLogger(__name__)
 HEARTBEAT_KEY = "drishya:worker:sweep:v1"
 _heartbeat: dict[str, object] | None = None
+_last_successful_sweep_ts: int | None = None
+_lease_losses_total: int = 0
 
 
-def _mark_sweep(state: str) -> None:
-    global _heartbeat
-    _heartbeat = {"timestamp": int(time.time()), "state": state}
+def _mark_sweep(state: str, *, stats: dict[str, object] | None = None) -> None:
+    global _heartbeat, _last_successful_sweep_ts
+    now_ts = int(time.time())
+    if state == "healthy":
+        _last_successful_sweep_ts = now_ts
+    _heartbeat = {
+        "timestamp": now_ts,
+        "state": state,
+        "last_successful_sweep_utc": (
+            datetime.fromtimestamp(_last_successful_sweep_ts, timezone.utc).isoformat()
+            if _last_successful_sweep_ts is not None
+            else None
+        ),
+        **(stats or {}),
+    }
     if settings.REDIS_URL:
         try:
             from redis import Redis
@@ -33,13 +47,56 @@ def _mark_sweep(state: str) -> None:
             logger.warning("worker_heartbeat_write_unavailable")
 
 
+def _collect_queue_stats() -> dict[str, object]:
+    oldest_pending: str | None = None
+    dead_letters = 0
+    for site_id in assigned_sites():
+        try:
+            with get_conn(site_id=site_id) as db:
+                row = db.execute(
+                    """SELECT MIN(next_attempt_at) AS oldest,
+                              SUM(CASE WHEN status='DEAD_LETTER' THEN 1 ELSE 0 END) AS dl
+                       FROM notification_outbox
+                       WHERE site_id = :p0 AND status IN ('PENDING', 'DEAD_LETTER')""",
+                    (site_id,),
+                ).fetchone()
+                if row:
+                    dead_letters += int(row["dl"] or 0)
+                    if row["oldest"] is not None:
+                        val = (
+                            row["oldest"].isoformat()
+                            if isinstance(row["oldest"], datetime)
+                            else str(row["oldest"])
+                        )
+                        if oldest_pending is None or val < oldest_pending:
+                            oldest_pending = val
+        except Exception:
+            continue
+    return {
+        "oldest_pending_work_utc": oldest_pending,
+        "dead_letters": dead_letters,
+        "lease_losses": _lease_losses_total,
+    }
+
+
 def heartbeat_status() -> dict[str, object]:
     if _heartbeat is None:
-        return {"state": "unknown", "last_progress_utc": None}
+        return {
+            "state": "unknown",
+            "last_progress_utc": None,
+            "last_successful_sweep_utc": None,
+            "oldest_pending_work_utc": None,
+            "dead_letters": 0,
+            "lease_losses": _lease_losses_total,
+        }
     ts = int(_heartbeat["timestamp"])  # type: ignore[arg-type]
     return {
         "state": "stale_progress" if time.time() - ts > 90 else _heartbeat["state"],
         "last_progress_utc": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+        "last_successful_sweep_utc": _heartbeat.get("last_successful_sweep_utc"),
+        "oldest_pending_work_utc": _heartbeat.get("oldest_pending_work_utc"),
+        "dead_letters": _heartbeat.get("dead_letters", 0),
+        "lease_losses": _lease_losses_total,
     }
 
 
@@ -54,15 +111,49 @@ def assigned_sites() -> list[str]:
         ]
 
 
-def sweep_reports() -> None:
+def sweep_reports() -> dict[str, int]:
+    failed_sites = 0
     for site_id in assigned_sites():
-        workspace.recover_reports(site_id=site_id)
+        try:
+            workspace.recover_reports(site_id=site_id)
+        except Exception:
+            failed_sites += 1
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "worker_site_job_failed",
+                        "job": "reports",
+                        "site_id": site_id,
+                    }
+                )
+            )
+    if failed_sites:
+        raise RuntimeError(f"reports failed on {failed_sites} site(s)")
+    return {"failed_sites": 0}
 
 
-def sweep_notifications(worker_id: str | None = None) -> None:
+def sweep_notifications(worker_id: str | None = None) -> dict[str, int]:
+    global _lease_losses_total
     wid = worker_id or f"worker-{os.getpid()}"
+    failed_sites = 0
     for site_id in assigned_sites():
-        dispatch_outbox_batch(site_id=site_id, worker_id=wid)
+        try:
+            res = dispatch_outbox_batch(site_id=site_id, worker_id=wid)
+            _lease_losses_total += int(res.get("lease_losses", 0))
+        except Exception:
+            failed_sites += 1
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "worker_site_job_failed",
+                        "job": "notifications",
+                        "site_id": site_id,
+                    }
+                )
+            )
+    if failed_sites:
+        raise RuntimeError(f"notifications failed on {failed_sites} site(s)")
+    return {"failed_sites": 0}
 
 
 def run_sweep() -> None:
@@ -77,4 +168,4 @@ def run_sweep() -> None:
         except Exception:
             failed = True
             logger.error(json.dumps({"event": "worker_sweep_failed", "job": name}))
-    _mark_sweep("degraded" if failed else "healthy")
+    _mark_sweep("degraded" if failed else "healthy", stats=_collect_queue_stats())
