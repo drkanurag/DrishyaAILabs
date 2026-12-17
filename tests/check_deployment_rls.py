@@ -73,9 +73,7 @@ def check() -> None:
             ov.raise_for_status()
             assert ov.json()["site_id"] == site_id
 
-        cross = client.get(
-            "metrics/overview", headers={"X-Site-Id": "unauthorized-site-check"}
-        )
+        cross = client.get("metrics/overview?site_id=unauthorized-site-check")
         assert cross.status_code == 403, (
             f"Expected 403 for cross-site read, got {cross.status_code}"
         )
