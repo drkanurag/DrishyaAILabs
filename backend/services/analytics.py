@@ -9,6 +9,20 @@ from typing import Any
 import pandas as pd
 
 from backend.core.database import get_conn
+from backend.services.alarm_lifecycle import canonical_alarm_id
+
+
+# Both the operator queue and analytical counts are derived from the same
+# site-scoped activation rows, including acknowledged but uncleared alarms.
+OPEN_INSTANCE_SCOPE = """
+    FROM alarm_instances ai
+    JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                        AND ae.site_id=ai.site_id
+    WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.activated_at<=:p1
+"""
+INSTANCE_PRIORITY = "UPPER(TRIM(ae.priority))"
+OPERATIONAL_REPETITION_WINDOW_MINUTES = 30
+OPERATIONAL_MIN_REPETITIONS = 2
 
 
 def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
@@ -134,17 +148,30 @@ def site_floods(df, site):
 
 
 def compute_chattering_tags(
-    df: pd.DataFrame, min_repeats_30m: int = 2
+    df: pd.DataFrame, min_repeats_30m: int = OPERATIONAL_MIN_REPETITIONS
 ) -> list[dict[str, Any]]:
     """Identify tags exhibiting >= min_repeats_30m repetitions after the first occurrence within any 30-minute window."""
     if df.empty:
         return []
     df = activations(df)
     chattering: list[dict[str, Any]] = []
-    for tag, grp in df.groupby("tag_name"):
+    # Group on the canonical identity tuple, not a tag or a delimiter-joined key.
+    identity_columns = [
+        column
+        for column in ("site_id", "asset_id", "console_id", "tag_name", "alarm_type")
+        if column in df
+    ]
+    for _, grp in df.groupby(identity_columns, dropna=False, sort=False):
+        tag = grp["tag_name"].iloc[0]
         g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
-        max_30m = max(count for _, _, count in rolling(times, 30)) - 1
+        max_30m = (
+            max(
+                count
+                for _, _, count in rolling(times, OPERATIONAL_REPETITION_WINDOW_MINUTES)
+            )
+            - 1
+        )
         if max_30m >= min_repeats_30m:
             intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
             chattering.append(
@@ -168,18 +195,27 @@ def compute_chattering_tags(
 
 
 def unresolved_alarms(site):
-    """Activation state carries across shift boundaries, independent of acknowledgement."""
+    """Read uncleared instances independently of event window and acknowledgement."""
     with get_conn() as conn:
-        return [
-            dict(r)
-            for r in conn.execute(
-                """SELECT asset_id,tag_name,priority,message,occurred_at,acknowledged_at
-            FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY tag_name ORDER BY occurred_at DESC,received_at DESC,event_id DESC) AS rn
-            FROM alarm_events WHERE site_id=:p0 AND state IN ('ACTIVE','CLEARED') AND occurred_at<=:p1) a
-            WHERE rn=1 AND state='ACTIVE' ORDER BY occurred_at DESC""",
-                (site, datetime.now(timezone.utc).isoformat()),
-            )
-        ]
+        rows = conn.execute(
+            f"""SELECT ai.instance_id, ai.activation_event_id, ai.asset_id,
+                      ai.tag_name, ai.console_id, {INSTANCE_PRIORITY} AS priority, ae.message,
+                      ai.activated_at AS occurred_at, ai.acknowledged_at
+               {OPEN_INSTANCE_SCOPE}
+               ORDER BY ai.activated_at, ai.instance_id""",
+            (site, datetime.now(timezone.utc).isoformat()),
+        )
+        entries = [dict(row) for row in rows]
+    # PostgreSQL returns TIMESTAMPTZ objects; handover bundles must remain JSON-safe.
+    for entry in entries:
+        for name in ("occurred_at", "acknowledged_at"):
+            if isinstance(entry[name], datetime):
+                entry[name] = entry[name].astimezone(timezone.utc).isoformat()
+    return entries
+
+
+def _identity(site, asset, console, tag, alarm_type):
+    return canonical_alarm_id(site, asset, console, tag, alarm_type)
 
 
 def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
@@ -211,7 +247,7 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
     active_count = int(len(active_df))
 
     floods = site_floods(df, site_id)
-    chattering = compute_chattering_tags(df, min_repeats_30m=2)
+    chattering = compute_chattering_tags(df)
 
     prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper())
     total_ev = max(len(df), 1)
@@ -309,22 +345,42 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
 
 
 def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
-    df = _load_events_df(site_id, hours=hours)
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(hours=hours)
+    df = _load_events_df(site_id, hours=hours, end=end)
     if df.empty:
         return []
-    end = datetime.now(timezone.utc)
+    df["identity"] = [
+        _identity(site_id, row.asset_id, row.console_id, row.tag_name, row.alarm_type)
+        for row in df.itertuples()
+    ]
     with get_conn() as db:
-        previous = {
-            r["tag_name"]: r["n"]
-            for r in db.execute(
-                "SELECT tag_name,COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE' GROUP BY tag_name",
-                (
-                    site_id,
-                    (end - timedelta(hours=2 * hours)).isoformat(),
-                    (end - timedelta(hours=hours)).isoformat(),
-                ),
+        previous = Counter()
+        for row in db.execute(
+            """SELECT asset_id, console_id, tag_name, alarm_type, COUNT(*) AS n
+               FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1
+                 AND occurred_at<:p2 AND state='ACTIVE'
+               GROUP BY asset_id, console_id, tag_name, alarm_type""",
+            (site_id, (start - timedelta(hours=hours)).isoformat(), start.isoformat()),
+        ):
+            key = _identity(
+                site_id,
+                row["asset_id"],
+                row["console_id"],
+                row["tag_name"],
+                row["alarm_type"],
             )
-        }
+            previous[key] += row["n"]
+        observed = Counter()
+        for row in db.execute(
+            """SELECT canonical_alarm_id, activated_at, cleared_at
+               FROM alarm_instances WHERE site_id=:p0 AND activated_at>=:p1
+                 AND cleared_at<=:p2""",
+            (site_id, start.isoformat(), end.isoformat()),
+        ):
+            observed[row["canonical_alarm_id"]] += (
+                pd.Timestamp(row["cleared_at"]) - pd.Timestamp(row["activated_at"])
+            ).total_seconds() / 60
         changes = {}
         import json
 
@@ -338,26 +394,22 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
                     changes[r["tag_name"]] = max(
                         timestamp, changes.get(r["tag_name"], timestamp)
                     )
-    observed = {}
-    for name, g in df.groupby("tag_name"):
-        start = None
-        minutes = 0
-        complete = False
-        for r in g.itertuples():
-            if r.state == "ACTIVE" and start is None:
-                start = r.occurred_at_dt
-            if r.state == "CLEARED" and start is not None:
-                minutes += (r.occurred_at_dt - start).total_seconds() / 60
-                start = None
-                complete = True
-        observed[name] = round(minutes, 2) if complete else None
     df = activations(df)
+    identity_counts = df.groupby("tag_name")["identity"].nunique()
     total = len(df)
     floods = site_floods(df, site_id)
-    flood_tags = {tag for f in floods for tag in f["affected_tags"]}
+    flood_identities = set()
+    consoles = dict(tuple(df.groupby(df["console_id"].fillna("UNASSIGNED"))))
+    for flood in floods:
+        group = consoles[flood["console_id"]]
+        times = group["occurred_at_dt"]
+        left = times.searchsorted(pd.Timestamp(flood["window_start"]), side="left")
+        right = times.searchsorted(pd.Timestamp(flood["end_time"]), side="right")
+        flood_identities.update(group["identity"].iloc[left:right])
 
     actors = []
-    for tag, grp in df.groupby("tag_name"):
+    for identity, grp in df.groupby("identity"):
+        tag = grp["tag_name"].iloc[0]
         g = grp.sort_values("occurred_at_dt", kind="stable")
         intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
         asset_id = (
@@ -379,15 +431,17 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
                 "repeat_ratio": round((count - 1) / count, 3),
                 "priorities": dict(Counter(g.priority)),
                 "volume_pct": round((count / total) * 100.0, 1),
-                "recurrence_rate_per_hour": round(count / max(hours, 1), 2),
+                "recurrence_rate_per_hour": round((count - 1) / max(hours, 1), 2),
                 "avg_recurrence_interval_min": round(float(intervals.mean()), 2)
                 if not intervals.empty
                 else 0.0,
-                "flood_contributor": tag in flood_tags,
-                "previous": previous.get(tag, 0),
-                "closed_minutes": observed[tag],
+                "flood_contributor": identity in flood_identities,
+                "previous": previous[identity],
+                "closed_minutes": round(observed[identity], 2)
+                if identity in observed
+                else None,
                 "since_implementation": int((g.occurred_at_dt > changes[tag]).sum())
-                if tag in changes
+                if tag in changes and identity_counts[tag] == 1
                 else None,
                 "high_priority_count": int(
                     g["priority"]

@@ -165,13 +165,14 @@ def _normalise_viz_sheet(raw: pd.DataFrame) -> pd.DataFrame:
     viz["Grouping of Alarms"] = viz["Grouping of Alarms"].astype(str).str.strip()
     viz["Naming"] = viz["Naming"].astype(str).str.strip()
 
+    viz["Is_Exact_Repeat"] = viz.duplicated(sorted(required), keep="first")
     viz["Is_Evaporator"] = viz["Grouping of Alarms"].isin(EVAP_GROUPS)
     viz["Plant_Area"] = np.where(viz["Is_Evaporator"], "Evaporator", "Miscellaneous")
     viz["Date"] = viz["Date Timestamp"].dt.date
     viz["Year"] = viz["Date Timestamp"].dt.year
     viz["Month"] = viz["Date Timestamp"].dt.month
     viz["YearMonth"] = viz["Date Timestamp"].dt.to_period("M").astype(str)
-    viz["DayOfWeek"] = viz["Date Timestamp"].dt.dayofweek
+    viz["DayOfWeek"] = viz["Date Timestamp"].dt.day_of_week
     viz["DayName"] = viz["Date Timestamp"].dt.day_name()
     viz["Hour"] = viz["Date Timestamp"].dt.hour
     viz["Shift"] = viz["Hour"].map(_assign_shift)
@@ -240,6 +241,7 @@ def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBu
         "train_rows": int(len(train_df)),
         "test_rows": int(len(test_df)),
         "viz_rows": int(len(viz_df)),
+        "viz_exact_repeated_rows": int(viz_df["Is_Exact_Repeat"].sum()),
         "viz_unique_tags": int(viz_df["TagName"].nunique()),
         "viz_time_start": viz_df["Date Timestamp"].min().isoformat(),
         "viz_time_end": viz_df["Date Timestamp"].max().isoformat(),

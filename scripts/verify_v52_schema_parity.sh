@@ -3,7 +3,7 @@
 #   1. fresh: empty database upgraded to head;
 #   2. legacy: database upgraded to 0003, then given the text-timestamp
 #      alarm_instances table that revision 0004 creates, then upgraded to head.
-set -u
+set -Eeuo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 NAME=drishya_v52_parity

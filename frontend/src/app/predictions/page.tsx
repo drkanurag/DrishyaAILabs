@@ -3,12 +3,12 @@
 import { Cpu, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { useData, Empty } from "@/components/ui/Workspace";
+import { LoadError, useData, Empty } from "@/components/ui/Workspace";
 import { api, hours, environment } from "@/services/api";
 import type { ChatteringPrediction, NextAlarmPrediction } from "@/types/plant";
 
 function EquipmentWatch() {
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     items: {
       asset_id: string;
       recent: number;
@@ -27,7 +27,11 @@ function EquipmentWatch() {
         interpreting a rise. These counts cannot establish equipment
         degradation.
       </p>
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((r) => (
         <div
           key={r.asset_id}
@@ -59,7 +63,7 @@ export default function PredictiveIntelligencePage() {
   const [chatteringRes, setChatteringRes] =
     useState<ChatteringPrediction | null>(null);
 
-  const { data: registry } = useData<{ selected_version: string | null }>(
+  const { data: registry, error: registryError, refresh: retryRegistry } = useData<{ selected_version: string | null }>(
     "models/registry",
   );
   const [alarmType, setAlarmType] = useState("Pressure_Alarm");
@@ -111,8 +115,9 @@ export default function PredictiveIntelligencePage() {
         <AnimatedCard glow>
           <h2 className="text-sm font-semibold mb-1">Observed alarm cadence</h2>
           <p className="text-xs text-[var(--text-secondary)] mb-4">
-            Uses trailing 1m/5m/10m/30m/60m recurrence windows strictly prior to
-            prediction cutoff
+            This check uses the operational 30-minute cadence threshold on
+            prior events. It is not the PDF study rule of 3 occurrences in
+            60 seconds and does not forecast future alarms.
           </p>
           <div className="grid grid-cols-2 gap-3 text-xs mb-4">
             <input
@@ -142,7 +147,7 @@ export default function PredictiveIntelligencePage() {
                   {chatteringRes.prediction}
                 </span>
                 <span className="px-2.5 py-0.5 rounded bg-[rgba(24,215,203,0.14)] text-[var(--primary)] font-semibold">
-                  Threshold · {chatteringRes.threshold} activations
+                  30-min operational threshold · {chatteringRes.threshold} activations
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-[var(--text-secondary)]">
@@ -304,6 +309,7 @@ export default function PredictiveIntelligencePage() {
           )}
         </AnimatedCard>
       </div>
+      {registryError && <LoadError error={registryError} retry={retryRegistry} />}
       <EquipmentWatch />
     </div>
   );

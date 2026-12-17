@@ -5,6 +5,7 @@ import time
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,10 +14,14 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.api.routes import (
     alarms,
+    analysis,
     assets,
     auth,
+    datasets,
     events,
     feedback,
+    governance,
+    historical,
     incidents,
     investigations,
     predictions,
@@ -25,12 +30,49 @@ from backend.api.routes import (
 )
 from backend.app.config import settings
 from backend.core.database import current_site, get_conn, init_database, database_engine
-from backend.core.security import permission, resolve_actor, validate_csrf
+from backend.core.security import (
+    permission,
+    require_permission,
+    resolve_actor,
+    validate_csrf,
+)
+from backend.worker import HEARTBEAT_KEY, heartbeat_status, run_sweep
 
 stats = Counter()
 buckets = Counter()
 logger = logging.getLogger("uvicorn.error")
 redis = None
+UPLOAD_PATH = "/api/v1/datasets/imports"
+
+
+def _is_dataset_upload(request: Request) -> bool:
+    """A workbook is sent as a raw body, not as multipart form data."""
+    return (
+        request.url.path == UPLOAD_PATH
+        and request.method == "POST"
+        and request.headers.get("content-type", "").split(";")[0].strip()
+        == "application/octet-stream"
+    )
+
+
+async def _spool_upload(request: Request) -> str:
+    """Stream an upload to a private temporary file with its own size limit."""
+    import tempfile
+
+    handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > settings.MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "Payload too large")
+            handle.write(chunk)
+    except BaseException:
+        handle.close()
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+    handle.close()
+    return handle.name
 
 
 @asynccontextmanager
@@ -46,17 +88,15 @@ async def lifespan(app):
     async def sweep():
         while True:
             await asyncio.sleep(10)
-            try:
-                await run_in_threadpool(workspace.recover_reports)
-            except Exception:
-                logger.error(json.dumps({"event": "handover_recovery_unavailable"}))
+            await run_in_threadpool(run_sweep)
 
-    task = asyncio.create_task(sweep())
+    task = None if settings.EXTERNAL_WORKER else asyncio.create_task(sweep())
     try:
         yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         if redis:
             await redis.aclose()
         redis = None
@@ -117,6 +157,7 @@ async def authorize(request):
     sites = request.query_params.getlist("site_id")
     if (
         write
+        and request.url.path != "/api/v1/datasets/imports"
         and request.headers.get("content-type", "").split(";")[0].strip() != "text/csv"
     ):
         try:
@@ -142,19 +183,30 @@ async def authorize(request):
 async def middleware(request: Request, call_next):
     started = time.perf_counter()
     rid = uuid.uuid4().hex
+    upload_path = None
     try:
-        size = 0
-        chunks = []
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > settings.MAX_REQUEST_BYTES:
-                raise HTTPException(413, "Payload too large")
-            chunks.append(chunk)
-        request._body = b"".join(chunks)
-        await authorize(request)
+        if _is_dataset_upload(request):
+            await authorize(request)
+            require_permission(request.state.actor, "write:all")
+            upload_path = await _spool_upload(request)
+            request.state.upload_path = upload_path
+            request._body = b""
+        else:
+            size = 0
+            chunks = []
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > settings.MAX_REQUEST_BYTES:
+                    raise HTTPException(413, "Payload too large")
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
+            await authorize(request)
         response = await call_next(request)
     except HTTPException as e:
         response = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
+    finally:
+        if upload_path is not None:
+            Path(upload_path).unlink(missing_ok=True)
     elapsed = round((time.perf_counter() - started) * 1000, 2)
     if request.url.path.startswith("/api/v1/predictions/"):
         stats["prediction_ms_total"] += elapsed
@@ -239,12 +291,48 @@ async def metrics(actor=Depends(permission("audit"))):
                     (actor["site_id"],),
                 )
             }
+            datasets, notifications = (
+                {
+                    r["status"]: r["n"]
+                    for r in db.execute(
+                        f"SELECT status,COUNT(*) AS n FROM {table} WHERE site_id=:p0 GROUP BY status",
+                        (actor["site_id"],),
+                    )
+                }
+                for table in ("sagd_import_jobs", "notification_deliveries")
+            )
+
+        def queue(statuses, *, waiting=("QUEUED",), running="RUNNING"):
+            return {
+                "queued": sum(statuses.get(state, 0) for state in waiting),
+                "running": statuses.get(running, 0),
+                "failed": statuses.get("FAILED", 0),
+            }
+
         return {
             "events_last_minute": int(counts["last_minute"] or 0),
             "latest_event_utc": counts["latest_event_utc"],
             "report_jobs": jobs,
+            "job_diagnostics": {
+                "reports": queue(jobs),
+                "datasets": queue(datasets),
+                "notifications": queue(
+                    notifications, waiting=("PENDING", "RETRY"), running="SENDING"
+                ),
+            },
         }
 
+    heartbeat = heartbeat_status(shared=settings.EXTERNAL_WORKER)
+    if redis:
+        import json
+
+        from redis import RedisError
+
+        try:
+            raw = await redis.get(HEARTBEAT_KEY)
+            heartbeat = heartbeat_status(json.loads(raw) if raw else None, shared=True)
+        except (TypeError, ValueError, KeyError, RedisError):
+            heartbeat = heartbeat_status(shared=True)
     return {
         **await ready(),
         **await run_in_threadpool(site_activity),
@@ -256,6 +344,7 @@ async def metrics(actor=Depends(permission("audit"))):
         "sse_subscribers": events.subscribers,
         "environment": settings.ENVIRONMENT,
         "scope": "worker",
+        "worker_heartbeat": heartbeat,
         "mean_prediction_ms": round(
             stats["prediction_ms_total"] / stats["prediction_requests"], 2
         )
@@ -276,5 +365,9 @@ for module in (
     reports,
     feedback,
     workspace,
+    historical,
+    datasets,
+    analysis,
+    governance,
 ):
     app.include_router(module.router)

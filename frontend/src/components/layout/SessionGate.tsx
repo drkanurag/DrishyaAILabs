@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   activate,
+  clearReadScope,
   api,
   ApiError,
   request,
@@ -26,7 +27,10 @@ export function SessionGate({
     if (next) {
       activate(next, range);
       sessionStorage.setItem("plant", next.site_id);
-    } else sessionStorage.removeItem("plant");
+    } else {
+      clearReadScope();
+      sessionStorage.removeItem("plant");
+    }
     setUser(next);
     setKey((k) => k + 1);
     setError("");

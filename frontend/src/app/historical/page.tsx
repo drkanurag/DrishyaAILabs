@@ -1,0 +1,535 @@
+"use client";
+
+import { History } from "lucide-react";
+import { useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import {
+  api,
+  ApiError,
+  type HistoricalChattering,
+  type HistoricalFloods,
+  type HistoricalMarkov,
+  type HistoricalOverview,
+  type HistoricalTags,
+  type HistoricalTimeline,
+} from "@/services/api";
+
+const PRESETS = [
+  { label: "All 2018-2020", days: 0 },
+  { label: "Last 12 months", days: 365 },
+  { label: "Last 3 months", days: 90 },
+  { label: "Last 30 days", days: 30 },
+];
+
+const TOOLTIP = {
+  backgroundColor: "#0D1B28",
+  borderColor: "rgba(150,190,210,0.2)",
+  fontSize: 12,
+};
+
+function formatNumber(value: number) {
+  return value.toLocaleString();
+}
+
+export default function HistoricalAlarmAnalyticsPage() {
+  const reduceMotion = useReducedMotion();
+  const [preset, setPreset] = useState(0);
+  const [alarmGroup, setAlarmGroup] = useState("");
+  const [alarmType, setAlarmType] = useState("");
+  const [severity, setSeverity] = useState("");
+  const [tag, setTag] = useState("");
+  const [order, setOrder] = useState<"desc" | "asc">("desc");
+  const [coverageEnd, setCoverageEnd] = useState<string | null>(null);
+  const [overview, setOverview] = useState<HistoricalOverview | null>(null);
+  const [timeline, setTimeline] = useState<HistoricalTimeline | null>(null);
+  const [hours, setHours] = useState<HistoricalTimeline | null>(null);
+  const [tags, setTags] = useState<HistoricalTags | null>(null);
+  const [floods, setFloods] = useState<HistoricalFloods | null>(null);
+  const [chattering, setChattering] = useState<HistoricalChattering | null>(null);
+  const [markov, setMarkov] = useState<HistoricalMarkov | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    api
+      .datasetStatus()
+      .then((status) => setCoverageEnd(status.historical.coverage_end))
+      .catch(() => setCoverageEnd(null));
+    api.historicalMarkov().then(setMarkov).catch(() => setMarkov(null));
+  }, []);
+
+  const query = useMemo(() => {
+    const params = new URLSearchParams();
+    const days = PRESETS[preset].days;
+    if (days > 0 && coverageEnd) {
+      const end = new Date(coverageEnd.replace(" ", "T"));
+      const start = new Date(end.getTime() - days * 86400000);
+      params.set("start", start.toISOString().slice(0, 19).replace("T", " "));
+      params.set("end", coverageEnd);
+    }
+    if (alarmGroup) params.set("alarm_group", alarmGroup);
+    if (alarmType) params.set("alarm_type", alarmType);
+    if (severity) params.set("severity", severity);
+    if (tag.trim()) params.set("tag", tag.trim());
+    return params.toString();
+  }, [preset, coverageEnd, alarmGroup, alarmType, severity, tag]);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError("");
+    Promise.all([
+      api.historicalOverview(query),
+      api.historicalTimeline(query, "month"),
+      api.historicalTimeline(query, "hour"),
+      api.historicalTags(query, 10, order),
+      api.historicalFloods(query),
+      api.historicalChattering(query),
+    ])
+      .then(([o, t, h, g, f, c]) => {
+        if (!live) return;
+        setOverview(o);
+        setTimeline(t);
+        setHours(h);
+        setTags(g);
+        setFloods(f);
+        setChattering(c);
+      })
+      .catch((err: ApiError) => {
+        if (live) setError(err.message || "Historical data is unavailable");
+      })
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [query, order, retry]);
+
+  const monthly = (timeline?.points || []).map((p) => ({
+    bucket: String(p.bucket),
+    count: p.count,
+  }));
+  const severityData = (overview?.severity || []).map((s) => ({
+    severity: "S" + s.severity,
+    count: s.count,
+  }));
+  const typeData = (overview?.alarm_types || []).map((t) => ({
+    type: t.alarm_type,
+    count: t.count,
+  }));
+  const shiftData = hours?.shift_totals || [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <History className="w-5 h-5 text-[var(--primary)]" /> Historical
+            Alarm Analytics
+          </h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            {overview
+              ? `HISTORICAL CASE DATA · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
+              : "Imported SAGD workbook records, separate from live alarms"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1.5">
+            Range
+            <select
+              aria-label="Historical range"
+              className="field"
+              value={preset}
+              onChange={(e) => setPreset(Number(e.target.value))}
+            >
+              {PRESETS.map((p, index) => (
+                <option key={p.label} value={index}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <select
+            aria-label="Alarm group"
+            className="field"
+            value={alarmGroup}
+            onChange={(e) => setAlarmGroup(e.target.value)}
+          >
+            <option value="">All groups</option>
+            {(tags?.groups || []).map((g) => (
+              <option key={g.alarm_group} value={g.alarm_group}>
+                {g.alarm_group}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Alarm type"
+            className="field"
+            value={alarmType}
+            onChange={(e) => setAlarmType(e.target.value)}
+          >
+            <option value="">All types</option>
+            {(overview?.alarm_types || []).map((t) => (
+              <option key={t.alarm_type} value={t.alarm_type}>
+                {t.alarm_type}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Severity"
+            className="field"
+            value={severity}
+            onChange={(e) => setSeverity(e.target.value)}
+          >
+            <option value="">All severities</option>
+            {[1, 2, 3, 4].map((s) => (
+              <option key={s} value={s}>
+                Severity {s}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label="Alarm tag"
+            className="field"
+            placeholder="Tag"
+            value={tag}
+            onChange={(e) => setTag(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {error ? (
+        <div role="alert" className="panel p-4 text-sm">
+          <p className="text-[#F05D70]">{error}</p>
+          <p className="text-xs text-[var(--text-secondary)] mt-1">
+            Import the authorized workbook in Data Health, or check that the
+            backend is reachable.
+          </p>
+          <button
+            className="mt-3 px-3 py-1.5 rounded border border-[var(--border)] text-xs"
+            onClick={() => setRetry((value) => value + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
+      {!error && overview && overview.totals.records === 0 ? (
+        <div className="panel p-6 text-sm">
+          <h2 className="font-semibold">No historical records in this range</h2>
+          <p className="text-xs text-[var(--text-secondary)] mt-1">
+            The workbook may not be imported, or the selected filters match no
+            rows. Open Data Health to check the import, or clear the filters.
+          </p>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        {[
+          ["Historical records", overview?.totals.records ?? 0],
+          ["Unique tags", overview?.totals.unique_tags ?? 0],
+          ["Evaporator records", overview?.totals.evaporator_records ?? 0],
+          ["Flood time (estimate)", floods?.time_in_flood_percent == null ? "Unavailable" : floods.time_in_flood_percent + " %"],
+        ].map(([label, value]) => (
+          <AnimatedCard key={String(label)}>
+            <div className="text-xs text-[var(--text-secondary)]">{label}</div>
+            <div className="text-2xl font-bold mt-2 tabular-nums">
+              {loading ? "…" : typeof value === "number" ? formatNumber(value) : value}
+            </div>
+          </AnimatedCard>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <AnimatedCard className="lg:col-span-2">
+          <h2 className="text-sm font-semibold mb-1">Monthly alarm volume</h2>
+          <p className="text-[11px] text-[var(--text-secondary)] mb-3">
+            {timeline?.range.first_at || "—"} to {timeline?.range.last_at || "—"}
+          </p>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={monthly}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(150,190,210,0.08)" />
+                <XAxis dataKey="bucket" stroke="#91A5B8" fontSize={10} />
+                <YAxis stroke="#91A5B8" fontSize={10} />
+                <Tooltip contentStyle={TOOLTIP} />
+                <Area
+                  type="monotone"
+                  dataKey="count"
+                  stroke="#18D7CB"
+                  fill="rgba(24,215,203,0.18)"
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={350}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </AnimatedCard>
+
+        <AnimatedCard>
+          <h2 className="text-sm font-semibold mb-3">Severity distribution</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={severityData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(150,190,210,0.08)" />
+                <XAxis dataKey="severity" stroke="#91A5B8" fontSize={11} />
+                <YAxis stroke="#91A5B8" fontSize={11} />
+                <Tooltip contentStyle={TOOLTIP} />
+                <Bar
+                  dataKey="count"
+                  fill="#36A9F5"
+                  radius={[6, 6, 0, 0]}
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={300}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </AnimatedCard>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <AnimatedCard>
+          <h2 className="text-sm font-semibold mb-3">Shift load (06:00 shift start)</h2>
+          <div className="h-56">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={shiftData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(150,190,210,0.08)" />
+                <XAxis dataKey="shift" stroke="#91A5B8" fontSize={11} />
+                <YAxis stroke="#91A5B8" fontSize={11} />
+                <Tooltip contentStyle={TOOLTIP} />
+                <Bar
+                  dataKey="count"
+                  fill="#FFB547"
+                  radius={[6, 6, 0, 0]}
+                  isAnimationActive={!reduceMotion}
+                  animationDuration={300}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </AnimatedCard>
+
+        <AnimatedCard>
+          <h2 className="text-sm font-semibold mb-3">Alarm type volume</h2>
+          <div className="space-y-2">
+            {typeData.map((t) => (
+              <div key={t.type} className="flex items-center justify-between text-xs">
+                <span>{t.type}</span>
+                <span className="tabular-nums text-[var(--text-secondary)]">
+                  {formatNumber(t.count)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </AnimatedCard>
+
+        <AnimatedCard>
+          <h2 className="text-sm font-semibold mb-3">Alarm floods (plant-wide)</h2>
+          <p className="text-xs text-[var(--text-secondary)]">
+            Rule: more than {floods?.rule.threshold ?? 10} alarms in{" "}
+            {floods?.rule.window_minutes ?? 10} minutes. The workbook has no console
+            ids, so this view is not per console.
+          </p>
+          <div className="mt-3 text-2xl font-bold tabular-nums">
+            {floods?.episode_count ?? 0} episodes
+          </div>
+          <p className="text-xs text-[var(--text-secondary)] mt-1">
+            {floods?.time_in_flood_percent == null
+              ? "Flood-time percentage unavailable without a nonzero observation period."
+              : `${floods.time_in_flood_percent} % of the timestamp envelope (estimate, not plant uptime). The case recommends staying below 1 %.`}
+          </p>
+        </AnimatedCard>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 items-start">
+        <AnimatedCard>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold">
+              {order === "desc" ? "Most" : "Least"} frequent tags
+            </h2>
+            <button
+              className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+              onClick={() => setOrder(order === "desc" ? "asc" : "desc")}
+            >
+              Show {order === "desc" ? "least" : "most"} frequent
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
+                <tr>
+                  <th className="py-2 pr-3">Tag</th>
+                  <th className="py-2 pr-3">Group</th>
+                  <th className="py-2 pr-3">Type</th>
+                  <th className="py-2 text-right">Alarms</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {(tags?.tags || []).map((t) => (
+                  <tr key={t.tag_name}>
+                    <td className="py-2 pr-3 font-medium">{t.tag_name}</td>
+                    <td className="py-2 pr-3 text-[var(--text-secondary)]">
+                      {t.alarm_group}
+                    </td>
+                    <td className="py-2 pr-3 text-[var(--text-secondary)]">
+                      {t.alarm_type}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {formatNumber(t.count)}
+                    </td>
+                  </tr>
+                ))}
+                {!loading && (tags?.tags || []).length === 0 ? (
+                  <tr>
+                    <td className="py-3 text-[var(--text-secondary)]" colSpan={4}>
+                      No tags match these filters.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        </AnimatedCard>
+
+        <AnimatedCard>
+          <h2 className="text-sm font-semibold mb-1">
+            SAGD case rule · 60-second repetition
+          </h2>
+          <p className="text-[11px] text-[var(--text-secondary)] mb-3">
+            Three or more occurrences of the same tag in a rolling 60-second
+            window. This is separate from the operational 30-minute cadence
+            rule, and without clear events it does not establish chattering.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
+                <tr>
+                  <th className="py-2 pr-3">Tag</th>
+                  <th className="py-2 pr-3 text-right">Repetition episodes</th>
+                  <th className="py-2 pr-3 text-right">Occurrences</th>
+                  <th className="py-2 text-right">Peak / minute</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {(chattering?.case_tags || []).map((t) => (
+                  <tr key={t.tag_name}>
+                    <td className="py-2 pr-3 font-medium">{t.tag_name}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {t.case_repetition_episodes}
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      {t.case_repetition_occurrences}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">
+                      {t.case_peak_per_minute}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </AnimatedCard>
+      </div>
+
+      <AnimatedCard>
+        <h2 className="text-sm font-semibold mb-1">Next alarm type (Markov)</h2>
+        <p className="text-[11px] text-[var(--text-secondary)] mb-3">
+          {markov?.meaning ||
+            "P(next alarm type | current alarm type). It does not predict the next tag."}
+        </p>
+        {markov?.available && markov.types && markov.probabilities ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
+                <tr>
+                  <th className="py-2 pr-3">Current \ Next</th>
+                  {markov.types.map((t) => (
+                    <th key={t} className="py-2 pr-3 text-right">
+                      {t}
+                    </th>
+                  ))}
+                  <th className="py-2 text-right">Most likely</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {markov.types.map((current) => (
+                  <tr key={current}>
+                    <td className="py-2 pr-3 font-medium">{current}</td>
+                    {markov.types!.map((next) => {
+                      const probability = markov.probabilities![current][next];
+                      const count = markov.counts?.[current]?.[next] ?? 0;
+                      return (
+                        <td
+                          key={next}
+                          className="py-2 pr-3 text-right tabular-nums"
+                          style={{
+                            background: `rgba(24,215,203,${Math.min(probability, 0.6) * 0.45})`,
+                          }}
+                          title={`${count} transitions`}
+                        >
+                          {(probability * 100).toFixed(1)} %
+                        </td>
+                      );
+                    })}
+                    <td className="py-2 text-right text-[var(--primary)]">
+                      {markov.most_likely_next?.[current]}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-[var(--text-secondary)]">
+            {markov?.reason || "The Markov matrix loads after a workbook import."}
+          </p>
+        )}
+      </AnimatedCard>
+
+      <AnimatedCard>
+        <h2 className="text-sm font-semibold mb-3">
+          Recent flood episodes {floods ? `(${floods.episode_count} total)` : ""}
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
+              <tr>
+                <th className="py-2 pr-3">Start</th>
+                <th className="py-2 pr-3">End</th>
+                <th className="py-2 pr-3 text-right">Alarms</th>
+                <th className="py-2 pr-3 text-right">Minutes</th>
+                <th className="py-2 text-right">Peak / 10 min</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {(floods?.episodes || []).slice(0, 15).map((f) => (
+                <tr key={f.started_at}>
+                  <td className="py-2 pr-3">{f.started_at}</td>
+                  <td className="py-2 pr-3">{f.ended_at}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{f.alarms}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{f.minutes}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {f.peak_per_10_min}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </AnimatedCard>
+    </div>
+  );
+}

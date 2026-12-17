@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { post } from "@/services/api";
-import { Empty, useData } from "@/components/ui/Workspace";
+import { LoadError, Empty, useData } from "@/components/ui/Workspace";
 type Alert = {
   notification_id: string;
   category: string;
@@ -12,9 +12,32 @@ type Alert = {
 };
 export default function Notifications() {
   const [offset, setOffset] = useState(0);
-  const { data, refresh } = useData<{ items: Alert[]; muted: string[] }>(
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<(() => Promise<void>) | null>(null);
+  const [pending, setPending] = useState(false);
+  const mutationInFlight = useRef(false);
+  const { data, error, refresh } = useData<{ items: Alert[]; muted: string[] }>(
     "notifications?limit=25&offset=" + offset,
   );
+  async function mutate(operation: () => Promise<unknown>) {
+    if (mutationInFlight.current) return;
+    mutationInFlight.current = true;
+    setPending(true);
+    setMutationError(null);
+    try {
+      await operation();
+      setRetry(null);
+      refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to save notification change";
+      setMutationError(message);
+      setRetry(() => async () => mutate(operation));
+      refresh();
+    } finally {
+      mutationInFlight.current = false;
+      setPending(false);
+    }
+  }
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">Notifications</h1>
@@ -36,20 +59,28 @@ export default function Notifications() {
               <input
                 type="checkbox"
                 checked={!data.muted.includes(c)}
-                onChange={async (e) => {
-                  await post(
-                    "preferences",
-                    e.target.checked
-                      ? data.muted.filter((x) => x !== c)
-                      : [...data.muted, c],
-                  );
-                  refresh();
+                disabled={pending}
+                onChange={(e) => {
+                  const muted = e.target.checked
+                    ? data.muted.filter((x) => x !== c)
+                    : [...data.muted, c];
+                  void mutate(() => post("preferences", muted));
                 }}
               />
               {c}
             </label>
           ))}
       </section>
+      {mutationError && (
+        <div className="panel" role="alert">
+          <p>Could not save this notification change: {mutationError}</p>
+          {retry && (
+            <button className="action" disabled={pending} onClick={() => void retry()}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex gap-3 text-sm">
         <button disabled={!offset} onClick={() => setOffset(offset - 25)}>
           Previous
@@ -61,7 +92,11 @@ export default function Notifications() {
           Next
         </button>
       </div>
-      {!data?.items.length && <Empty loaded={!!data} />}
+      {error ? (
+        <LoadError error={error} retry={refresh} />
+      ) : !data?.items.length && (
+        <Empty loaded={!!data} />
+      )}
       {data?.items.map((n) => (
         <article className="panel" key={n.notification_id}>
           <small>
@@ -74,10 +109,10 @@ export default function Notifications() {
           ) : (
             <button
               className="action"
-              onClick={async () => {
-                await post("notifications/" + n.notification_id + "/read");
-                refresh();
-              }}
+              disabled={pending}
+              onClick={() =>
+                void mutate(() => post("notifications/" + n.notification_id + "/read"))
+              }
             >
               Mark read
             </button>

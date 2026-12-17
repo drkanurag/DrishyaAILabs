@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from backend.core.database import current_site, get_conn, record_audit
 from backend.core.security import (
@@ -22,6 +23,10 @@ from backend.schemas.analytics import (
 )
 from backend.services.alarm_lifecycle import instance_for_event
 from backend.services.analytics import (
+    INSTANCE_PRIORITY,
+    OPEN_INSTANCE_SCOPE,
+    OPERATIONAL_MIN_REPETITIONS,
+    OPERATIONAL_REPETITION_WINDOW_MINUTES,
     _load_events_df,
     compute_chattering_tags,
     compute_flood_windows,
@@ -44,7 +49,22 @@ def list_alarms(
             """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
                       ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
-                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
+                      (SELECT COUNT(*)
+                         FROM alarm_instance_events current_membership
+                         JOIN alarm_instances instance
+                           ON instance.site_id=current_membership.site_id
+                          AND instance.instance_id=current_membership.instance_id
+                         JOIN alarm_instance_events repeat_membership
+                           ON repeat_membership.site_id=instance.site_id
+                          AND repeat_membership.instance_id=instance.instance_id
+                         JOIN alarm_events repeat_event
+                           ON repeat_event.site_id=repeat_membership.site_id
+                          AND repeat_event.event_id=repeat_membership.event_id
+                        WHERE current_membership.site_id=ae.site_id
+                          AND current_membership.event_id=ae.event_id
+                          AND repeat_event.state='ACTIVE'
+                          AND repeat_event.event_id<>instance.activation_event_id
+                      ) AS repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC
@@ -52,6 +72,74 @@ def list_alarms(
             (site_id, limit, offset),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
+
+
+class UnresolvedAlarm(BaseModel):
+    alarm_id: str
+    instance_id: str
+    tag_name: str
+    asset_id: str | None
+    console_id: str | None
+    alarm_type: str | None
+    state: str
+    priority: str
+    message: str | None
+    occurred_at: datetime
+    acknowledged_by: str | None
+    acknowledged_at: datetime | None
+    provenance: str
+    repeat_count: int
+
+
+class UnresolvedAlarmPage(BaseModel):
+    items: list[UnresolvedAlarm]
+    limit: int
+    offset: int
+    next_offset: int | None
+    total_unresolved: int
+    total_critical: int
+    total_unacknowledged: int
+
+
+@router.get("/alarms/unresolved", response_model=UnresolvedAlarmPage)
+def list_unresolved_alarms(
+    site_id: str = Depends(selected_site),
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        counts = conn.execute(
+            f"""SELECT COUNT(*) AS total_unresolved,
+                      COUNT(CASE WHEN {INSTANCE_PRIORITY}='CRITICAL' THEN 1 END) AS total_critical,
+                      COUNT(CASE WHEN ai.acknowledged_at IS NULL THEN 1 END) AS total_unacknowledged
+                {OPEN_INSTANCE_SCOPE}""",
+            (site_id, now),
+        ).fetchone()
+        rows = conn.execute(
+            f"""SELECT ae.event_id AS alarm_id, ai.instance_id, ai.tag_name, ai.asset_id,
+                      ai.console_id, ai.alarm_type, 'ACTIVE' AS state, {INSTANCE_PRIORITY} AS priority, ae.message,
+                      ai.activated_at AS occurred_at, ai.acknowledged_by,
+                      ai.acknowledged_at, ae.provenance,
+                      (SELECT COUNT(*) FROM alarm_instance_events m
+                        JOIN alarm_events e ON e.event_id=m.event_id AND e.site_id=m.site_id
+                        WHERE m.site_id=ai.site_id AND m.instance_id=ai.instance_id
+                          AND e.state='ACTIVE' AND e.event_id<>ai.activation_event_id) AS repeat_count
+                {OPEN_INSTANCE_SCOPE}
+                ORDER BY CASE {INSTANCE_PRIORITY} WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1
+                             WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
+                         CASE WHEN ai.acknowledged_at IS NULL THEN 0 ELSE 1 END,
+                         ai.activated_at, ai.instance_id
+                LIMIT :p2 OFFSET :p3""",
+            (site_id, now, limit + 1, offset),
+        ).fetchall()
+    return {
+        "items": [dict(row) for row in rows[:limit]],
+        "limit": limit,
+        "offset": offset,
+        "next_offset": offset + limit if len(rows) > limit else None,
+        **dict(counts),
+    }
 
 
 @router.get("/alarms/{alarm_id}")
@@ -189,11 +277,22 @@ def metrics_floods(
 
 @router.get("/metrics/chattering", response_model=ChatteringResponse)
 def metrics_chattering(
-    site_id: str = Depends(selected_site), hours: int = Query(default=24, ge=1, le=720)
+    site_id: str = Depends(selected_site),
+    hours: int = Query(default=24, ge=1, le=720),
+    min_repetitions: int = Query(default=OPERATIONAL_MIN_REPETITIONS, ge=1, le=1000),
 ) -> dict[str, Any]:
     df = _load_events_df(site_id=site_id, hours=hours)
-    tags = compute_chattering_tags(df, min_repeats_30m=2)
-    return {"site_id": site_id, "chattering_tags": tags, "count": len(tags)}
+    tags = compute_chattering_tags(df, min_repeats_30m=min_repetitions)
+    return {
+        "site_id": site_id,
+        "chattering_tags": tags,
+        "count": len(tags),
+        "rule": {
+            "window_minutes": OPERATIONAL_REPETITION_WINDOW_MINUTES,
+            "min_repetitions": min_repetitions,
+            "definition": "Operational cadence: repeat activations after the first, grouped by canonical alarm identity. Not the workbook's 60-second rule or an ML prediction.",
+        },
+    }
 
 
 @router.get("/metrics/bad-actors", response_model=BadActorsResponse)

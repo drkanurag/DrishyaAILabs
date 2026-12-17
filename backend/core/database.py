@@ -52,35 +52,125 @@ class Database:
     def __init__(self, conn):
         self.conn = conn
 
+    def _bind_params(self, params):
+        values = {f"p{i}": value for i, value in enumerate(params)}
+        if self.conn.dialect.name == "sqlite":
+            return {
+                key: value.isoformat(sep=" ") if isinstance(value, datetime) else value
+                for key, value in values.items()
+            }
+        return values
+
     def execute(self, sql, params=()):
         query = text(sql)
-        result = self.conn.execute(query, {f"p{i}": v for i, v in enumerate(params)})
+        result = self.conn.execute(query, self._bind_params(params))
+        return result.mappings() if result.returns_rows else result
+
+    def stream(self, sql, params=(), *, batch_size=10000):
+        """Stream PostgreSQL results; use SQLite's faster native fetch path."""
+        if self.conn.dialect.name == "sqlite":
+            return self.execute(sql, params).fetchall()
+        connection = self.conn.execution_options(
+            stream_results=True, yield_per=batch_size
+        )
+        result = connection.execute(
+            text(sql), {f"p{i}": v for i, v in enumerate(params)}
+        )
         return result.mappings() if result.returns_rows else result
 
     def executemany(self, sql, rows):
-        return self.conn.execute(
-            text(sql), [{f"p{i}": v for i, v in enumerate(row)} for row in rows]
+        return self.conn.execute(text(sql), [self._bind_params(row) for row in rows])
+
+
+def set_transaction_site(db: Database, site_id: str | None) -> None:
+    if db.conn.dialect.name == "postgresql":
+        db.execute("SELECT set_config('drishya.site_id', :p0, true)", (site_id or "",))
+
+
+def set_transaction_directory(db: Database, auth_user_id: str | None) -> None:
+    if db.conn.dialect.name == "postgresql":
+        db.execute(
+            """SELECT set_config('drishya.auth_user_id', :p0, true),
+                      set_config('drishya.site_directory', 'on', true)""",
+            (auth_user_id or "",),
         )
 
 
 @contextmanager
-def get_conn():
+def get_conn(
+    *,
+    site_id: str | None = None,
+    auth_user_id: str | None = None,
+    site_directory: bool = False,
+):
     with database_engine(settings.DATABASE_URL).begin() as conn:
-        yield Database(conn)
+        db = Database(conn)
+        set_transaction_site(
+            db,
+            ""
+            if auth_user_id or site_directory
+            else (site_id if site_id is not None else current_site.get()),
+        )
+        if auth_user_id or site_directory:
+            set_transaction_directory(db, auth_user_id)
+        yield db
 
 
-def init_database():
+def verify_restricted_runtime(engine):
+    # Fail closed even if a password was accidentally issued for an owner or a
+    # role which can assume a privileged role. Also reject an unmigrated schema.
+    with engine.begin() as conn:
+        allowed = conn.execute(
+            text("""
+            SELECT pg_has_role(current_user, 'drishya_app', 'USAGE')
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_roles r
+                WHERE (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole
+                       OR r.oid = (SELECT datdba FROM pg_database WHERE datname=current_database()))
+                  AND pg_has_role(current_user, r.oid, 'MEMBER'))
+              AND NOT EXISTS (
+                SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname='public' AND c.relkind IN ('r','p')
+                  AND pg_has_role(current_user, c.relowner, 'MEMBER'))
+              AND EXISTS (SELECT 1 FROM pg_policies
+                          WHERE schemaname='public' AND policyname='runtime_membership_lookup')
+        """)
+        ).scalar_one()
+    if not allowed:
+        raise RuntimeError(
+            "PostgreSQL runtime must use a restricted drishya_app login and a migrated schema"
+        )
+
+
+def init_database(*, administration: bool = False):
     settings.validate()
     engine = database_engine(settings.DATABASE_URL)
+    if (
+        engine.dialect.name == "postgresql"
+        and not administration
+        and (settings.production or settings.REQUIRE_RESTRICTED_POSTGRES)
+    ):
+        verify_restricted_runtime(engine)
+        return
     config = Config()
     config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
-    with engine.begin() as conn:
-        if engine.dialect.name == "postgresql":
-            conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))
-        else:
+    if engine.dialect.name == "postgresql":
+        # Hold a session lock while allowing Alembic to commit each revision.
+        # The notification migration creates a PostgreSQL index concurrently,
+        # which cannot run inside init_database's previous outer transaction.
+        with engine.connect() as conn:
+            conn.execute(text("SELECT pg_advisory_lock(725195)"))
+            conn.commit()
+            try:
+                config.attributes["connection"] = conn
+                command.upgrade(config, "head")
+            finally:
+                conn.execute(text("SELECT pg_advisory_unlock(725195)"))
+    else:
+        with engine.begin() as conn:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
-        config.attributes["connection"] = conn
-        command.upgrade(config, "head")
+            config.attributes["connection"] = conn
+            command.upgrade(config, "head")
     if settings.SEED:
         with get_conn() as conn:
             if engine.dialect.name == "postgresql":

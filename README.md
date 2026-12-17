@@ -10,8 +10,8 @@ When a small operations team receives many alarms, counting rows can hide a recu
 Use Docker Compose v2 with an empty project volume. For an existing database, first follow the [upgrade checklist](docs/DATABASE.md).
 
 1. Copy `.env.example` to `.env`. Generate two independent values with `python -c "import secrets; print(secrets.token_hex(32))"` and set `POSTGRES_PASSWORD` and `AUTH_SECRET`. Keep the file private.
-2. Run `docker compose config --quiet` and `docker compose up -d --build --wait`.
-3. Run `docker compose exec backend python -m backend.bootstrap` once. Choose a username, plant code, plant name and passphrase. Open [the workspace](http://127.0.0.1:3000) and sign in. An empty site has no events until you ingest them.
+2. Set `DRISHYA_RUNTIME_DATABASE_URL` for a separate login, run `docker compose up -d --wait postgres` and `docker compose run --rm migrate`, then [provision the restricted login](docs/DATABASE.md#runtime-rollout). Run `docker compose config --quiet` and `docker compose up -d --build --wait`.
+3. Run `docker compose run --rm migrate python -m backend.bootstrap` once. Choose a username, plant code, plant name and passphrase. Open [the workspace](http://127.0.0.1:3000) and sign in. An empty site has no events until you ingest them.
 4. Stop with `docker compose down`. This retains PostgreSQL data.
 
 For an isolated walkthrough, **before step 2** choose a separate Compose project and fresh volume, set `DRISHYA_ENV=SIMULATION`, `DRISHYA_SEED_DEMO=1` and generate a third value for `DRISHYA_DEMO_PASSWORD`. Skip bootstrap and sign in as `admin`, `engineer` or `operator` using that simulation password. Never reuse a simulation volume for operational records.
@@ -62,4 +62,7 @@ Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.
 - [API and ingestion](docs/API.md) and [field definitions](docs/DATA_DICTIONARY.md)
 - [Access controls and remaining risks](docs/SECURITY.md)
 - [Deployment](docs/DEPLOYMENT.md) and [model evaluation](docs/ML_MODEL_CARD.md)
+- [Engineering workflow](docs/ENGINEERING_WORKFLOW.md), project skills and `scripts/verify_all.sh`
+- [Worker-facing operation](docs/OPERATOR_EXPERIENCE.md), roles, help and connection states
+- [Historical alarm data](docs/HISTORICAL_DATA.md) and its import workflow
 - [Roadmap](docs/PRODUCT_ROADMAP.md), [change log](docs/CHANGELOG.md) and [changed files](docs/FILES.md)

@@ -31,6 +31,66 @@ def notify(db, site, category, message, priority="MEDIUM"):
     )
 
 
+def _enqueue_operational_notice(
+    db, site, category, event_id, inbox_category, message, priority="MEDIUM"
+):
+    """Queue an inbox payload for the durable notification worker."""
+    from backend.services.governance import notification_enqueue
+    from backend.services.notifications import route as match_routes
+
+    recipients = db.execute(
+        """SELECT u.username,m.role_name FROM memberships m JOIN users u ON u.user_id=m.user_id
+           WHERE m.site_id=:p0 AND u.is_active=1 ORDER BY u.username""",
+        (site,),
+    ).fetchall()
+    routes = [
+        dict(row)
+        for row in db.execute(
+            """SELECT * FROM notification_routes WHERE site_id=:p0 AND category=:p1
+               AND active=TRUE ORDER BY route_id""",
+            (site, category),
+        ).fetchall()
+    ]
+    unsupported_routes = [
+        row for row in routes if row.get("area") or row.get("shift_name")
+    ]
+    routable_routes = [row for row in routes if row not in unsupported_routes]
+    if unsupported_routes:
+        record_audit(
+            db,
+            "system",
+            "system",
+            "NOTIFICATION_UNTRUSTED_ROUTE_FALLBACK",
+            "notification_route",
+            category,
+            {
+                "route_ids": [row["route_id"] for row in unsupported_routes],
+                "recipient_scope": "active_site_members",
+            },
+            site,
+        )
+    for row in recipients:
+        recipient = row["username"]
+        matching = match_routes(category, routable_routes, role=row["role_name"])
+        if routes and not matching and not unsupported_routes:
+            continue
+        notification_enqueue(
+            db,
+            site,
+            category,
+            f"{event_id}:{inbox_category}",
+            recipient,
+            matching[0]["route_id"] if matching else None,
+            inbox_category=inbox_category,
+            priority=priority,
+            message=message,
+            resource_type="alarm_event",
+            resource_id=event_id,
+            role_name=row["role_name"],
+            legacy_route_fallback=bool(unsupported_routes),
+        )
+
+
 def quarantine(site, errors, source):
     uid = str(uuid.uuid4())
     with get_conn() as db:
@@ -76,9 +136,12 @@ def ingest_validated_event(
     )
     with get_conn() as db:
         if db.conn.dialect.name == "postgresql":
-            # Allocate sequence ids in commit order within each site's stream.
+            # Keep sequence ids in commit order per site without granting the
+            # restricted runtime permission to update the site directory.
             db.execute(
-                "SELECT site_id FROM sites WHERE site_id=:p0 FOR UPDATE",
+                """SELECT pg_advisory_xact_lock(
+                        hashtextextended('drishya:event-stream:' || CAST(:p0 AS text), 0)
+                   )""",
                 (event.site_id,),
             )
         inserted = db.execute(
@@ -118,9 +181,13 @@ def ingest_validated_event(
         )
         derive_instance(db, record)
         if event.state == "ACTIVE" and event.priority in ("HIGH", "CRITICAL"):
-            notify(
+            _enqueue_operational_notice(
                 db,
                 event.site_id,
+                "CRITICAL_ALARM"
+                if event.priority == "CRITICAL"
+                else "HIGH_PRIORITY_ALARM",
+                uid,
                 "ALARM",
                 event.tag_name + " · " + event.priority,
                 event.priority,
@@ -133,15 +200,30 @@ def ingest_validated_event(
                 event.occurred_at - timedelta(minutes=CHATTERING_WINDOW_MINUTES)
             ).isoformat()
             n = db.execute(
-                "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE' AND occurred_at BETWEEN :p2 AND :p3",
-                (event.site_id, event.tag_name, start, end),
+                """SELECT COUNT(*) AS n FROM alarm_events
+                   WHERE site_id=:p0 AND tag_name=:p1 AND state='ACTIVE'
+                     AND occurred_at BETWEEN :p2 AND :p3
+                     AND asset_id IS NOT DISTINCT FROM :p4
+                     AND console_id IS NOT DISTINCT FROM :p5
+                     AND alarm_type IS NOT DISTINCT FROM :p6""",
+                (
+                    event.site_id,
+                    event.tag_name,
+                    start,
+                    end,
+                    event.asset_id,
+                    event.console_id,
+                    event.alarm_type,
+                ),
             ).fetchone()["n"]
             # Alert only on the transition from below to at/above the threshold,
             # so backfills and repeat calculations do not duplicate notices.
             if crossed_threshold(n - 1, n, CHATTERING_MINIMUM_ACTIVATIONS):
-                notify(
+                _enqueue_operational_notice(
                     db,
                     event.site_id,
+                    "CHATTERING",
+                    uid,
                     "CHATTERING",
                     event.tag_name
                     + f" · {CHATTERING_MINIMUM_ACTIVATIONS} activations in "
@@ -161,9 +243,11 @@ def ingest_validated_event(
                 (event.site_id, console, start, end),
             ).fetchone()["n"]
             if crossed_threshold(n - 1, n, entry):
-                notify(
+                _enqueue_operational_notice(
                     db,
                     event.site_id,
+                    "FLOOD",
+                    uid,
                     "FLOOD",
                     f"{console} · {entry} activations in {FLOOD_WINDOW_MINUTES} minutes",
                     "HIGH",

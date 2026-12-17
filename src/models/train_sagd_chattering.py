@@ -2,8 +2,8 @@
 
 The workbook sheets contain no complete event timestamps, so this is a
 grouped cross-sectional evaluation, not chronological validation. Rows are
-grouped by alarm tag for the validation split, the designated test sheet is
-evaluated once, and thresholds are selected on validation data only.
+grouped by alarm tag for tuning, calibration and threshold selection. The
+designated test sheet is evaluated separately; this never enables forecasting.
 """
 
 from __future__ import annotations
@@ -21,17 +21,21 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.base import clone
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
+    average_precision_score,
     balanced_accuracy_score,
+    brier_score_loss,
     confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
     roc_auc_score,
+    roc_curve,
 )
-from sklearn.model_selection import GroupShuffleSplit
+from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
@@ -42,12 +46,11 @@ from src.sagd_data import load_sagd_workbook
 ROOT = Path(__file__).resolve().parents[2]
 REPORT_DIR = ROOT / "reports" / "sagd_retraining"
 REGISTRY_DIR = ROOT / "models" / "registry"
-VERSION = "3.0.0"
+VERSION = "3.2.0"
 
 # `CHB` is the target. `SO` is an identifier, and the test sheet also holds
 # target-derived columns (Z, Exp(Z), P(Y=1), S NO). None of them are features.
 FEATURE_COLUMNS = [
-    "ATD",
     "M",
     "Flow",
     "Level",
@@ -121,6 +124,8 @@ def metrics_for(y_true, probabilities, threshold: float) -> dict[str, Any]:
         "f1": float(f1_score(y_true, predicted, zero_division=0)),
         "balanced_accuracy": float(balanced_accuracy_score(y_true, predicted)),
         "roc_auc": float(roc_auc_score(y_true, probabilities)),
+        "pr_auc": float(average_precision_score(y_true, probabilities)),
+        "brier_score": float(brier_score_loss(y_true, probabilities)),
         "confusion_matrix": {
             "true_negative": int(tn),
             "false_positive": int(fp),
@@ -137,42 +142,100 @@ def select_threshold(
     y = np.asarray(y_validation)
     if set(np.unique(y)) != {0, 1}:
         return {"status": "INSUFFICIENT_CLASS_SUPPORT"}
-    eligible = []
-    for threshold in np.linspace(0.01, 0.99, 99):
-        scores = metrics_for(y, probabilities, float(threshold))
-        if (
-            scores["recall"] >= minimum_recall
-            and (scores["specificity"] or 0.0) >= minimum_specificity
-        ):
-            eligible.append(scores)
-    if not eligible:
+    fpr, tpr, thresholds = roc_curve(y, probabilities, drop_intermediate=False)
+    specificities = 1.0 - fpr
+    eligible = np.flatnonzero(
+        np.isfinite(thresholds)
+        & (tpr >= minimum_recall)
+        & (specificities >= minimum_specificity)
+    )
+    if not len(eligible):
         return {"status": "NO_ACCEPTABLE_THRESHOLD"}
-    best = max(eligible, key=lambda item: (item["f1"], item["specificity"]))
-    return {"status": "CANDIDATE_FOUND", "candidate": best}
+    tp = tpr * np.count_nonzero(y == 1)
+    fp = fpr * np.count_nonzero(y == 0)
+    fn = (1 - tpr) * np.count_nonzero(y == 1)
+    f1 = 2 * tp / (2 * tp + fp + fn)
+    best = max(eligible, key=lambda idx: (f1[idx], specificities[idx], thresholds[idx]))
+    return {
+        "status": "CANDIDATE_FOUND",
+        "candidate": metrics_for(y, probabilities, float(thresholds[best])),
+    }
 
 
 def prepare(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Remove exact repeats and feature vectors with conflicting labels."""
+    """Deduplicate within each tag; keep real ambiguity in the target."""
     original = len(frame)
     cleaned = frame[FEATURE_COLUMNS + ["CHB", "SO"]].copy()
-    cleaned = cleaned.dropna(subset=FEATURE_COLUMNS + ["CHB"])
-    labels = cleaned.groupby(FEATURE_COLUMNS, dropna=False)["CHB"].nunique()
-    conflicting = labels[labels > 1].index
-    conflicting_rows = 0
-    if len(conflicting):
-        key = cleaned.set_index(FEATURE_COLUMNS).index
-        conflicting_rows = int(key.isin(conflicting).sum())
-        cleaned = cleaned[~key.isin(conflicting)]
+    cleaned = cleaned.dropna(subset=FEATURE_COLUMNS + ["CHB", "SO"])
+    conflicting_rows = int(
+        (cleaned.groupby(FEATURE_COLUMNS, dropna=False)["CHB"].transform("nunique") > 1).sum()
+    )
     before = len(cleaned)
-    cleaned = cleaned.drop_duplicates(subset=FEATURE_COLUMNS + ["CHB"])
+    cleaned = cleaned.drop_duplicates(subset=["SO", *FEATURE_COLUMNS, "CHB"])
     stats = {
         "rows_before": original,
-        "rows_with_missing_fields": original - before - conflicting_rows,
-        "rows_with_conflicting_labels": conflicting_rows,
+        "rows_with_missing_fields": original - before,
+        "rows_with_ambiguous_feature_vectors": conflicting_rows,
         "exact_duplicate_rows_removed": before - len(cleaned),
         "rows_after": len(cleaned),
     }
     return cleaned.reset_index(drop=True), stats
+
+
+
+def grouped_splits(y, groups, max_folds: int = 5):
+    """Require both labels on each side of every tag-disjoint fold."""
+    for folds in range(min(max_folds, len(np.unique(groups))), 1, -1):
+        splitter = StratifiedGroupKFold(n_splits=folds, shuffle=True, random_state=42)
+        splits = list(splitter.split(np.zeros(len(y)), y, groups))
+        if all(set(y[fit]) == set(y[val]) == {0, 1} for fit, val in splits):
+            return splits
+    raise ValueError("Insufficient independent alarm-tag groups with both CHB classes.")
+
+
+def overlap_audit(train: pd.DataFrame, test: pd.DataFrame):
+    def matches(columns):
+        return pd.MultiIndex.from_frame(test[columns]).isin(
+            pd.MultiIndex.from_frame(train[columns])
+        )
+
+    same_tag_features = matches(["SO", *FEATURE_COLUMNS])
+    feature_overlap = matches(FEATURE_COLUMNS)
+    tag_overlap = test["SO"].isin(train["SO"]).to_numpy()
+    independent = ~(feature_overlap | tag_overlap)
+    return {
+        "feature_overlap_rows": int(feature_overlap.sum()),
+        "tag_overlap_rows": int(tag_overlap.sum()),
+        "tag_and_feature_overlap_rows": int(same_tag_features.sum()),
+        "tag_feature_label_overlap_rows": int(matches(["SO", *FEATURE_COLUMNS, "CHB"]).sum()),
+        "strict_independent_rows": int(independent.sum()),
+    }, independent
+
+
+def passes_gate(scores):
+    return bool(
+        scores
+        and scores["recall"] >= MINIMUM_RECALL
+        and scores["specificity"] is not None
+        and scores["specificity"] >= MINIMUM_SPECIFICITY
+    )
+
+
+def _fit_calibrated(name, candidate, x, y, groups):
+    grids = {
+        "logistic_regression": {"logisticregression__C": [0.1, 1.0, 5.0]},
+        "decision_tree": {"max_depth": [4, 8], "min_samples_leaf": [5, 25]},
+        "random_forest": {"max_depth": [6, 12], "min_samples_leaf": [5, 25]},
+        "gradient_boosting": {"max_depth": [2, 3], "n_estimators": [75, 150]},
+        "xgboost": {"max_depth": [3, 5], "learning_rate": [0.05, 0.1], "scale_pos_weight": [1.0, 3.0]},
+    }
+    splits = grouped_splits(y, groups, max_folds=3)
+    search = GridSearchCV(candidate, grids[name], scoring="average_precision", cv=splits, refit=False)
+    # Tune and calibrate with the same tag-disjoint inner fold definitions.
+    params = search.fit(x, y).best_params_
+    estimator = clone(candidate).set_params(**params)
+    model = CalibratedClassifierCV(estimator, method="sigmoid", cv=splits)
+    return model.fit(x, y), params
 
 
 def run(workbook_path: str | None = None) -> dict[str, Any]:
@@ -181,47 +244,55 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     train, train_cleaning = prepare(bundle.train_df)
     test, test_cleaning = prepare(bundle.test_df)
 
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
-    train_idx, val_idx = next(
-        splitter.split(train[FEATURE_COLUMNS], train["CHB"], groups=train["SO"])
-    )
-    x_train = train.iloc[train_idx][FEATURE_COLUMNS]
-    y_train = train.iloc[train_idx]["CHB"].to_numpy()
-    x_val = train.iloc[val_idx][FEATURE_COLUMNS]
-    y_val = train.iloc[val_idx]["CHB"].to_numpy()
+    overlap, independent_mask = overlap_audit(train, test)
+    x_train = train[FEATURE_COLUMNS]
+    y_train = train["CHB"].to_numpy()
+    groups = train["SO"].to_numpy()
     x_test = test[FEATURE_COLUMNS]
     y_test = test["CHB"].to_numpy()
+    if set(np.unique(y_test)) != {0, 1}:
+        raise ValueError("The designated CHB holdout must contain both classes.")
+    outer = grouped_splits(y_train, groups)
 
     results: dict[str, Any] = {}
     fitted: dict[str, Any] = {}
     for name, candidate in model_candidates().items():
-        model = clone(candidate).fit(x_train, y_train)
-        val_prob = model.predict_proba(x_val)[:, 1]
+        oof = np.zeros(len(train))
+        fold_params = []
+        for fit_idx, val_idx in outer:
+            fold, params = _fit_calibrated(
+                name, candidate, x_train.iloc[fit_idx], y_train[fit_idx], groups[fit_idx]
+            )
+            oof[val_idx] = fold.predict_proba(x_train.iloc[val_idx])[:, 1]
+            fold_params.append(params)
+        model, params = _fit_calibrated(name, candidate, x_train, y_train, groups)
         test_prob = model.predict_proba(x_test)[:, 1]
-        selection = select_threshold(y_val, val_prob)
+        selection = select_threshold(y_train, oof)
         chosen = selection.get("candidate")
+        holdout = metrics_for(y_test, test_prob, chosen["threshold"]) if chosen else None
+        independent = (
+            metrics_for(y_test[independent_mask], test_prob[independent_mask], chosen["threshold"])
+            if chosen and set(np.unique(y_test[independent_mask])) == {0, 1}
+            else None
+        )
         results[name] = {
-            "validation_default_threshold": metrics_for(y_val, val_prob, 0.5),
+            "outer_fold_params": fold_params,
+            "final_params": params,
+            "validation_default_threshold": metrics_for(y_train, oof, 0.5),
             "threshold_selection": selection,
             "test_default_threshold": metrics_for(y_test, test_prob, 0.5),
-            "test_selected_threshold": metrics_for(
-                y_test, test_prob, chosen["threshold"] if chosen else 0.5
-            ),
+            "test_selected_threshold": holdout,
+            "test_selected_threshold_strict_independent": independent,
+            "test_gate_passed": passes_gate(holdout),
+            "strict_independent_gate_passed": passes_gate(independent),
         }
         fitted[name] = model
-        print(
-            f"{name}: val recall={results[name]['validation_default_threshold']['recall']:.3f} "
-            f"test recall={results[name]['test_default_threshold']['recall']:.3f} "
-            f"selected={'yes' if chosen else 'no'}"
-        )
 
-    # Ranking uses validation data only. The test sheet is reported, never used
-    # to pick the winner.
     ranked = sorted(
         results,
         key=lambda name: (
             results[name]["threshold_selection"]["status"] == "CANDIDATE_FOUND",
-            results[name]["validation_default_threshold"]["balanced_accuracy"],
+            results[name]["validation_default_threshold"]["pr_auc"],
         ),
         reverse=True,
     )
@@ -231,6 +302,7 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 
     dataset_sha = sha256_file(bundle.workbook_path)
+    model_version = f"{VERSION}+{dataset_sha[:12]}"
     manifest = {
         "dataset_version": f"SAGD-IM009B-{dataset_sha[:12]}",
         "source": "IM009B-XLS-ENG.xlsx (authorized local workbook)",
@@ -241,18 +313,19 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
             "visualization": "Data for Visualization",
         },
         "feature_columns": FEATURE_COLUMNS,
-        "excluded_columns": ["SO", "CHB", "Z", "Exp(Z)", "P(Y=1)", "S NO"],
+        "excluded_columns": ["SO", "CHB", "Z", "Exp(Z)", "P(Y=1)", "S NO", "ATD"],
         "target_definition": "CHB: chattering behaviour label supplied by the workbook",
         "training_rows": int(len(bundle.train_df)),
         "testing_rows": int(len(bundle.test_df)),
         "training_rows_after_cleaning": int(len(train)),
         "testing_rows_after_cleaning": int(len(test)),
         "duplicate_handling": {
-            "policy": "Drop exact repeats and feature vectors with conflicting labels; keep repeated valid events.",
+            "policy": "Modeling copies collapse tag/feature/label repeats; ambiguous labels are kept and counted. Raw inputs unchanged.",
             "training": train_cleaning,
             "testing": test_cleaning,
         },
         "duplicate_findings": {
+            "prospective_feature_overlap": overlap,
             "train_exact_duplicates": audit["train_exact_duplicates"],
             "train_feature_duplicates": audit["train_feature_duplicates"],
             "test_feature_overlap_with_train_rows": audit[
@@ -277,20 +350,35 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dataset_version": manifest["dataset_version"],
+        "model_version": model_version,
         "protocol": {
-            "validation_split": "GroupShuffleSplit by alarm tag (SO), 25%",
-            "threshold_selection": "validation only",
-            "test_evaluation": "designated workbook test sheet, evaluated once",
+            "validation_split": "Nested stratified group CV by alarm tag (SO)",
+            "calibration": "sigmoid, with tag-disjoint training folds",
+            "threshold_selection": "outer grouped out-of-fold predictions only",
+            "test_evaluation": "designated workbook test sheet, with a separate holdout sharing neither tags nor feature vectors",
+            "strict_independent_class_counts": {
+                str(label): int((y_test[independent_mask] == label).sum())
+                for label in (0, 1)
+            },
+            "calibration_metric": "Brier score (lower is better)",
             "minimum_recall": MINIMUM_RECALL,
             "minimum_specificity": MINIMUM_SPECIFICITY,
         },
         "models": results,
         "ranking": ranked,
-        "recommended_model": winner,
+        "recommended_model": (
+            winner
+            if results[winner]["test_gate_passed"] and results[winner]["strict_independent_gate_passed"]
+            else None
+        ),
+        "prospective_forecasting_enabled": False,
     }
     (REPORT_DIR / "model_comparison.json").write_text(
         json.dumps(report, indent=2, allow_nan=False), encoding="utf8"
     )
+
+    if report["recommended_model"] is None:
+        return report
 
     bundle_out = {
         "model": fitted[winner],
@@ -298,12 +386,12 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
         "threshold": (
             results[winner]["threshold_selection"].get("candidate", {}).get("threshold", 0.5)
         ),
-        "version": VERSION,
+        "version": model_version,
         "algorithm": winner,
         "target_definition": manifest["target_definition"],
         "dataset_sha256": dataset_sha,
     }
-    artifact_path = REGISTRY_DIR / f"sagd_chattering_{VERSION}.joblib"
+    artifact_path = REGISTRY_DIR / f"sagd_chattering_{model_version}.joblib"
     joblib.dump(bundle_out, artifact_path)
 
     registry_path = REGISTRY_DIR / "registry.json"
@@ -316,13 +404,13 @@ def run(workbook_path: str | None = None) -> dict[str, Any]:
     registry["models"] = [
         m
         for m in registry["models"]
-        if not (m["model_name"] == name and m["model_version"] == VERSION)
+        if not (m["model_name"] == name and m["model_version"] == model_version)
     ]
     registry["models"].insert(
         0,
         {
             "model_name": name,
-            "model_version": VERSION,
+            "model_version": model_version,
             "algorithm": winner,
             "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
             "dataset_sha256": dataset_sha,

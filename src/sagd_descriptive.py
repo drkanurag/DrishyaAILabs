@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
+from backend.services.sagd_windows import rolling_floods
 from src.sagd_data import ALARM_TYPES, DAY_NAMES, HOUR_BANDS, WEEK_BANDS
 
 sns.set_theme(style="whitegrid", context="notebook")
@@ -66,16 +68,30 @@ def _compute_flood_metrics(viz_df: pd.DataFrame) -> dict[str, Any]:
             "pct_total_time_in_flood": float(flood_bins / total_10m_bins * 100.0),
             "pct_active_bins_in_flood": float(flood_bins / max(len(counts), 1) * 100.0),
             "max_alarms_in_10m": int(counts.max()) if len(counts) else 0,
-            "peak_10m_window": max_bin_ts.isoformat() if max_bin_ts is not None else None,
+            "peak_10m_window": max_bin_ts.isoformat()
+            if max_bin_ts is not None
+            else None,
         }
 
     overall_fixed = _fixed_bin_stats(viz_df)
     evap_fixed = _fixed_bin_stats(viz_df[viz_df["Is_Evaporator"]])
 
-    # Rolling 10-minute window on a 1-minute grid (exact continuous check)
-    per_min = viz_df.set_index("Date Timestamp").resample("1min").size()
-    roll_10m = per_min.rolling(10, min_periods=1).sum()
-    rolling_flood_mins = int((roll_10m > 10).sum())
+    # Duration uses second-resolution changes in the rolling count,
+    # clipped to the timestamp envelope (not guaranteed plant uptime).
+    exact_times = sorted(viz_df["Date Timestamp"].dropna().tolist())
+    exact_start, exact_end = exact_times[0], exact_times[-1]
+    flood_episodes = rolling_floods(
+        exact_times, timedelta(minutes=10), 10, exact_start, exact_end
+    )
+    observed_minutes = (exact_end - exact_start).total_seconds() / 60
+    rolling_flood_minutes = sum(
+        (right - left).total_seconds() / 60 for left, right, _ in flood_episodes
+    )
+    # Use a zero threshold to measure the actual peak even if there was no flood.
+    occupied_windows = rolling_floods(
+        exact_times, timedelta(minutes=10), 0, exact_start, exact_end
+    )
+    exact_peak = max((peak for _, _, peak in occupied_windows), default=0)
 
     # Yearly & Monthly flood rates (fixed 10-min bins over calendar period)
     bin_counts = viz_df.groupby(viz_df["Date Timestamp"].dt.floor("10min")).size()
@@ -115,10 +131,15 @@ def _compute_flood_metrics(viz_df: pd.DataFrame) -> dict[str, Any]:
         "overall_fixed_10m": overall_fixed,
         "evaporator_fixed_10m": evap_fixed,
         "rolling_10m_minute_grid": {
-            "total_minutes": int(len(per_min)),
-            "flood_minutes": rolling_flood_mins,
-            "pct_time_in_flood": float(rolling_flood_mins / len(per_min) * 100.0),
-            "max_rolling_10m": int(roll_10m.max()),
+            "method": "Exact rolling timestamps; legacy key retained.",
+            "observation_basis": "Timestamp envelope; unknown downtime is not distinguishable.",
+            "total_minutes": observed_minutes,
+            "flood_minutes": rolling_flood_minutes,
+            "pct_time_in_flood": 100 * rolling_flood_minutes / observed_minutes
+            if observed_minutes
+            else None,
+            "max_rolling_10m": exact_peak,
+            "episode_count": len(flood_episodes),
         },
         "yearly_flood_table": yearly_flood,
         "monthly_flood_table": monthly_flood,

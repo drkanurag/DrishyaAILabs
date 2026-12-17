@@ -200,7 +200,7 @@ def predict_chattering_for_tag(
         },
         "model_version": model_version,
         "data_freshness_minutes": freshness_minutes,
-        "limitations": "Historical rule only. Three activations in 30 minutes. No validated forecast or probability.",
+        "limitations": "Observed operational cadence: three activations in 30 minutes. This is not the SAGD study’s three-in-60-seconds rule, or a validated forecast.",
     }
 
 
@@ -319,8 +319,9 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
         "feedback_is_drift_evidence": False,
         "verified_outcome_samples": verified_samples,
         "minimum_verified_samples": MINIMUM_VERIFIED_OUTCOMES,
+        "operational_forecasting_enabled": False,
         "drift_status": model_status(
-            enabled=True,
+            enabled=False,
             available=CHATTERING_MODEL_PATH.is_file(),
             verified_samples=verified_samples,
             minimum_samples=MINIMUM_VERIFIED_OUTCOMES,

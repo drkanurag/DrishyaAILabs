@@ -24,15 +24,32 @@ services:
       timeout: 3s
       retries: 15
     restart: unless-stopped
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    command: ["python", "-c", "from backend.core.database import init_database; init_database(administration=True)"]
+    environment:
+      DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
+      DRISHYA_SEED_DEMO: ${DRISHYA_SEED_DEMO:-0}
+      DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
+      DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
+      REDIS_URL: redis://redis:6379/0
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
   backend:
     build:
       context: .
       dockerfile: docker/Dockerfile.backend
     environment:
       DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
-      DRISHYA_SEED_DEMO: ${DRISHYA_SEED_DEMO:-0}
-      DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
-      DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
+      DRISHYA_REQUIRE_RESTRICTED_POSTGRES: "1"
+      DRISHYA_EXTERNAL_WORKER: "1"
+      DATABASE_URL: ${DRISHYA_RUNTIME_DATABASE_URL:?set restricted PostgreSQL URL}
       REDIS_URL: redis://redis:6379/0
       DRISHYA_RAG_URL: ${DRISHYA_RAG_URL:-}
       DRISHYA_RAG_KEY: ${DRISHYA_RAG_KEY:-}
@@ -41,10 +58,29 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
       DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    command: ["python", "-m", "backend.worker"]
+    environment:
+      DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
+      DRISHYA_REQUIRE_RESTRICTED_POSTGRES: "1"
+      DATABASE_URL: ${DRISHYA_RUNTIME_DATABASE_URL:?set restricted PostgreSQL URL}
+      REDIS_URL: redis://redis:6379/0
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
     stop_grace_period: 30s
     restart: unless-stopped
   frontend:

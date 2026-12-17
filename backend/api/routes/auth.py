@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from backend.app.config import settings
-from backend.core.database import get_conn, record_audit
+from backend.core.database import get_conn, record_audit, set_transaction_site
 from backend.core.security import (
     create_access_token,
     get_current_actor,
@@ -77,7 +77,7 @@ def login(req: LoginRequest, response: Response):
     if not ok:
         raise HTTPException(401, "Invalid credentials or account locked")
     actor = resolve_actor(token)
-    with get_conn() as db:
+    with get_conn(site_id=actor["site_id"]) as db:
         record_audit(
             db,
             actor["username"],
@@ -170,12 +170,13 @@ def manage(req: Account, actor=Depends(permission("write:all"))):
         ).fetchone()
         if u:
             uid = u["user_id"]
-            sites = [
-                r["site_id"]
-                for r in db.execute(
-                    "SELECT site_id FROM memberships WHERE user_id=:p0", (uid,)
-                )
-            ]
+            with get_conn(auth_user_id=uid) as membership_db:
+                sites = [
+                    r["site_id"]
+                    for r in membership_db.execute(
+                        "SELECT site_id FROM memberships WHERE user_id=:p0", (uid,)
+                    )
+                ]
             if sites != [site]:
                 raise HTTPException(
                     403, "Multi-site accounts require central administration"
@@ -262,10 +263,12 @@ def membership(req: Access, actor=Depends(permission("write:all"))):
     if req.target_site == source or req.username == actor["username"]:
         raise HTTPException(409, "Choose a different site and another account")
     with get_conn() as db:
+        set_transaction_site(db, req.target_site)
         target = db.execute(
             "SELECT 1 FROM memberships WHERE user_id=:p0 AND site_id=:p1 AND role_name='admin'",
             (actor["user_id"], req.target_site),
         ).fetchone()
+        set_transaction_site(db, source)
         user = db.execute(
             "SELECT u.user_id FROM users u JOIN memberships m ON u.user_id=m.user_id WHERE m.site_id=:p0 AND u.username=:p1",
             (source, req.username),
@@ -275,6 +278,7 @@ def membership(req: Access, actor=Depends(permission("write:all"))):
                 403, "Both site administration and source membership required"
             )
         uid = user["user_id"]
+        set_transaction_site(db, req.target_site)
         if req.role == "revoke":
             db.execute(
                 "DELETE FROM memberships WHERE site_id=:p0 AND user_id=:p1",
@@ -290,6 +294,7 @@ def membership(req: Access, actor=Depends(permission("write:all"))):
             "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0", (uid,)
         )
         for site in (source, req.target_site):
+            set_transaction_site(db, site)
             record_audit(
                 db,
                 actor["username"],

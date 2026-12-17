@@ -5,27 +5,31 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Bot,
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Database,
   FileText,
   FlaskConical,
   GitBranch,
   History,
   LayoutDashboard,
+  LifeBuoy,
   Menu,
   Radio,
   Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  TrendingUp,
   User,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Bell, Boxes, ClipboardList, CalendarCheck } from "lucide-react";
 import {
@@ -36,31 +40,71 @@ import {
   scoped,
   site,
   environment,
+  role,
   hours,
   type Profile,
 } from "@/services/api";
 import { SessionGate } from "./SessionGate";
-const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
-  { href: "/alarms", label: "Live Alarm Feed", icon: Radio },
-  { href: "/floods", label: "Alarm Floods", icon: Activity },
-  { href: "/bad-actors", label: "Bad Actors", icon: BarChart3 },
-  { href: "/predictions", label: "Predictive Intelligence", icon: Cpu },
-  { href: "/twin", label: "Digital Twin", icon: Boxes },
-  { href: "/asset-graph", label: "Asset Graph", icon: GitBranch },
-  { href: "/incidents", label: "Investigations", icon: ClipboardList },
-  { href: "/replay", label: "Incident Replay", icon: History },
-  { href: "/copilot", label: "AI Copilot", icon: Bot },
-  { href: "/handover", label: "Shift Handover", icon: CalendarCheck },
-  { href: "/reports", label: "Shift Reports", icon: FileText },
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles?: string[];
+};
+const NAV_GROUPS: { title: string; roles?: string[]; items: NavItem[] }[] = [
   {
-    href: "/rationalization",
-    label: "Alarm Rationalization",
-    icon: SlidersHorizontal,
+    title: "My Workspace",
+    items: [{ href: "/", label: "My Workspace", icon: LayoutDashboard }],
   },
-  { href: "/models", label: "Model Performance", icon: ShieldCheck },
-  { href: "/notifications", label: "Notifications", icon: Bell },
-  { href: "/settings", label: "Settings", icon: Settings },
+  {
+    title: "Operate",
+    items: [
+      { href: "/alarms", label: "Alarm Centre", icon: Radio },
+      { href: "/floods", label: "Alarm Floods", icon: Activity },
+      { href: "/handover", label: "Shift Handover", icon: CalendarCheck },
+      { href: "/notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    title: "Investigate",
+    items: [
+      { href: "/incidents", label: "Incidents", icon: ClipboardList },
+      { href: "/equipment", label: "Equipment", icon: Boxes },
+      { href: "/replay", label: "Incident Replay", icon: History },
+      { href: "/copilot", label: "Plant Assistant", icon: Bot },
+    ],
+  },
+  {
+    title: "Engineering",
+    roles: ["engineer", "supervisor", "admin"],
+    items: [
+      { href: "/historical", label: "Historical Analytics", icon: TrendingUp },
+      { href: "/case-study", label: "Case Study", icon: BookOpen },
+      { href: "/bad-actors", label: "Repeated Alarms", icon: BarChart3 },
+      { href: "/predictions", label: "Predictive Intelligence", icon: Cpu },
+      { href: "/twin", label: "Digital Twin", icon: Boxes },
+      { href: "/asset-graph", label: "Asset Graph", icon: GitBranch },
+      {
+        href: "/rationalization",
+        label: "Alarm Rationalization",
+        icon: SlidersHorizontal,
+      },
+      { href: "/models", label: "Model Performance", icon: ShieldCheck },
+      { href: "/reports", label: "Shift Reports", icon: FileText },
+    ],
+  },
+  {
+    title: "Administration",
+    roles: ["engineer", "supervisor", "admin"],
+    items: [
+      { href: "/data-health", label: "Data Health", icon: Database },
+      { href: "/settings", label: "Settings", icon: Settings },
+    ],
+  },
+  {
+    title: "Support",
+    items: [{ href: "/help", label: "Help and Guide", icon: LifeBuoy }],
+  },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -95,24 +139,61 @@ function Shell({
   const [cmdQuery, setCmdQuery] = useState("");
   const [error, setError] = useState("");
   const [stream, setStream] = useState("Connecting");
+  const [lastSync, setLastSync] = useState("");
   const [retry, setRetry] = useState(0);
+  const plantRequest = useRef<AbortController | null>(null);
+  const [pendingPlant, setPendingPlant] = useState<string | null>(null);
+  useEffect(() => () => plantRequest.current?.abort(), []);
+
+  async function selectPlant(siteId: string) {
+    plantRequest.current?.abort();
+    if (siteId === user.site_id) {
+      plantRequest.current = null;
+      setPendingPlant(null);
+      setError("");
+      return;
+    }
+    const controller = new AbortController();
+    plantRequest.current = controller;
+    setPendingPlant(siteId);
+    setError("");
+    try {
+      const next = await request<Profile>(
+        "/api/v1/auth/me?site_id=" + encodeURIComponent(siteId),
+        { signal: controller.signal },
+      );
+      if (plantRequest.current === controller && !controller.signal.aborted)
+        change(next);
+    } catch {
+      // Current errors are surfaced by the request's api-failure event.
+      // Cancelled and superseded requests never update the active profile.
+    } finally {
+      if (plantRequest.current === controller && !controller.signal.aborted) {
+        plantRequest.current = null;
+        setPendingPlant(null);
+      }
+    }
+  }
+
   useEffect(() => {
     setError("");
     const es = new EventSource(scoped("/api/v1/events/stream"), {
       withCredentials: true,
     });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const batchRefresh = () => {
+      if (timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        setLastSync(new Date().toISOString());
+        window.dispatchEvent(new Event("alarm-update"));
+      }, 1500);
+    };
     es.addEventListener("connected", () => {
       setStream("Connected");
-      window.dispatchEvent(new Event("alarm-update"));
+      batchRefresh();
     });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    es.addEventListener("alarm_event", () => {
-      if (!timer)
-        timer = setTimeout(() => {
-          timer = undefined;
-          window.dispatchEvent(new Event("alarm-update"));
-        }, 1500);
-    });
+    es.addEventListener("alarm_event", batchRefresh);
     es.onerror = () => setStream("Reconnecting");
     const fail = (e: Event) => {
       const err = (e as CustomEvent<ApiError>).detail;
@@ -157,7 +238,16 @@ function Shell({
       clearTimeout(timer);
     };
   }, [cmdQuery, cmdOpen]);
-  const filteredNav = NAV_ITEMS.filter((item) =>
+  const visibleGroups = NAV_GROUPS.filter(
+    (group) => !group.roles || group.roles.includes(role),
+  ).map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => !item.roles || item.roles.includes(role),
+    ),
+  }));
+  const orderedNav = visibleGroups.flatMap((group) => group.items);
+  const filteredNav = orderedNav.filter((item) =>
     item.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
 
@@ -200,27 +290,43 @@ function Shell({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-3 px-2.5 space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                title={item.label}
-                aria-label={item.label}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
-                  active
-                    ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] border border-[rgba(24,215,203,0.3)] font-medium"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)]/60"
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </Link>
-            );
-          })}
+        <nav
+          aria-label="Main navigation"
+          className="flex-1 overflow-y-auto py-3 px-2.5 space-y-3"
+        >
+          {visibleGroups.map((group) => (
+            <div key={group.title}>
+              {!collapsed && (
+                <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  {group.title}
+                </div>
+              )}
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={item.label}
+                      aria-label={item.label}
+                      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                        active
+                          ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] border border-[rgba(24,215,203,0.3)] font-medium"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)]/60"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!collapsed && (
+                        <span className="truncate">{item.label}</span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         {!collapsed && (
@@ -259,8 +365,11 @@ function Shell({
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <nav className="flex-1 overflow-y-auto py-3 space-y-1">
-                {NAV_ITEMS.map((item) => {
+              <nav
+                aria-label="Main navigation"
+                className="flex-1 overflow-y-auto py-3 space-y-1"
+              >
+                {orderedNav.map((item) => {
                   const Icon = item.icon;
                   const active = pathname === item.href;
                   return (
@@ -303,14 +412,7 @@ function Shell({
               aria-label="Plant"
               className="field max-w-40"
               value={site}
-              onChange={async (e) =>
-                change(
-                  await request<Profile>(
-                    "/api/v1/auth/me?site_id=" +
-                      encodeURIComponent(e.target.value),
-                  ),
-                )
-              }
+              onChange={(e) => void selectPlant(e.target.value)}
             >
               {user.sites.map((s) => (
                 <option key={s.site_id} value={s.site_id}>
@@ -318,15 +420,31 @@ function Shell({
                 </option>
               ))}
             </select>
+            {pendingPlant && <span role="status">Switching plant…</span>}
             <span className="text-xs text-amber-300">{environment}</span>
-            <span className="text-xs hidden xl:block">
-              Event stream &middot; {stream}
+            <span
+              data-testid="connection-status"
+              className="text-xs hidden xl:block"
+              title={
+                lastSync
+                  ? "Last data received at " +
+                    new Date(lastSync).toLocaleTimeString()
+                  : "Waiting for the first update"
+              }
+            >
+              {stream === "Connected" ? "Live" : stream}
+              {lastSync
+                ? " \u00b7 " + new Date(lastSync).toLocaleTimeString()
+                : ""}
             </span>
             <select
               aria-label="Time range"
               className="field"
               value={hours}
-              onChange={(e) => change(user, Number(e.target.value))}
+              disabled={pendingPlant !== null}
+              onChange={(e) => {
+                if (!plantRequest.current) change(user, Number(e.target.value));
+              }}
             >
               {[8, 24, 48, 72].map((h) => (
                 <option key={h} value={h}>
@@ -369,6 +487,20 @@ function Shell({
         </header>
 
         <main className="min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+          {stream !== "Connected" ? (
+            <section
+              role="status"
+              className="mb-4 rounded-lg border border-[rgba(255,181,71,0.4)] bg-[rgba(255,181,71,0.10)] px-3 py-2 text-xs text-[#FFB547]"
+            >
+              Connection to the event stream is {stream.toLowerCase()}. Showing
+              the last data received at{" "}
+              {lastSync
+                ? new Date(lastSync).toLocaleTimeString()
+                : "an earlier session"}
+              . New alarms may not be visible. Data stays read-only until the
+              connection returns.
+            </section>
+          ) : null}
           {error ? (
             <section role="alert" className="panel">
               <h2>Data unavailable</h2>

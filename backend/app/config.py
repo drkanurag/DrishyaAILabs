@@ -13,12 +13,19 @@ class Settings:
     DATABASE_URL = os.getenv(
         "DATABASE_URL", "sqlite:///" + str(ROOT_DIR / "database" / "drishya_local.db")
     )
+    REQUIRE_RESTRICTED_POSTGRES = (
+        os.getenv("DRISHYA_REQUIRE_RESTRICTED_POSTGRES") == "1"
+    )
     AUTH_SECRET = os.getenv("AUTH_SECRET") or secrets.token_urlsafe(48)
+    EXTERNAL_WORKER = os.getenv("DRISHYA_EXTERNAL_WORKER") == "1"
     REDIS_URL = os.getenv("REDIS_URL")
     SEED = os.getenv("DRISHYA_SEED_DEMO") == "1"
     DEMO_PASSWORD = os.getenv("DRISHYA_DEMO_PASSWORD")
     TOKEN_TTL_SECONDS = int(os.getenv("DRISHYA_TOKEN_TTL_SECONDS", "1200"))
     MAX_REQUEST_BYTES = int(os.getenv("DRISHYA_MAX_REQUEST_BYTES", "2097152"))
+    # One XLSX workbook at a time. The body is streamed to a temp file.
+    MAX_UPLOAD_BYTES = int(os.getenv("DRISHYA_MAX_UPLOAD_BYTES", "15728640"))
+    SAGD_DATASET_PATH = os.getenv("DRISHYA_SAGD_DATASET_PATH")
     RATE_LIMIT_PER_MIN = int(os.getenv("DRISHYA_RATE_LIMIT_PER_MIN", "240"))
     CORS_ORIGINS = [
         x.strip()
@@ -35,7 +42,10 @@ class Settings:
     def validate(self):
         if (
             self.ENVIRONMENT not in {"DEVELOPMENT", "SIMULATION", "TEST", "PRODUCTION"}
-            or min(self.MAX_REQUEST_BYTES, self.RATE_LIMIT_PER_MIN) < 1
+            or min(
+                self.MAX_REQUEST_BYTES, self.MAX_UPLOAD_BYTES, self.RATE_LIMIT_PER_MIN
+            )
+            < 1
             or not 0 < self.TOKEN_TTL_SECONDS <= 3600
         ):
             raise RuntimeError("Invalid environment or session lifetime")

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import jwt
 from argon2 import PasswordHasher
@@ -12,7 +13,11 @@ from argon2.exceptions import VerificationError
 from fastapi import Depends, HTTPException, Request
 
 from backend.app.config import settings
-from backend.core.database import get_conn
+from backend.core.database import (
+    get_conn,
+    set_transaction_directory,
+    set_transaction_site,
+)
 
 hasher = PasswordHasher()
 hash_password = hasher.hash
@@ -108,23 +113,39 @@ def validate_csrf(request):
 
 def resolve_actor(token, site=None):
     payload = decode_access_token(token)
-    with get_conn() as db:
+    with get_conn(site_id="") as db:
         user = db.execute(
             "SELECT user_id,username,full_name,token_version,is_active FROM users WHERE user_id=:p0",
             (payload["sub"],),
         ).fetchone()
         if not user or not user["is_active"] or user["token_version"] != payload["ver"]:
             raise HTTPException(401, "Session revoked")
+        set_transaction_directory(db, user["user_id"])
         sites = [
             dict(r)
             for r in db.execute(
-                "SELECT s.site_id,s.name,s.environment,m.role_name AS role,COALESCE(c.engineer_review,0) AS engineer_review FROM memberships m JOIN sites s ON s.site_id=m.site_id LEFT JOIN site_controls c ON c.site_id=s.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
+                # The oldest site is the home site, so a new site does not
+                # become the default by sorting first.
+                "SELECT s.site_id,s.name,s.environment,s.timezone,m.role_name AS role FROM memberships m JOIN sites s ON s.site_id=m.site_id WHERE m.user_id=:p0 ORDER BY s.created_at, s.site_id",
                 (user["user_id"],),
             )
         ]
-    selected = next((s for s in sites if site is None or s["site_id"] == site), None)
-    if not selected:
-        raise HTTPException(403, "Site access denied")
+        for candidate in sites:
+            configured_timezone = candidate["timezone"]
+            try:
+                ZoneInfo(configured_timezone)
+            except (ZoneInfoNotFoundError, ValueError, TypeError):
+                candidate["timezone"] = None
+        selected = next(
+            (s for s in sites if site is None or s["site_id"] == site), None
+        )
+        if not selected:
+            raise HTTPException(403, "Site access denied")
+        set_transaction_site(db, selected["site_id"])
+        control = db.execute(
+            "SELECT engineer_review FROM site_controls WHERE site_id=:p0",
+            (selected["site_id"],),
+        ).fetchone()
     return dict(
         user_id=user["user_id"],
         username=user["username"],
@@ -132,7 +153,7 @@ def resolve_actor(token, site=None):
         role=selected["role"],
         site_id=selected["site_id"],
         sites=sites,
-        engineer_review=bool(selected["engineer_review"]),
+        engineer_review=bool(control and control["engineer_review"]),
         expires=payload["exp"],
     )
 

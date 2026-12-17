@@ -13,6 +13,7 @@ from backend.app.main import app
 from backend.core.database import database_engine, get_conn, init_database
 from backend.core.security import verify_password
 from backend.services.ingestion import replay
+from backend.services.notifications import deliver_inbox_batch
 
 SITE = "sagd-demo-01"
 PASSWORD = secrets.token_urlsafe(24)
@@ -72,6 +73,25 @@ def test_session_lifecycle(client):
         ),
     )
     assert c.get("/api/v1/auth/me").status_code == 401
+
+
+def test_authorized_site_timezone(client):
+    result = login(client)
+    assert result.status_code == 200
+    assert result.json()["user"]["sites"][0]["timezone"] == "UTC"
+
+    for configured, expected in (
+        ("America/Edmonton", "America/Edmonton"),
+        ("Invalid/Timezone", None),
+    ):
+        with get_conn() as db:
+            db.execute(
+                "UPDATE sites SET timezone=:p0 WHERE site_id=:p1",
+                (configured, SITE),
+            )
+        response = client.get("/api/v1/auth/me", params={"site_id": SITE})
+        assert response.status_code == 200
+        assert response.json()["sites"][0]["timezone"] == expected
 
 
 def test_lockout_and_reset(client):
@@ -156,6 +176,7 @@ def test_csv_and_cursor(client):
         and not replay(SITE, rows[0]["seq"])
         and not replay("other", 0)
     )
+    assert deliver_inbox_batch(SITE) >= 1
     notifications = client.get("/api/v1/notifications").json()["items"]
     assert client.post(
         "/api/v1/notifications/" + notifications[0]["notification_id"] + "/read"
@@ -173,12 +194,41 @@ def test_knowledge_and_handover(client):
         ).json()
 
     assert ask("Unknown asset ZZ-9999")["citations"] == []
-    doc = c.post(
+    legacy = c.post(
         "/api/v1/documents",
-        json={"title": "ZY-700 manual", "content": "Offline assessment."},
-    ).json()
+        json={
+            "title": "ZY-700 legacy manual",
+            "content": "Unverified legacy attachment.",
+        },
+    )
+    assert legacy.is_success and ask("ZY-700")["citations"] == []
+    doc = c.post(
+        "/api/v1/sop-documents",
+        json={
+            "document_id": "ZY-700",
+            "title": "ZY-700 manual",
+            "version": "1",
+            "doc_type": "SOP",
+            "evidence_text": "ZY-700 is offline pending inspection.",
+            "equipment_ids": ["ZY-700"],
+        },
+    )
+    doc.raise_for_status()
+    c.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "reviewer",
+            "password": PASSWORD,
+            "role": "admin",
+        },
+    ).raise_for_status()
+    login(c, "reviewer").raise_for_status()
+    c.post(
+        "/api/v1/sop-documents/" + doc.json()["record_id"] + "/approve"
+    ).raise_for_status()
+    login(c).raise_for_status()
     r = ask("ZY-700")
-    assert r["citations"][0]["reference_id"].startswith(doc["document_id"])
+    assert r["citations"][0]["reference_id"] == doc.json()["record_id"]
     assert (
         c.get("/api/v1/investigations").json()["items"][0]["citations"]
         == r["citations"]
@@ -336,12 +386,24 @@ def test_state_carries_between_shifts(client):
     ack = f"/api/v1/alarms/{uid}/acknowledge" + endpoint
     assert client.post(ack).status_code == 200
     assert client.post(ack).status_code == 409
+    with get_conn(site_id=site) as db:
+        db.execute(
+            "UPDATE alarm_events SET priority=:p0 WHERE event_id=:p1 AND site_id=:p2",
+            (" critical ", uid, site),
+        )
+    queue = client.get("/api/v1/alarms/unresolved" + endpoint).json()
+    assert queue["total_unresolved"] == queue["total_critical"] == 1
+    assert queue["items"][0]["priority"] == "CRITICAL"
+    assert queue["total_unacknowledged"] == 0
 
     def overview():
         return client.get("/api/v1/metrics/overview" + endpoint + "&hours=8").json()
 
     assert overview()["activations"] == 0
     assert overview()["kpis"]["critical_alarms"] == 1
+    cadence = client.get("/api/v1/metrics/chattering" + endpoint).json()
+    assert cadence["rule"]["window_minutes"] == 30
+    assert cadence["rule"]["min_repetitions"] == 2
     report = client.get("/api/v1/reports/shift" + endpoint).json()
     assert report["unresolved_alarms"][0]["tag_name"] == "PRESS-22"
     assert report["review_actions"][0]["count"] == 1
@@ -373,10 +435,15 @@ def test_report_jobs(client, monkeypatch):
         "COMPLETED": 1,
         "FAILED": 1,
     }
+    diagnostics = client.get("/api/v1/system").json()["job_diagnostics"]
+    assert diagnostics["reports"] == {"queued": 0, "running": 0, "failed": 1}
+    assert diagnostics["datasets"] == {"queued": 0, "running": 0, "failed": 0}
     client.post(
         "/api/v1/sites", json={"name": "Other site", "code": "OTHER"}
     ).raise_for_status()
     assert client.get(url + "/" + job + "?site_id=OTHER").status_code == 404
+    other = client.get("/api/v1/system?site_id=OTHER").json()["job_diagnostics"]
+    assert other["reports"] == {"queued": 0, "running": 0, "failed": 0}
 
 
 def test_site_roles_and_review(client):
@@ -413,13 +480,18 @@ def test_site_roles_and_review(client):
     login(c, "operator")
     assert c.get("/api/v1/auth/me?site_id=west").status_code == 403
     init_database()
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    expected = set(ScriptDirectory.from_config(config).get_heads())
     with get_conn() as db:
-        assert (
-            db.execute("SELECT version_num FROM alembic_version").fetchone()[
-                "version_num"
-            ]
-            == "0007_alarm_lifecycle_timestamps"
-        )
+        assert {
+            row["version_num"]
+            for row in db.execute("SELECT version_num FROM alembic_version")
+        } == expected
 
 
 def test_recover_expired_claim_once(client):
@@ -432,7 +504,7 @@ def test_recover_expired_claim_once(client):
             (SITE, user["user_id"]),
         )
     recover_reports()
-    run_report("abandoned")
+    run_report("abandoned", SITE)
     assert (
         client.get("/api/v1/handovers/jobs/abandoned").json()["status"] == "COMPLETED"
     )
@@ -564,3 +636,140 @@ def test_incident_links_and_neighbor_timing(client):
         alarm = client.get("/api/v1/alarms/" + event).json()
         assert case["incident_id"] in {i["incident_id"] for i in alarm["incidents"]}
         assert alarm["alarm"]["asset_id"] == pair["source"]
+
+
+def test_failed_report_retries_and_completes_once(client, monkeypatch):
+    from backend.api.routes import workspace
+
+    original = workspace.persist_report
+    calls = []
+
+    def once_failing(*args, **kwargs):
+        calls.append(args[2])
+        if len(calls) == 1:
+            raise RuntimeError("transient fixture error")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workspace, "persist_report", once_failing)
+    login(client)
+    response = client.post("/api/v1/handovers/jobs")
+    assert response.status_code == 202
+    job_id = response.json()["job_id"]
+    path = f"/api/v1/handovers/jobs/{job_id}"
+    assert client.get(path).json()["status"] == "QUEUED"
+    with get_conn() as db:
+        db.execute("UPDATE refresh_jobs SET lease_until=1 WHERE job_id=:p0", (job_id,))
+    workspace.recover_reports()
+    workspace.recover_reports()
+    assert client.get(path).json()["status"] == "COMPLETED"
+    assert client.get(path).json()["attempts"] == 2
+    assert calls == [job_id, job_id]
+
+
+def test_analytics_separates_reused_tag_across_assets(client):
+    from datetime import datetime, timedelta, timezone
+
+    assert login(client).is_success
+    site = "MULTI"
+    assert client.post("/api/v1/sites", json={"name": "Multi", "code": site}).is_success
+    now = datetime.now(timezone.utc)
+
+    def add(asset, state, minutes):
+        response = client.post(
+            f"/api/v1/events?site_id={site}",
+            json=dict(
+                site_id=site,
+                source_event_id=f"{asset}-{state}-{minutes}",
+                state=state,
+                priority="CRITICAL",
+                tag_name="SHARED",
+                alarm_type="Pressure",
+                asset_id=asset,
+                occurred_at=(now - timedelta(minutes=minutes)).isoformat(),
+            ),
+        )
+        response.raise_for_status()
+        return response.json()["event"]["event_id"]
+
+    first = add("A", "ACTIVE", 65)
+    other = add("B", "ACTIVE", 15)
+    repeated = add("A", "ACTIVE", 10)
+    listed = client.get(f"/api/v1/alarms?site_id={site}").json()["items"]
+    repetitions = {row["alarm_id"]: row["repeat_count"] for row in listed}
+    assert repetitions == {first: 1, repeated: 1, other: 0}
+    assert client.post(f"/api/v1/alarms/{first}/acknowledge?site_id={site}").is_success
+    overview = f"/api/v1/metrics/overview?site_id={site}&hours=1"
+    assert client.get(overview).json()["kpis"]["active_alarms"] == 2
+    report = client.get(f"/api/v1/reports/shift?site_id={site}").json()
+    assert {r["asset_id"] for r in report["unresolved_alarms"]} == {"A", "B"}
+    assert (
+        sum(r["acknowledged_at"] is not None for r in report["unresolved_alarms"]) == 1
+    )
+    add("A", "CLEARED", 5)
+    assert client.get(overview).json()["kpis"]["active_alarms"] == 1
+    actors = client.get(f"/api/v1/metrics/bad-actors?site_id={site}&hours=1").json()
+    assert {
+        a["asset_id"]: (a["repeats"], a["previous"]) for a in actors["bad_actors"]
+    } == {
+        "A": (0, 1),
+        "B": (0, 0),
+    }
+
+
+def test_operational_repetition_threshold_can_be_selected(client):
+    assert login(client).is_success
+    url = "/api/v1/metrics/chattering"
+    default_rule = client.get(url).raise_for_status().json()["rule"]
+    selected_rule = (
+        client.get(url, params={"min_repetitions": 4}).raise_for_status().json()["rule"]
+    )
+    assert default_rule["min_repetitions"] == 2
+    assert selected_rule["min_repetitions"] == 4
+    assert selected_rule["window_minutes"] == 30
+    assert client.get(url, params={"min_repetitions": 0}).status_code == 422
+
+
+def test_live_chattering_uses_full_alarm_identity(client):
+    from datetime import UTC, datetime, timedelta
+
+    assert login(client).is_success
+    tag = "SHARED-TAG-RECURRENCE"
+    start = datetime.now(UTC) - timedelta(minutes=10)
+
+    def ingest(source, offset, **scope):
+        payload = {
+            "source_event_id": source,
+            "site_id": SITE,
+            "tag_name": tag,
+            "asset_id": None,
+            "console_id": None,
+            "alarm_type": "Pressure",
+            "state": "ACTIVE",
+            "priority": "MEDIUM",
+            "occurred_at": (start + timedelta(seconds=offset)).isoformat(),
+            **scope,
+        }
+        return client.post("/api/v1/events", json=payload).raise_for_status().json()
+
+    def chattering_notices():
+        return [
+            row
+            for row in client.get("/api/v1/notifications")
+            .raise_for_status()
+            .json()["items"]
+            if row["category"] == "CHATTERING" and tag in row["message"]
+        ]
+
+    ingest("recurrence-initial", 0)
+    ingest("recurrence-different-asset", 1, asset_id="-")
+    ingest("recurrence-different-console", 2, console_id="-")
+    ingest("recurrence-different-type", 3, alarm_type="Temperature")
+    assert not chattering_notices()
+    ingest("recurrence-repeat-one", 4)
+    assert not chattering_notices()
+    ingest("recurrence-repeat-two", 5)
+    assert deliver_inbox_batch(SITE) >= 1
+    assert len(chattering_notices()) == 1
+    assert ingest("recurrence-repeat-two", 5)["status"] == "DUPLICATE_IGNORED"
+    ingest("recurrence-repeat-three", 6)
+    assert len(chattering_notices()) == 1

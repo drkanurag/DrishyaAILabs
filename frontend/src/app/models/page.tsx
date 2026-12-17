@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { api, role, post } from "@/services/api";
 
-import { useData, Facts } from "@/components/ui/Workspace";
+import { LoadError, useData, Facts } from "@/components/ui/Workspace";
 import {
   CartesianGrid,
   LineChart,
@@ -18,7 +18,7 @@ import {
 
 function Research() {
   type Curve = { x: number; y: number }[];
-  const { data } = useData<{
+  const { data, error, refresh } = useData<{
     evaluated: string;
     model: string;
     diagnostics?: {
@@ -33,6 +33,7 @@ function Research() {
     test: Record<string, unknown>;
     sequence: Record<string, unknown>;
   }>("models/evaluation");
+  if (error) return <LoadError error={error} retry={refresh} />;
   if (!data) return <div role="status">Loading research results…</div>;
   return (
     <section className="panel">
@@ -304,11 +305,11 @@ export default function ModelPerformancePage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {(registryData?.models || []).map((m) => (
           <AnimatedCard key={String(m.model_name) + m.model_version}>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-bold text-[var(--primary)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 className="text-sm font-bold text-[var(--primary)] min-w-0 break-words">
                 {String(m.model_name)}
               </h3>
-              <span className="px-2 py-0.5 rounded bg-[rgba(54,169,245,0.14)] text-[#36A9F5] text-[11px] font-semibold">
+              <span className="px-2 py-0.5 rounded bg-[rgba(54,169,245,0.14)] text-[#36A9F5] text-[11px] font-semibold whitespace-nowrap">
                 v{String(m.model_version)} · {String(m.deployment_status)}
               </span>
             </div>
