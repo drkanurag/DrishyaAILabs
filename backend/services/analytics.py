@@ -197,8 +197,19 @@ def compute_chattering_tags(
     return sorted(chattering, key=lambda x: x["peak_30m_repeats"], reverse=True)
 
 
+_SEVERITY_ORDER_SQL = """
+CASE UPPER(COALESCE(ae.priority, 'MEDIUM'))
+    WHEN 'CRITICAL' THEN 0
+    WHEN 'HIGH' THEN 1
+    WHEN 'MEDIUM' THEN 2
+    WHEN 'LOW' THEN 3
+    ELSE 4
+END ASC, ai.activated_at DESC, ai.instance_id DESC
+"""
+
+
 def unresolved_alarms(site):
-    """Return open activation instances across reporting windows."""
+    """Return open activation instances ordered deterministically by severity then recency."""
     with get_conn() as conn:
         return [
             {
@@ -206,17 +217,51 @@ def unresolved_alarms(site):
                 for key, value in row.items()
             }
             for row in conn.execute(
-                """SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
+                f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
                           ai.tag_name, ae.priority, ae.message, ae.state,
                           ae.occurred_at, ae.provenance, ai.acknowledged_at
                    FROM alarm_instances ai
                    JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
                                        AND ae.site_id=ai.site_id
                    WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL
-                   ORDER BY ai.activated_at DESC, ai.instance_id DESC""",
+                   ORDER BY {_SEVERITY_ORDER_SQL}""",
                 (site,),
             )
         ]
+
+
+def unresolved_unacknowledged_queue(
+    site: str, limit: int = 50, offset: int = 0
+) -> dict[str, Any]:
+    """Return paginated unacknowledged open activations with server-side total and severity ordering."""
+    with get_conn() as conn:
+        total = int(
+            conn.execute(
+                """SELECT COUNT(*) AS n
+                   FROM alarm_instances ai
+                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.acknowledged_at IS NULL""",
+                (site,),
+            ).fetchone()["n"]
+        )
+        items = [
+            {
+                key: value.isoformat() if isinstance(value, datetime) else value
+                for key, value in row.items()
+            }
+            for row in conn.execute(
+                f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
+                          ai.tag_name, ae.priority, ae.message, ae.state,
+                          ae.occurred_at, ae.provenance, ai.acknowledged_at
+                   FROM alarm_instances ai
+                   JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                                       AND ae.site_id=ai.site_id
+                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.acknowledged_at IS NULL
+                   ORDER BY {_SEVERITY_ORDER_SQL}
+                   LIMIT :p1 OFFSET :p2""",
+                (site, limit, offset),
+            )
+        ]
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
 
 
 def get_overview_metrics(
@@ -346,6 +391,9 @@ def get_overview_metrics(
         if len(df) or active or open_incidents
         else "No observations",
         "is_simulation": env == "SIMULATION",
+        "unresolved_unack_total": sum(
+            1 for r in active if r["acknowledged_at"] is None
+        ),
         "unresolved_unack": [r for r in active if r["acknowledged_at"] is None][:50],
     }
 

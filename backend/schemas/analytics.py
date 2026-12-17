@@ -66,11 +66,19 @@ class OverviewResponse(BaseModel):
     risk_explanation: str
     plant_risk_level: str
     is_simulation: bool
+    unresolved_unack_total: int = Field(default=0, ge=0)
     unresolved_unack: list[UnresolvedAlarm] = Field(default_factory=list)
 
     @field_serializer("last_updated", when_used="json")
     def serialize_last_updated(self, value: datetime) -> str:
         return value.isoformat()
+
+
+class OperatorQueuePage(BaseModel):
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    offset: int = Field(ge=0)
+    items: list[UnresolvedAlarm] = Field(default_factory=list)
 
 
 class FloodWindow(BaseModel):

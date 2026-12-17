@@ -433,9 +433,11 @@ export default function OverviewPage() {
         <AnimatedCard className="lg:col-span-7 overflow-hidden">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-sm font-semibold">Priority Alarm Queue</h2>
+              <h2 className="text-sm font-semibold">
+                Priority Alarm Queue ({overview.unresolved_unack_total ?? overview.unresolved_unack?.length ?? 0})
+              </h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Open activations awaiting acknowledgement
+                Open activations awaiting acknowledgement (severity-prioritized)
               </p>
             </div>
             <Link

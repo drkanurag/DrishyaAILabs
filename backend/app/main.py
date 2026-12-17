@@ -44,12 +44,14 @@ async def lifespan(app):
         await redis.ping()
 
     async def sweep():
+        from backend import worker
+
         while True:
             await asyncio.sleep(10)
             try:
-                await run_in_threadpool(workspace.recover_reports)
+                await run_in_threadpool(worker.run_sweep)
             except Exception:
-                logger.error(json.dumps({"event": "handover_recovery_unavailable"}))
+                logger.error(json.dumps({"event": "worker_sweep_unavailable"}))
 
     task = asyncio.create_task(sweep())
     try:

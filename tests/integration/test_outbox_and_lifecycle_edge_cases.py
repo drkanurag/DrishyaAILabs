@@ -104,6 +104,7 @@ def test_late_active_does_not_open_zombie_live_instance(tmp_path: Path, monkeypa
 
 def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatch) -> None:
     _setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("DRISHYA_NOTIFICATION_WEBHOOK_URL", "http://127.0.0.1:9999/hook")
     base = datetime(2026, 2, 1, 12, 0, tzinfo=timezone.utc)
 
     # Two repeated CRITICAL ACTIVE events on same open activation must produce only 1 ALARM notification
@@ -256,3 +257,272 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
         assert p2["next_cursor_id"] is None
         seen_ids = {x["event_id"] for x in p1["items"]} | {x["event_id"] for x in p2["items"]}
         assert len(seen_ids) == 5
+
+        # Blank cursor_id -> 422
+        blank_cid = client.get(
+            "/api/v1/events",
+            params={
+                "site_id": "sagd-demo-01",
+                "cursor_time": p1["next_cursor_time"],
+                "cursor_id": "   ",
+            },
+        )
+        assert blank_cid.status_code == 422
+
+        # Non-zero offset with cursor -> 422
+        bad_off = client.get(
+            "/api/v1/events",
+            params={
+                "site_id": "sagd-demo-01",
+                "cursor_time": p1["next_cursor_time"],
+                "cursor_id": p1["next_cursor_id"],
+                "offset": 2,
+            },
+        )
+        assert bad_off.status_code == 422
+
+        # Offset-only client still works
+        off_page = client.get(
+            "/api/v1/events",
+            params={"site_id": "sagd-demo-01", "tag_name": "CP-TAG", "limit": 2, "offset": 2},
+        ).json()
+        assert len(off_page["items"]) == 2
+        assert off_page["total"] == 5
+
+        # Tied timestamps traversal (asc and desc)
+        tied_ts = datetime(2026, 3, 2, 12, 0, tzinfo=timezone.utc).isoformat()
+        for idx in range(4):
+            client.post(
+                "/api/v1/events",
+                json={
+                    "source_event_id": f"tied-{idx}",
+                    "site_id": "sagd-demo-01",
+                    "asset_id": "P-204",
+                    "console_id": "CONSOLE-EVAP",
+                    "tag_name": "TIED-TAG",
+                    "alarm_type": "Pressure",
+                    "state": "ACTIVE",
+                    "priority": "LOW",
+                    "occurred_at": tied_ts,
+                },
+            )
+        for order_dir in ("desc", "asc"):
+            t_p1 = client.get(
+                "/api/v1/events",
+                params={"site_id": "sagd-demo-01", "tag_name": "TIED-TAG", "order": order_dir, "limit": 2},
+            ).json()
+            t_p2 = client.get(
+                "/api/v1/events",
+                params={
+                    "site_id": "sagd-demo-01",
+                    "tag_name": "TIED-TAG",
+                    "order": order_dir,
+                    "limit": 2,
+                    "cursor_time": t_p1["next_cursor_time"],
+                    "cursor_id": t_p1["next_cursor_id"],
+                },
+            ).json()
+            assert t_p1["total"] == 4
+            assert t_p2["total"] == 4
+            assert t_p2["next_cursor_id"] is None
+            assert len({x["event_id"] for x in t_p1["items"]} | {x["event_id"] for x in t_p2["items"]}) == 4
+
+
+def test_late_active_before_raw_clearance_does_not_extend_newer_open_instance(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _setup_db(tmp_path, monkeypatch)
+    t_1000 = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+    t_1005 = datetime(2026, 4, 1, 10, 5, tzinfo=timezone.utc)
+    t_1010 = datetime(2026, 4, 1, 10, 10, tzinfo=timezone.utc)
+
+    # 1. CLEARED at 10:05 (no open instance yet)
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="rec-clr-1005",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="REC-TAG",
+            alarm_type="Pressure",
+            state="CLEARED",
+            priority="HIGH",
+            occurred_at=t_1005,
+        )
+    )
+    # 2. ACTIVE at 10:10 -> opens instance at 10:10
+    act_1010 = ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="rec-act-1010",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="REC-TAG",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="HIGH",
+            occurred_at=t_1010,
+        )
+    )
+    # 3. Late ACTIVE at 10:00 -> must NOT extend 10:10 instance across 10:05 clearance
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="rec-act-1000",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="REC-TAG",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="HIGH",
+            occurred_at=t_1000,
+        )
+    )
+
+    with get_conn() as db:
+        inst = db.execute(
+            "SELECT activation_event_id, activated_at FROM alarm_instances WHERE site_id='sagd-demo-01' AND tag_name='REC-TAG' AND cleared_at IS NULL"
+        ).fetchone()
+        assert inst["activation_event_id"] == act_1010["event"]["event_id"]
+        assert inst["activated_at"] == t_1010.isoformat()
+        raw_1000 = db.execute(
+            "SELECT event_id FROM alarm_events WHERE site_id='sagd-demo-01' AND source_event_id='rec-act-1000'"
+        ).fetchone()
+        assert raw_1000 is not None
+
+
+def test_in_app_does_not_enqueue_outbox_and_escalation_updates_priority(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.services.notifications import dispatch_outbox_batch
+
+    _setup_db(tmp_path, monkeypatch)
+    base = datetime(2026, 4, 2, 12, 0, tzinfo=timezone.utc)
+
+    # 1. IN_APP only: no outbox rows enqueued
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="esc-1",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="ESC-TAG",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="HIGH",
+            occurred_at=base,
+        )
+    )
+    # Duplicate HIGH on same activation -> still 1 notification, 0 outbox rows
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="esc-2",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="ESC-TAG",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="HIGH",
+            occurred_at=base + timedelta(seconds=10),
+        )
+    )
+    with get_conn() as db:
+        outbox_cnt = db.execute("SELECT COUNT(*) AS n FROM notification_outbox").fetchone()["n"]
+        assert outbox_cnt == 0
+
+    # 2. Escalate HIGH -> CRITICAL with external webhook enabled -> updates priority to CRITICAL & enqueues WEBHOOK
+    monkeypatch.setenv("DRISHYA_NOTIFICATION_WEBHOOK_URL", "http://127.0.0.1:9999/hook")
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="esc-3",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="ESC-TAG",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="CRITICAL",
+            occurred_at=base + timedelta(seconds=20),
+        )
+    )
+    with get_conn() as db:
+        notif = db.execute(
+            "SELECT priority FROM notifications WHERE site_id='sagd-demo-01' AND category='ALARM' AND message LIKE 'ESC-TAG%'"
+        ).fetchone()
+        assert notif["priority"] == "CRITICAL"
+        delivered: list[dict] = []
+        res = dispatch_outbox_batch(
+            db, site_id="sagd-demo-01", worker_id="w-esc", sender=lambda item: delivered.append(item)
+        )
+        assert res["delivered"] >= 1
+        assert any('"category": "ALARM"' in d["payload"] and '"priority": "CRITICAL"' in d["payload"] for d in delivered)
+
+
+def test_operator_queue_orders_critical_before_newer_low_and_paginates(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+
+    db_path = tmp_path / "op_queue.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        base = datetime(2026, 4, 3, 8, 0, tzinfo=timezone.utc)
+        # 1 older unacknowledged CRITICAL instance
+        r_crit = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "oq-crit",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "OQ-CRIT",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "CRITICAL",
+                "occurred_at": base.isoformat(),
+            },
+        )
+        assert r_crit.status_code == 200
+
+        # 55 newer unacknowledged LOW instances
+        for i in range(55):
+            r_low = client.post(
+                "/api/v1/events",
+                json={
+                    "source_event_id": f"oq-low-{i}",
+                    "site_id": "sagd-demo-01",
+                    "asset_id": f"A-{i}",
+                    "console_id": "CONSOLE-EVAP",
+                    "tag_name": f"OQ-LOW-{i}",
+                    "alarm_type": "Pressure",
+                    "state": "ACTIVE",
+                    "priority": "LOW",
+                    "occurred_at": (base + timedelta(minutes=i + 1)).isoformat(),
+                },
+            )
+            assert r_low.status_code == 200
+
+        p1 = client.get("/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0").json()
+        assert p1["total"] >= 56
+        assert len(p1["items"]) == 50
+        assert p1["items"][0]["tag_name"] == "OQ-CRIT"
+        assert p1["items"][0]["priority"] == "CRITICAL"
+
+        p2 = client.get("/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=50").json()
+        assert p2["total"] == p1["total"]
+        assert len(p2["items"]) == p1["total"] - 50
+

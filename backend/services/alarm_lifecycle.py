@@ -112,11 +112,45 @@ def _latest_closed_instance(db, site_id: str, identity: str):
     ).fetchone()
 
 
+def _has_raw_clearance_between(
+    db, record: dict[str, Any], start_ts: Any, end_ts: Any
+) -> bool:
+    """Return True if any raw CLEARED event exists in (start_ts, end_ts] for the full alarm identity."""
+    row = db.execute(
+        """SELECT 1 FROM alarm_events
+           WHERE site_id = :p0
+             AND tag_name = :p1
+             AND COALESCE(asset_id, '') = COALESCE(:p2, '')
+             AND COALESCE(console_id, '') = COALESCE(:p3, '')
+             AND COALESCE(alarm_type, '') = COALESCE(:p4, '')
+             AND state = 'CLEARED'
+             AND occurred_at > :p5
+             AND occurred_at <= :p6
+           LIMIT 1""",
+        (
+            record["site_id"],
+            record["tag_name"],
+            record.get("asset_id"),
+            record.get("console_id"),
+            record.get("alarm_type"),
+            start_ts,
+            end_ts,
+        ),
+    ).fetchone()
+    return row is not None
+
+
 def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
     """Project one ingested alarm event onto its activation instances."""
     identity = _event_identity(record)
     site_id = record["site_id"]
     state = record["state"]
+
+    if db.conn.dialect.name == "postgresql":
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
+            (identity,),
+        )
 
     existing_membership = instance_for_event(db, site_id, record)
     if existing_membership is not None:
@@ -125,12 +159,6 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
             "instance_id": existing_membership["instance_id"],
             "status": "ALREADY_LINKED",
         }
-
-    if db.conn.dialect.name == "postgresql":
-        db.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
-            (identity,),
-        )
 
     if state == "ACTIVE":
         event_time = as_utc(record["occurred_at"])
@@ -150,14 +178,24 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
         if open_inst is not None:
             activation_time = as_utc(open_inst["activated_at"])
             if event_time < activation_time:
+                if _has_raw_clearance_between(
+                    db, record, record["occurred_at"], open_inst["activated_at"]
+                ):
+                    return {
+                        "canonical_alarm_id": identity,
+                        "instance_id": None,
+                        "status": "AMBIGUOUS_LATE_ACTIVE",
+                    }
                 if open_inst["acknowledged_at"] is None and (
                     latest_closed is None
                     or event_time >= as_utc(latest_closed["cleared_at"])
                 ):
-                    db.execute(
+                    updated = db.execute(
                         """UPDATE alarm_instances
                            SET activated_at=:p0, activation_event_id=:p1
-                           WHERE instance_id=:p2 AND site_id=:p3 AND cleared_at IS NULL""",
+                           WHERE instance_id=:p2 AND site_id=:p3
+                             AND cleared_at IS NULL AND acknowledged_at IS NULL
+                             AND activated_at > :p0""",
                         (
                             record["occurred_at"],
                             record["event_id"],
@@ -165,14 +203,15 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                             site_id,
                         ),
                     )
-                    record_membership(
-                        db, site_id, record["event_id"], open_inst["instance_id"]
-                    )
-                    return {
-                        "canonical_alarm_id": identity,
-                        "instance_id": open_inst["instance_id"],
-                        "status": "ALREADY_ACTIVE",
-                    }
+                    if updated.rowcount:
+                        record_membership(
+                            db, site_id, record["event_id"], open_inst["instance_id"]
+                        )
+                        return {
+                            "canonical_alarm_id": identity,
+                            "instance_id": open_inst["instance_id"],
+                            "status": "ALREADY_ACTIVE",
+                        }
                 return {
                     "canonical_alarm_id": identity,
                     "instance_id": None,

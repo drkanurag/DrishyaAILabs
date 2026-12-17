@@ -18,6 +18,7 @@ from backend.schemas.analytics import (
     BadActorsResponse,
     ChatteringResponse,
     FloodsResponse,
+    OperatorQueuePage,
     OverviewResponse,
 )
 from backend.services.alarm_lifecycle import instance_for_event
@@ -28,6 +29,7 @@ from backend.services.analytics import (
     get_bad_actors,
     get_overview_metrics,
     policies,
+    unresolved_unacknowledged_queue,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["alarms"])
@@ -52,6 +54,15 @@ def list_alarms(
             (site_id, limit, offset),
         ).fetchall()
     return {"items": [dict(r) for r in rows]}
+
+
+@router.get("/alarms/queue", response_model=OperatorQueuePage)
+def get_operator_queue(
+    site_id: str = Depends(selected_site),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    return unresolved_unacknowledged_queue(site_id, limit=limit, offset=offset)
 
 
 @router.get("/alarms/{alarm_id}")

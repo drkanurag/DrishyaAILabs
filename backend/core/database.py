@@ -64,19 +64,21 @@ class Database:
 
 
 @contextmanager
-def get_conn():
+def get_conn(site_id: str | None = None):
+    effective_site = site_id if site_id is not None else current_site.get()
     with database_engine(settings.DATABASE_URL).begin() as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(
                 text("SELECT set_config('app.site_id', :site, true)"),
-                {"site": current_site.get() or ""},
+                {"site": effective_site or ""},
             )
         yield Database(conn)
 
 
 def init_database():
     settings.validate()
-    engine = database_engine(settings.DATABASE_URL)
+    migration_url = settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+    engine = database_engine(migration_url)
     config = Config()
     config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
     with engine.begin() as conn:
@@ -87,10 +89,10 @@ def init_database():
         config.attributes["connection"] = conn
         command.upgrade(config, "head")
     if settings.SEED:
-        with get_conn() as conn:
+        with engine.begin() as conn:
             if engine.dialect.name == "postgresql":
-                conn.execute("SELECT pg_advisory_xact_lock(725196)")
-            _seed_demo_data(conn)
+                conn.execute(text("SELECT pg_advisory_xact_lock(725196)"))
+            _seed_demo_data(Database(conn))
 
 
 def _seed_demo_data(conn: Database) -> None:

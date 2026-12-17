@@ -306,3 +306,99 @@ def test_timestamps_and_constraints_match_a_fresh_install():
                 """UPDATE alarm_instances SET cleared_at=:p0 WHERE instance_id=:p1""",
                 (_iso(30), instance_id),
             )
+
+
+def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+
+    admin_engine = database_engine(URL)
+    with admin_engine.begin() as conn:
+        exists = conn.execute(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+            {"r": runtime_role},
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD :pw NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                ),
+                {"pw": runtime_pw},
+            )
+        else:
+            conn.execute(
+                sa.text(f"ALTER ROLE {runtime_role} WITH PASSWORD :pw NOBYPASSRLS"),
+                {"pw": runtime_pw},
+            )
+        conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {runtime_role}"))
+        conn.execute(
+            sa.text(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(
+                f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        # Seed a second site under admin connection
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            sa.text(
+                "INSERT INTO sites(site_id,name,region,timezone,environment,created_at) VALUES ('west-rls','West RLS','West','UTC','SIMULATION',:ts) ON CONFLICT DO NOTHING"
+            ),
+            {"ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,source_event_id,site_id,tag_name,alarm_type,state,priority,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,'rls-west-1','west-rls','WEST-1','Pressure','ACTIVE','HIGH',:ts,:ts,'TEST','{}') ON CONFLICT DO NOTHING"
+            ),
+            {"eid": str(uuid.uuid4()), "ts": now_iso},
+        )
+
+    runtime_url = parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
+        hide_password=False
+    )
+    monkeypatch.setattr(settings, "DATABASE_URL", runtime_url)
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+
+    # 1. Missing site context returns 0 rows and denies writes
+    tok_none = current_site.set(None)
+    try:
+        with get_conn() as db:
+            assert db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0
+        with pytest.raises(sa.exc.DBAPIError):
+            with get_conn() as db:
+                db.execute(
+                    "INSERT INTO alarm_events(event_id,source_event_id,site_id,tag_name,alarm_type,state,priority,occurred_at,received_at,provenance,raw_payload) "
+                    "VALUES (:p0,'rls-deny-1','sagd-demo-01','T1','Pressure','ACTIVE','HIGH',:p1,:p1,'TEST','{}')",
+                    (str(uuid.uuid4()), datetime.now(timezone.utc).isoformat()),
+                )
+    finally:
+        current_site.reset(tok_none)
+
+    # 2. Pooled connection reuse across site A -> site B -> None never leaks
+    with get_conn(site_id=SITE) as db:
+        rows_a = db.execute("SELECT DISTINCT site_id FROM alarm_events").fetchall()
+        assert {r["site_id"] for r in rows_a} <= {SITE}
+    with get_conn(site_id="west-rls") as db:
+        rows_b = db.execute("SELECT DISTINCT site_id FROM alarm_events").fetchall()
+        assert {r["site_id"] for r in rows_b} == {"west-rls"}
+    with get_conn() as db:
+        assert db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0
+
+    # 3. Login + authorized reads still work under restricted runtime role
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        res = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}
+        )
+        assert res.status_code == 200
+        ev = client.get(f"/api/v1/events?site_id={SITE}&limit=5")
+        assert ev.status_code == 200
+
