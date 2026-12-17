@@ -73,12 +73,16 @@ def check() -> None:
             ov.raise_for_status()
             assert ov.json()["site_id"] == site_id
 
-        cross = client.get("metrics/overview?site_id=unauthorized-site-check")
+        cross = client.get(
+            "metrics/overview", headers={"X-Site-Id": "unauthorized-site-check"}
+        )
         assert cross.status_code == 403, (
             f"Expected 403 for cross-site read, got {cross.status_code}"
         )
 
-        client.post("auth/logout", headers={"X-CSRF-Token": csrf}).raise_for_status()
+        client.post(
+            "auth/logout", headers={"X-CSRF-Token": client.cookies["drishya_csrf"]}
+        ).raise_for_status()
 
     # Pooled connection reuse after HTTP requests must not leak app.site_id.
     with get_conn() as db:
