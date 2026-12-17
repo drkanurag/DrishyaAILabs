@@ -10,6 +10,26 @@ import pandas as pd
 
 from backend.core.database import get_conn
 
+IDENTITY_COLUMNS = ["tag_name", "asset_id", "console_id", "alarm_type"]
+
+
+def _norm_id_part(value: Any) -> str | None:
+    if value is None or pd.isna(value):
+        return None
+    s = str(value).strip()
+    return s if s else None
+
+
+def _identity_tuple(
+    tag_name: Any, asset_id: Any, console_id: Any, alarm_type: Any
+) -> tuple[str | None, str | None, str | None, str | None]:
+    return (
+        _norm_id_part(tag_name),
+        _norm_id_part(asset_id),
+        _norm_id_part(console_id),
+        _norm_id_part(alarm_type),
+    )
+
 
 def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
     end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
@@ -116,6 +136,18 @@ def compute_flood_windows(
                     exit_count=leave,
                     episode=episodes,
                     affected_tags=sorted(window.tag_name.unique().tolist()),
+                    affected_identities=sorted(
+                        {
+                            _identity_tuple(
+                                r.tag_name,
+                                getattr(r, "asset_id", None),
+                                getattr(r, "console_id", None),
+                                getattr(r, "alarm_type", None),
+                            )
+                            for r in window.itertuples()
+                        },
+                        key=lambda t: tuple(x or "" for x in t),
+                    ),
                     affected_assets=sorted(window.asset_id.dropna().unique().tolist()),
                     priorities=dict(Counter(window.priority.fillna("MEDIUM")))
                     if "priority" in window
@@ -324,19 +356,31 @@ def get_bad_actors(
     df = events if events is not None else _load_events_df(site_id, hours=hours)
     if df.empty:
         return []
+    work = df.copy()
+    for col in IDENTITY_COLUMNS:
+        if col not in work.columns:
+            work[col] = None
+        work[f"_norm_{col}"] = work[col].map(_norm_id_part)
+    norm_cols = [f"_norm_{col}" for col in IDENTITY_COLUMNS]
+
     end = datetime.now(timezone.utc)
     with get_conn() as db:
-        previous = {
-            r["tag_name"]: r["n"]
-            for r in db.execute(
-                "SELECT tag_name,COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE' GROUP BY tag_name",
-                (
-                    site_id,
-                    (end - timedelta(hours=2 * hours)).isoformat(),
-                    (end - timedelta(hours=hours)).isoformat(),
-                ),
+        previous: dict[tuple[str | None, str | None, str | None, str | None], int] = {}
+        for r in db.execute(
+            """SELECT tag_name, asset_id, console_id, alarm_type, COUNT(*) AS n
+               FROM alarm_events
+               WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE'
+               GROUP BY tag_name, asset_id, console_id, alarm_type""",
+            (
+                site_id,
+                (end - timedelta(hours=2 * hours)).isoformat(),
+                (end - timedelta(hours=hours)).isoformat(),
+            ),
+        ):
+            key = _identity_tuple(
+                r["tag_name"], r["asset_id"], r["console_id"], r["alarm_type"]
             )
-        }
+            previous[key] = previous.get(key, 0) + int(r["n"])
         changes = {}
         import json
 
@@ -350,42 +394,52 @@ def get_bad_actors(
                     changes[r["tag_name"]] = max(
                         timestamp, changes.get(r["tag_name"], timestamp)
                     )
-    observed = {}
-    for name, g in df.groupby("tag_name"):
+    observed: dict[
+        tuple[str | None, str | None, str | None, str | None], float | None
+    ] = {}
+    for identity, g in work.groupby(norm_cols, dropna=False):
+        g_sorted = g.sort_values("occurred_at_dt", kind="stable")
         start = None
-        minutes = 0
+        minutes = 0.0
         complete = False
-        for r in g.itertuples():
+        for r in g_sorted.itertuples():
             if r.state == "ACTIVE" and start is None:
                 start = r.occurred_at_dt
             if r.state == "CLEARED" and start is not None:
                 minutes += (r.occurred_at_dt - start).total_seconds() / 60
                 start = None
                 complete = True
-        observed[name] = round(minutes, 2) if complete else None
-    df = activations(df)
-    total = len(df)
-    floods = floods if floods is not None else site_floods(df, site_id)
-    flood_tags = {tag for f in floods for tag in f["affected_tags"]}
+        observed[tuple(None if pd.isna(v) else v for v in identity)] = (
+            round(minutes, 2) if complete else None
+        )
+
+    act_df = activations(work)
+    if act_df.empty:
+        return []
+    total = len(act_df)
+    floods = floods if floods is not None else site_floods(act_df, site_id)
+    has_identity_floods = any("affected_identities" in f for f in floods)
+    flood_identities = {
+        tuple(ident) for f in floods for ident in f.get("affected_identities", [])
+    }
+    flood_tags = {tag for f in floods for tag in f.get("affected_tags", [])}
 
     actors = []
-    for tag, grp in df.groupby("tag_name"):
+    for identity, grp in act_df.groupby(norm_cols, dropna=False):
+        norm_key = tuple(None if pd.isna(v) else v for v in identity)
+        tag, asset_id, console_id, alarm_type = norm_key
         g = grp.sort_values("occurred_at_dt", kind="stable")
         intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
-        asset_id = (
-            str(g["asset_id"].dropna().iloc[-1])
-            if not g["asset_id"].dropna().empty
-            else None
-        )
         count = int(len(g))
+        is_flood_contributor = (
+            norm_key in flood_identities if has_identity_floods else (tag in flood_tags)
+        )
         actors.append(
             {
                 "tag_name": str(tag),
                 "asset_id": asset_id,
-                "console_id": str(g["console_id"].dropna().iloc[-1])
-                if not g["console_id"].dropna().empty
-                else None,
-                "alarm_type": str(g["alarm_type"].iloc[-1]),
+                "console_id": console_id,
+                "alarm_type": alarm_type or "-",
                 "occurrences": count,
                 "repeats": count - 1,
                 "repeat_ratio": round((count - 1) / count, 3),
@@ -395,9 +449,9 @@ def get_bad_actors(
                 "avg_recurrence_interval_min": round(float(intervals.mean()), 2)
                 if not intervals.empty
                 else 0.0,
-                "flood_contributor": tag in flood_tags,
-                "previous": previous.get(tag, 0),
-                "closed_minutes": observed[tag],
+                "flood_contributor": is_flood_contributor,
+                "previous": previous.get(norm_key, 0),
+                "closed_minutes": observed.get(norm_key),
                 "since_implementation": int((g.occurred_at_dt > changes[tag]).sum())
                 if tag in changes
                 else None,
@@ -442,14 +496,22 @@ def simulate_what_if(
         }
 
     # An on-delay only excludes activations with an observed, prompt clear.
-    identity_columns = ["tag_name", "asset_id", "console_id", "alarm_type"]
+    df = df.sort_values("occurred_at_dt", kind="stable").reset_index(drop=True)
+    for col in IDENTITY_COLUMNS:
+        if col not in df.columns:
+            df[col] = None
+    group_keys = (
+        [df["instance_id"]]
+        if "instance_id" in df.columns and df["instance_id"].notna().all()
+        else [df[column].map(_norm_id_part) for column in IDENTITY_COLUMNS]
+    )
     clear = (
         df.occurred_at_dt.where(df.state == "CLEARED")
-        .groupby([df[column] for column in identity_columns], dropna=False)
+        .groupby(group_keys, dropna=False)
         .bfill()
     )
     delay = (clear - df.occurred_at_dt).dt.total_seconds()
-    short = delay.ge(0) & delay.lt(min_on_delay_seconds)
+    short = delay.ge(0) & delay.lt(min_on_delay_seconds) & clear.notna()
     df = activations(df)
     baseline_count = int(len(df))
     sim_df = df[~df["tag_name"].isin(exclude_tags) & ~short.loc[df.index]].copy()
@@ -460,10 +522,7 @@ def simulate_what_if(
         last_seen: dict[tuple, pd.Timestamp] = {}
         window = timedelta(minutes=suppress_chattering_window_minutes)
         for idx, row in sim_df.iterrows():
-            key = tuple(
-                None if pd.isna(row[column]) else row[column]
-                for column in identity_columns
-            )
+            key = tuple(_norm_id_part(row[column]) for column in IDENTITY_COLUMNS)
             ts = row["occurred_at_dt"]
             if key not in last_seen or (ts - last_seen[key]) >= window:
                 kept_indices.append(idx)

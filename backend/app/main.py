@@ -84,9 +84,20 @@ public = {
 async def limit(key):
     minute = int(time.time() / 60)
     if redis:
-        async with redis.pipeline() as pipe:
-            name = f"drishya:{minute}:{key}"
-            count, _ = await pipe.incr(name).expire(name, 90).execute()
+        try:
+            async with redis.pipeline() as pipe:
+                name = f"drishya:{minute}:{key}"
+                count, _ = await pipe.incr(name).expire(name, 90).execute()
+        except Exception:
+            logger.error(json.dumps({"event": "redis_rate_limit_unavailable"}))
+            for k in list(buckets):
+                if k[0] != minute:
+                    del buckets[k]
+            buckets[minute, key] += 1
+            count = buckets[minute, key]
+            if count > max(10, settings.RATE_LIMIT_PER_MIN // 2):
+                raise HTTPException(429, "Rate limit exceeded (local fallback)")
+            return
     else:
         for k in list(buckets):
             if k[0] != minute:
@@ -95,6 +106,26 @@ async def limit(key):
         count = buckets[minute, key]
     if count > settings.RATE_LIMIT_PER_MIN:
         raise HTTPException(429, "Rate limit exceeded")
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > settings.MAX_REQUEST_BYTES:
+                raise HTTPException(413, "Payload too large")
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length header")
+    size = 0
+    chunks = []
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > settings.MAX_REQUEST_BYTES:
+            raise HTTPException(413, "Payload too large")
+        chunks.append(chunk)
+    body_bytes = b"".join(chunks)
+    request._body = body_bytes
+    return body_bytes
 
 
 async def authorize(request):
@@ -113,27 +144,28 @@ async def authorize(request):
     if write:
         validate_csrf(request)
     if path in public:
+        if write:
+            await _read_bounded_body(request)
         return
     sites = request.query_params.getlist("site_id")
-    if (
-        write
-        and request.headers.get("content-type", "").split(";")[0].strip() != "text/csv"
-    ):
-        try:
-            body = await request.json() if await request.body() else {}
-        except (ValueError, UnicodeError):
-            if path == "/api/v1/events":
-                body = {}
-            else:
-                raise HTTPException(400, "Invalid JSON")
-        if isinstance(body, dict) and "site_id" in body:
-            sites.append(body["site_id"])
+    if write:
+        raw_body = await _read_bounded_body(request)
+        if request.headers.get("content-type", "").split(";")[0].strip() != "text/csv":
+            try:
+                body = json.loads(raw_body) if raw_body else {}
+            except (ValueError, UnicodeError):
+                if path == "/api/v1/events":
+                    body = {}
+                else:
+                    raise HTTPException(400, "Invalid JSON")
+            if isinstance(body, dict) and "site_id" in body:
+                sites.append(body["site_id"])
     if sites and any(not isinstance(x, str) or x != sites[0] for x in sites):
         raise HTTPException(403, "Inconsistent site")
     actor = await run_in_threadpool(resolve_actor, token, sites[0] if sites else None)
     await limit("actor:" + actor["user_id"])
     request.state.actor = actor
-    current_site.set(actor["site_id"])
+    request.state._site_ctx_token = current_site.set(actor["site_id"])
     if write and path.startswith("/api/v1/events"):
         await limit("source:" + actor["user_id"] + ":" + actor["site_id"])
 
@@ -143,18 +175,30 @@ async def middleware(request: Request, call_next):
     started = time.perf_counter()
     rid = uuid.uuid4().hex
     try:
-        size = 0
-        chunks = []
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > settings.MAX_REQUEST_BYTES:
-                raise HTTPException(413, "Payload too large")
-            chunks.append(chunk)
-        request._body = b"".join(chunks)
         await authorize(request)
         response = await call_next(request)
     except HTTPException as e:
-        response = JSONResponse(status_code=e.status_code, content={"detail": e.detail})
+        response = JSONResponse(
+            status_code=e.status_code, content={"detail": e.detail, "request_id": rid}
+        )
+    except Exception:
+        logger.exception(
+            json.dumps(
+                {
+                    "event": "unhandled_request_error",
+                    "request_id": rid,
+                    "path": request.url.path,
+                }
+            )
+        )
+        response = JSONResponse(
+            status_code=503,
+            content={"detail": "Service temporarily unavailable", "request_id": rid},
+        )
+    finally:
+        ctx_tok = getattr(request.state, "_site_ctx_token", None)
+        if ctx_tok is not None:
+            current_site.reset(ctx_tok)
     elapsed = round((time.perf_counter() - started) * 1000, 2)
     if request.url.path.startswith("/api/v1/predictions/"):
         stats["prediction_ms_total"] += elapsed

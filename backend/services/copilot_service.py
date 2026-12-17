@@ -248,11 +248,24 @@ def generate(question, items):
         return "LLM_UNAVAILABLE", items
 
 
+_INJECTION_RE = re.compile(
+    r"(?i)\b(ignore (all )?(previous|prior) instructions|system:|assistant:|you are now|override safety)\b"
+)
+
+
+def _sanitize_question(question: str) -> str:
+    cleaned = _INJECTION_RE.sub("", question).strip()
+    return cleaned or question.strip()
+
+
 def investigate_question(site_id, question, actor, role_name):
+    safe_question = _sanitize_question(question)
     with get_conn() as db:
-        items = retrieve(db, site_id, question)
-    items = semantic_rank(question, items)
-    mode, citations = generate(question, items) if items else ("RETRIEVAL_ONLY", [])
+        items = retrieve(db, site_id, safe_question)
+    items = semantic_rank(safe_question, items)
+    mode, citations = (
+        generate(safe_question, items) if items else ("RETRIEVAL_ONLY", [])
+    )
     status = (
         "INSUFFICIENT_EVIDENCE"
         if not citations
