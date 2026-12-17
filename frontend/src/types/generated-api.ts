@@ -1164,6 +1164,10 @@ export interface components {
             items: components["schemas"]["AlarmEventResponse"][];
             /** Limit */
             limit: number;
+            /** Next Cursor Id */
+            next_cursor_id?: string | null;
+            /** Next Cursor Time */
+            next_cursor_time?: string | null;
             /** Offset */
             offset: number;
             /** Total */
@@ -1985,6 +1989,8 @@ export interface operations {
                 start?: string | null;
                 end?: string | null;
                 order?: "asc" | "desc";
+                cursor_time?: string | null;
+                cursor_id?: string | null;
                 limit?: number;
                 offset?: number;
             };

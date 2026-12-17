@@ -126,6 +126,12 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
             "status": "ALREADY_LINKED",
         }
 
+    if db.conn.dialect.name == "postgresql":
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
+            (identity,),
+        )
+
     if state == "ACTIVE":
         event_time = as_utc(record["occurred_at"])
 
@@ -139,10 +145,34 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 "status": "HISTORICAL_ACTIVE_MATCHED",
             }
 
+        latest_closed = _latest_closed_instance(db, site_id, identity)
         open_inst = _open_instance(db, site_id, identity)
         if open_inst is not None:
             activation_time = as_utc(open_inst["activated_at"])
             if event_time < activation_time:
+                if open_inst["acknowledged_at"] is None and (
+                    latest_closed is None
+                    or event_time >= as_utc(latest_closed["cleared_at"])
+                ):
+                    db.execute(
+                        """UPDATE alarm_instances
+                           SET activated_at=:p0, activation_event_id=:p1
+                           WHERE instance_id=:p2 AND site_id=:p3 AND cleared_at IS NULL""",
+                        (
+                            record["occurred_at"],
+                            record["event_id"],
+                            open_inst["instance_id"],
+                            site_id,
+                        ),
+                    )
+                    record_membership(
+                        db, site_id, record["event_id"], open_inst["instance_id"]
+                    )
+                    return {
+                        "canonical_alarm_id": identity,
+                        "instance_id": open_inst["instance_id"],
+                        "status": "ALREADY_ACTIVE",
+                    }
                 return {
                     "canonical_alarm_id": identity,
                     "instance_id": None,
@@ -155,7 +185,6 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 "status": "ALREADY_ACTIVE",
             }
 
-        latest_closed = _latest_closed_instance(db, site_id, identity)
         if latest_closed is not None and event_time < as_utc(
             latest_closed["cleared_at"]
         ):

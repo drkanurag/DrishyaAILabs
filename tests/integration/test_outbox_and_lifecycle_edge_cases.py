@@ -178,3 +178,81 @@ def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatc
         assert any(r["outbox_id"] == "ob-fail" for r in claimed_fail)
         final_status = mark_outbox_failed(db, "ob-fail", "worker-3", "HTTP 502", now=claim_now)
         assert final_status == "DEAD_LETTER"
+
+
+def test_cursor_pagination_stable_total_validation_and_terminal_page(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+
+    db_path = tmp_path / "cursor_page.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        login = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": pw}
+        )
+        assert login.status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        base = datetime(2026, 3, 1, 10, 0, tzinfo=timezone.utc)
+        for i in range(5):
+            r = client.post(
+                "/api/v1/events",
+                json={
+                    "source_event_id": f"cp-{i}",
+                    "site_id": "sagd-demo-01",
+                    "asset_id": "P-204",
+                    "console_id": "CONSOLE-EVAP",
+                    "tag_name": "CP-TAG",
+                    "alarm_type": "Pressure",
+                    "state": "ACTIVE",
+                    "priority": "MEDIUM",
+                    "occurred_at": (base + timedelta(minutes=i)).isoformat(),
+                },
+            )
+            assert r.status_code == 200
+
+        # Incomplete cursor must return 422
+        bad = client.get(
+            "/api/v1/events",
+            params={"site_id": "sagd-demo-01", "tag_name": "CP-TAG", "cursor_id": "abc"},
+        )
+        assert bad.status_code == 422
+
+        # Page 1 (limit=3): total=5, has next cursor
+        p1 = client.get(
+            "/api/v1/events",
+            params={"site_id": "sagd-demo-01", "tag_name": "CP-TAG", "limit": 3},
+        ).json()
+        assert p1["total"] == 5
+        assert len(p1["items"]) == 3
+        assert p1["next_cursor_time"] is not None
+        assert p1["next_cursor_id"] is not None
+
+        # Page 2 (terminal): total remains 5, items=2, next_cursor_* is None
+        p2 = client.get(
+            "/api/v1/events",
+            params={
+                "site_id": "sagd-demo-01",
+                "tag_name": "CP-TAG",
+                "limit": 3,
+                "cursor_time": p1["next_cursor_time"],
+                "cursor_id": p1["next_cursor_id"],
+            },
+        ).json()
+        assert p2["total"] == 5
+        assert len(p2["items"]) == 2
+        assert p2["next_cursor_time"] is None
+        assert p2["next_cursor_id"] is None
+        seen_ids = {x["event_id"] for x in p1["items"]} | {x["event_id"] for x in p2["items"]}
+        assert len(seen_ids) == 5

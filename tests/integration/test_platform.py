@@ -413,12 +413,20 @@ def test_site_roles_and_review(client):
     login(c, "operator")
     assert c.get("/api/v1/auth/me?site_id=west").status_code == 403
     init_database()
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    heads = ScriptDirectory.from_config(config).get_heads()
+    assert len(heads) == 1
     with get_conn() as db:
         assert (
             db.execute("SELECT version_num FROM alembic_version").fetchone()[
                 "version_num"
             ]
-            == "0008_rls_outbox_and_indexes"
+            == heads[0]
         )
 
 

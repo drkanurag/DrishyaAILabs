@@ -228,6 +228,11 @@ def list_events(
             )
             + ")"
         )
+    if (cursor_time is None) ^ (cursor_id is None):
+        raise HTTPException(422, "Both cursor_time and cursor_id are required together")
+
+    base_where = " AND ".join(clauses)
+    base_params = list(params)
     if cursor_time is not None and cursor_id is not None:
         if not cursor_time.tzinfo:
             raise HTTPException(422, "UTC offset required for cursor_time")
@@ -239,7 +244,7 @@ def list_events(
     where = " AND ".join(clauses)
     with get_conn() as db:
         n = db.execute(
-            f"SELECT count(*) AS n FROM alarm_events WHERE {where}", params
+            f"SELECT count(*) AS n FROM alarm_events WHERE {base_where}", base_params
         ).fetchone()["n"]
         offset_clause = (
             ""
@@ -250,19 +255,21 @@ def list_events(
             dict(r)
             for r in db.execute(
                 f"""SELECT event_id,source_event_id,site_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,acknowledged_by,acknowledged_at,occurred_at,received_at,provenance FROM alarm_events WHERE {where}
-            ORDER BY occurred_at {order},event_id {order} LIMIT {bind(limit)}{offset_clause}""",
+            ORDER BY occurred_at {order},event_id {order} LIMIT {bind(limit + 1)}{offset_clause}""",
                 params,
             )
         ]
-        next_ct = rows[-1]["occurred_at"] if rows else None
-        next_cid = rows[-1]["event_id"] if rows else None
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        next_ct = page_rows[-1]["occurred_at"] if (has_more and page_rows) else None
+        next_cid = page_rows[-1]["event_id"] if (has_more and page_rows) else None
         return dict(
             total=n,
             limit=limit,
             offset=offset,
             next_cursor_time=next_ct,
             next_cursor_id=next_cid,
-            items=rows,
+            items=page_rows,
         )
 
 
