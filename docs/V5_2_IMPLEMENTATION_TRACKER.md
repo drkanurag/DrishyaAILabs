@@ -236,3 +236,10 @@ approves and the service is available.
 - `scripts/verify_all.sh` ran with a disposable PostgreSQL URL and the
   authorized workbook path and returned `VERIFY_OK`. The branch was not merged.
   GitHub Actions for the new commit must still complete before PR approval.
+
+## OpenAPI generated type parity follow-up (2026-12-17)
+
+- RED: the committed `frontend/src/types/generated-api.ts` lacked fields in `NotificationRoute` and represented the notification route test request body as an arbitrary object, while `frontend/openapi.json` defines `NotificationRouteTestIn`.
+- GREEN: `npm run api:types` in `frontend` regenerated the file from the checked-in OpenAPI document. The diff adds `NotificationRouteTestIn`, the route fields and the typed request body. No endpoint or runtime behavior changed.
+- Verification: `npm run typecheck`, `npm run lint`, `npm test` (**20 passed across 6 files**) and `npm run build` passed. Regeneration produced the reviewed 21-line generated-type correction.
+- Rollback: restore `frontend/src/types/generated-api.ts` from the prior revision. The documented OpenAPI source remains unchanged.

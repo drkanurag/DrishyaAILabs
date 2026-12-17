@@ -1923,8 +1923,18 @@ export interface components {
             category: string;
             /** Entity Id */
             entity_id: string;
+            /** Inbox Category */
+            inbox_category: string;
+            /** Message */
+            message: string;
+            /** Priority */
+            priority: string;
             /** Recipient */
             recipient: string;
+            /** Resource Id */
+            resource_id?: string | null;
+            /** Resource Type */
+            resource_type?: string | null;
             /** Route Id */
             route_id?: string | null;
         };
@@ -2114,6 +2124,13 @@ export interface components {
             role_name?: string | null;
             /** Shift Name */
             shift_name?: string | null;
+        };
+        /** NotificationRouteTestIn */
+        NotificationRouteTestIn: {
+            /** Category */
+            category: string;
+            /** Recipient */
+            recipient: string;
         };
         /** OperationalRepetitionRule */
         OperationalRepetitionRule: {
@@ -4621,9 +4638,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["NotificationRouteTestIn"];
             };
         };
         responses: {
