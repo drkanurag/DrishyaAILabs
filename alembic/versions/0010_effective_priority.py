@@ -48,7 +48,6 @@ def upgrade() -> None:
                         WHEN 1 THEN 'HIGH'
                         WHEN 2 THEN 'MEDIUM'
                         WHEN 3 THEN 'LOW'
-                        ELSE 'MEDIUM'
                     END
                     FROM alarm_instance_events aie
                     JOIN alarm_events ae

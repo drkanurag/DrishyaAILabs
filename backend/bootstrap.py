@@ -23,7 +23,7 @@ def main():
         or not site.replace("-", "").replace("_", "").isalnum()
     ):
         raise SystemExit("Invalid account or site")
-    with get_conn() as db:
+    with get_conn(site_id=site) as db:
         if db.conn.dialect.name == "postgresql":
             db.execute("LOCK TABLE users IN EXCLUSIVE MODE")
         if db.execute("SELECT user_id FROM users LIMIT 1").fetchone():

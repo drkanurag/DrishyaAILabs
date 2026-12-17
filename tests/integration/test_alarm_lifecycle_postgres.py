@@ -551,3 +551,154 @@ def test_0009_downgrade_restores_0008_rls_and_upgrade_reapplies_strict_rls():
             )
         ).scalar_one()
         assert relforce_strict
+
+
+def test_cross_site_membership_and_engineer_review_under_strict_rls(monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+    admin_url = URL
+
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
+            hide_password=False
+        ),
+    )
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", admin_url)
+
+    with database_engine(admin_url).begin() as conn:
+        pw_literal = runtime_pw.replace("'", "''")
+        conn.execute(
+            sa.text(
+                f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+            )
+        )
+        admin_id = conn.execute(
+            sa.text("SELECT user_id FROM users WHERE username = 'admin'")
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO memberships(user_id,site_id,role_name) "
+                "VALUES (:u,'west-rls','admin') ON CONFLICT DO NOTHING"
+            ),
+            {"u": admin_id},
+        )
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        res = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}
+        )
+        assert res.status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        # Enable engineer_review on selected site and verify resolve_actor() sees True
+        rp = client.post("/api/v1/auth/review-policy", json={"engineer_review": True})
+        assert rp.status_code == 200
+        me = client.get("/api/v1/auth/me").json()
+        assert me["engineer_review"] is True
+
+        # Cross-site membership grant succeeds and writes audit logs at both sites
+        mem = client.post(
+            "/api/v1/auth/membership",
+            json={
+                "username": "operator",
+                "target_site": "west-rls",
+                "role": "engineer",
+            },
+        )
+        assert mem.status_code == 200
+
+    with get_conn(site_id="west-rls") as db:
+        audit_row = db.execute(
+            "SELECT action FROM audit_logs WHERE site_id='west-rls' AND action='MEMBERSHIP_CHANGED'"
+        ).fetchone()
+        assert audit_row is not None
+
+
+def test_0010_backfill_preserves_critical_when_membership_row_missing():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    ev_id = str(uuid.uuid4())
+    inst_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "0009_strict_rls_and_runtime_role")
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,:s,'legacy-crit-no-mem','P-204','C1','LEGACY-CRIT','Pressure','ACTIVE','CRITICAL','Legacy critical',:ts,:ts,'TEST','{}')"
+            ),
+            {"eid": ev_id, "s": SITE, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_instances(instance_id,canonical_alarm_id,site_id,asset_id,console_id,tag_name,alarm_type,activation_event_id,activated_at) "
+                "VALUES (:iid,'legacy-crit-canon',:s,'P-204','C1','LEGACY-CRIT','Pressure',:eid,:ts)"
+            ),
+            {"iid": inst_id, "s": SITE, "eid": ev_id, "ts": now_iso},
+        )
+        command.upgrade(config, "head")
+        eff = conn.execute(
+            sa.text(
+                "SELECT effective_priority FROM alarm_instances WHERE instance_id = :iid"
+            ),
+            {"iid": inst_id},
+        ).scalar_one()
+        assert eff == "CRITICAL"
+
+
+def test_bootstrap_succeeds_under_strict_rls(monkeypatch):
+    from sqlalchemy.engine import make_url
+    from backend import bootstrap
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+
+    with database_engine(URL).begin() as conn:
+        pw_literal = runtime_pw.replace("'", "''")
+        conn.execute(
+            sa.text(
+                f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+            )
+        )
+        conn.execute(sa.text("TRUNCATE memberships, users CASCADE"))
+
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
+            hide_password=False
+        ),
+    )
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+
+    inputs = iter(["bootadmin", "boot-site-01", "Bootstrap Plant"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(
+        bootstrap, "getpass", lambda _prompt="": "bootstrap-passphrase-16+"
+    )
+
+    bootstrap.main()
+
+    with get_conn(site_id="boot-site-01") as db:
+        row = db.execute(
+            "SELECT action, site_id FROM audit_logs WHERE site_id='boot-site-01' AND action='BOOTSTRAP'"
+        ).fetchone()
+        assert row is not None
+        assert row["site_id"] == "boot-site-01"

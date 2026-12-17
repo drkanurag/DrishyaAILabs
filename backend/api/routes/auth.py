@@ -290,6 +290,8 @@ def membership(req: Access, actor=Depends(permission("write:all"))):
             "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0", (uid,)
         )
         for site in (source, req.target_site):
+            if db.conn.dialect.name == "postgresql":
+                db.execute("SELECT set_config('app.site_id', :p0, true)", (site,))
             record_audit(
                 db,
                 actor["username"],
