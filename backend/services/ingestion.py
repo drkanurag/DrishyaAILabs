@@ -17,6 +17,7 @@ from backend.services.alarm_policy import (
 )
 from backend.services.notifications import (
     create_notification_idempotent,
+    external_dispatch_channels,
     notification_key,
 )
 
@@ -30,9 +31,8 @@ def notify(
     *,
     instance_id: str | None = None,
     dedup_key: str | None = None,
-    enqueue_outbox: bool = False,
 ):
-    return create_notification_idempotent(
+    nid = create_notification_idempotent(
         db,
         site,
         category,
@@ -40,8 +40,35 @@ def notify(
         priority=priority,
         instance_id=instance_id,
         dedup_key=dedup_key,
-        enqueue_outbox=enqueue_outbox,
+        enqueue_outbox=False,
+        channel="IN_APP",
     )
+    if nid is not None:
+        for ch in external_dispatch_channels():
+            import json
+            import uuid
+
+            db.execute(
+                """INSERT INTO notification_outbox
+                   (outbox_id, notification_id, site_id, channel, payload, status, attempts, max_attempts, next_attempt_at, created_at)
+                   VALUES (:p0, :p1, :p2, :p3, :p4, 'PENDING', 0, 5, :p5, :p5)""",
+                (
+                    str(uuid.uuid4()),
+                    nid,
+                    site,
+                    ch,
+                    json.dumps(
+                        {
+                            "category": category,
+                            "priority": priority,
+                            "message": message,
+                            "instance_id": instance_id,
+                        }
+                    ),
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+    return nid
 
 
 def quarantine(site, errors, source):
@@ -131,19 +158,19 @@ def ingest_validated_event(
         )
         lifecycle = derive_instance(db, record)
         instance_id = lifecycle.get("instance_id")
+        effective_priority = lifecycle.get("effective_priority") or event.priority
         if (
             event.state == "ACTIVE"
-            and event.priority in ("HIGH", "CRITICAL")
+            and effective_priority in ("HIGH", "CRITICAL")
             and instance_id is not None
         ):
             notify(
                 db,
                 event.site_id,
                 "ALARM",
-                event.tag_name + " · " + event.priority,
-                event.priority,
+                event.tag_name + " · " + effective_priority,
+                effective_priority,
                 instance_id=instance_id,
-                enqueue_outbox=True,
             )
         if event.state == "ACTIVE":
             from datetime import timedelta
@@ -192,7 +219,6 @@ def ingest_validated_event(
                     dedup_key=notification_key(
                         event.site_id, "CHATTERING", f"{identity}:{bucket}"
                     ),
-                    enqueue_outbox=True,
                 )
             console = event.console_id or "UNASSIGNED"
             policy = db.execute(
@@ -218,7 +244,6 @@ def ingest_validated_event(
                     dedup_key=notification_key(
                         event.site_id, "FLOOD", f"{console}:{bucket}"
                     ),
-                    enqueue_outbox=True,
                 )
         record_audit(
             db,
@@ -234,7 +259,7 @@ def ingest_validated_event(
 
 
 def replay(site, cursor):
-    with get_conn() as db:
+    with get_conn(site_id=site) as db:
         return [
             dict(r)
             for r in db.execute(

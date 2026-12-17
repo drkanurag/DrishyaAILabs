@@ -77,7 +77,7 @@ def login(req: LoginRequest, response: Response):
     if not ok:
         raise HTTPException(401, "Invalid credentials or account locked")
     actor = resolve_actor(token)
-    with get_conn() as db:
+    with get_conn(site_id=actor["site_id"]) as db:
         record_audit(
             db,
             actor["username"],
@@ -290,6 +290,8 @@ def membership(req: Access, actor=Depends(permission("write:all"))):
             "UPDATE users SET token_version=token_version+1 WHERE user_id=:p0", (uid,)
         )
         for site in (source, req.target_site):
+            if db.conn.dialect.name == "postgresql":
+                db.execute("SELECT set_config('app.site_id', :p0, true)", (site,))
             record_audit(
                 db,
                 actor["username"],

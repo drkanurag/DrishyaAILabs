@@ -129,7 +129,7 @@ async def stream(
     last_event_id: int | None = Header(None, ge=0, le=9223372036854775807),
 ):
     def tail():
-        with get_conn() as db:
+        with get_conn(site_id=site_id) as db:
             return db.execute(
                 "SELECT COALESCE(MAX(seq),0) AS n FROM event_stream WHERE site_id=:p0",
                 (site_id,),
@@ -230,6 +230,10 @@ def list_events(
         )
     if (cursor_time is None) ^ (cursor_id is None):
         raise HTTPException(422, "Both cursor_time and cursor_id are required together")
+    if cursor_id is not None and not cursor_id.strip():
+        raise HTTPException(422, "cursor_id must not be blank")
+    if cursor_id is not None and offset != 0:
+        raise HTTPException(422, "offset must be zero when using a cursor")
 
     base_where = " AND ".join(clauses)
     base_params = list(params)

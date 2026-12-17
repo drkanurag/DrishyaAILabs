@@ -218,6 +218,7 @@ class AlarmInstance(Base):
         DateTime(timezone=True), nullable=True
     )
     acknowledged_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    effective_priority: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class QuarantinedEvent(Base):

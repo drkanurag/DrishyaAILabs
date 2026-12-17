@@ -13,6 +13,7 @@ class Settings:
     DATABASE_URL = os.getenv(
         "DATABASE_URL", "sqlite:///" + str(ROOT_DIR / "database" / "drishya_local.db")
     )
+    MIGRATION_DATABASE_URL = os.getenv("MIGRATION_DATABASE_URL")
     AUTH_SECRET = os.getenv("AUTH_SECRET") or secrets.token_urlsafe(48)
     REDIS_URL = os.getenv("REDIS_URL")
     SEED = os.getenv("DRISHYA_SEED_DEMO") == "1"

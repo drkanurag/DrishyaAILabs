@@ -306,3 +306,399 @@ def test_timestamps_and_constraints_match_a_fresh_install():
                 """UPDATE alarm_instances SET cleared_at=:p0 WHERE instance_id=:p1""",
                 (_iso(30), instance_id),
             )
+
+
+def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+
+    admin_engine = database_engine(URL)
+    with admin_engine.begin() as conn:
+        exists = conn.execute(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+            {"r": runtime_role},
+        ).fetchone()
+        pw_literal = runtime_pw.replace("'", "''")
+        if not exists:
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD '{pw_literal}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                )
+            )
+        else:
+            conn.execute(
+                sa.text(
+                    f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+                )
+            )
+        conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {runtime_role}"))
+        conn.execute(
+            sa.text(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(
+                f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        # Seed a second site under admin connection
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            sa.text(
+                "INSERT INTO sites(site_id,name,region,timezone,environment,created_at) VALUES ('west-rls','West RLS','West','UTC','SIMULATION',:ts) ON CONFLICT DO NOTHING"
+            ),
+            {"ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,source_event_id,site_id,tag_name,alarm_type,state,priority,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,'rls-west-1','west-rls','WEST-1','Pressure','ACTIVE','HIGH',:ts,:ts,'TEST','{}') ON CONFLICT DO NOTHING"
+            ),
+            {"eid": str(uuid.uuid4()), "ts": now_iso},
+        )
+
+    runtime_url = parsed.set(
+        username=runtime_role, password=runtime_pw
+    ).render_as_string(hide_password=False)
+    monkeypatch.setattr(settings, "DATABASE_URL", runtime_url)
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+
+    # 1. Missing site context returns 0 rows and denies writes
+    tok_none = current_site.set(None)
+    try:
+        with get_conn() as db:
+            assert (
+                db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"]
+                == 0
+            )
+        with pytest.raises(sa.exc.DBAPIError):
+            with get_conn() as db:
+                db.execute(
+                    "INSERT INTO alarm_events(event_id,source_event_id,site_id,tag_name,alarm_type,state,priority,occurred_at,received_at,provenance,raw_payload) "
+                    "VALUES (:p0,'rls-deny-1','sagd-demo-01','T1','Pressure','ACTIVE','HIGH',:p1,:p1,'TEST','{}')",
+                    (str(uuid.uuid4()), datetime.now(timezone.utc).isoformat()),
+                )
+    finally:
+        current_site.reset(tok_none)
+
+    # 2. Pooled connection reuse across site A -> site B -> None never leaks
+    with get_conn(site_id=SITE) as db:
+        rows_a = db.execute("SELECT DISTINCT site_id FROM alarm_events").fetchall()
+        assert {r["site_id"] for r in rows_a} <= {SITE}
+    with get_conn(site_id="west-rls") as db:
+        rows_b = db.execute("SELECT DISTINCT site_id FROM alarm_events").fetchall()
+        assert {r["site_id"] for r in rows_b} == {"west-rls"}
+    with get_conn() as db:
+        assert db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0
+
+    # 3. Login + authorized reads still work under restricted runtime role
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        res = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}
+        )
+        assert res.status_code == 200
+        ev = client.get(f"/api/v1/events?site_id={SITE}&limit=5")
+        assert ev.status_code == 200
+
+
+def test_worker_handover_recovery_two_sites_with_restricted_role(monkeypatch):
+    from sqlalchemy.engine import make_url
+    from backend import worker
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+    pw_literal = runtime_pw.replace("'", "''")
+
+    admin_engine = database_engine(URL)
+    with admin_engine.begin() as conn:
+        exists = conn.execute(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+            {"r": runtime_role},
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD '{pw_literal}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                )
+            )
+        else:
+            conn.execute(
+                sa.text(
+                    f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+                )
+            )
+        conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {runtime_role}"))
+        conn.execute(
+            sa.text(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(
+                f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(f"REVOKE UPDATE, DELETE ON audit_logs FROM {runtime_role}")
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            sa.text(
+                "INSERT INTO sites(site_id,name,region,timezone,environment,created_at) "
+                "VALUES ('west-rls','West RLS','West','UTC','SIMULATION',:ts) ON CONFLICT DO NOTHING"
+            ),
+            {"ts": now_iso},
+        )
+        admin_user = conn.execute(
+            sa.text("SELECT user_id FROM users ORDER BY created_at LIMIT 1")
+        ).fetchone()
+        assert admin_user is not None
+        uid = admin_user[0]
+        conn.execute(
+            sa.text(
+                "INSERT INTO memberships(user_id,site_id,role_name) "
+                "VALUES (:u,'west-rls','admin') ON CONFLICT DO NOTHING"
+            ),
+            {"u": uid},
+        )
+        job_a = str(uuid.uuid4())
+        job_b = str(uuid.uuid4())
+        conn.execute(
+            sa.text(
+                "INSERT INTO refresh_jobs(job_id,site_id,status,created_at,user_id,hours) "
+                "VALUES (:j1,:s1,'QUEUED',:ts,:u,8), (:j2,'west-rls','QUEUED',:ts,:u,8)"
+            ),
+            {"j1": job_a, "s1": SITE, "j2": job_b, "ts": now_iso, "u": uid},
+        )
+
+    runtime_url = parsed.set(
+        username=runtime_role, password=runtime_pw
+    ).render_as_string(hide_password=False)
+    monkeypatch.setattr(settings, "DATABASE_URL", runtime_url)
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+    monkeypatch.setenv("DRISHYA_WORKER_SITES", f"{SITE},west-rls")
+
+    # Simulate worker restart/sweep under restricted NOBYPASSRLS credentials.
+    worker.sweep_reports()
+
+    with get_conn(site_id=SITE) as db:
+        r_a = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_a,)
+        ).fetchone()
+        rep_a = db.execute(
+            "SELECT site_id FROM shift_reports WHERE report_id=:p0", (job_a,)
+        ).fetchone()
+        cross = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_b,)
+        ).fetchone()
+        assert r_a["status"] == "COMPLETED"
+        assert rep_a["site_id"] == SITE
+        assert cross is None
+
+    with get_conn(site_id="west-rls") as db:
+        r_b = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_b,)
+        ).fetchone()
+        rep_b = db.execute(
+            "SELECT site_id FROM shift_reports WHERE report_id=:p0", (job_b,)
+        ).fetchone()
+        assert r_b["status"] == "COMPLETED"
+        assert rep_b["site_id"] == "west-rls"
+
+
+def test_0009_downgrade_restores_0008_rls_and_upgrade_reapplies_strict_rls():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "0008_rls_outbox_and_indexes")
+        pol = conn.execute(
+            sa.text(
+                "SELECT qual FROM pg_policies WHERE tablename = 'alarm_events' AND policyname = 'alarm_events_site_scope'"
+            )
+        ).scalar_one()
+        assert "IS NULL" in pol
+        relforce = conn.execute(
+            sa.text(
+                "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'alarm_events'"
+            )
+        ).scalar_one()
+        assert not relforce
+
+        command.upgrade(config, "head")
+        pol_strict = conn.execute(
+            sa.text(
+                "SELECT qual FROM pg_policies WHERE tablename = 'alarm_events' AND policyname = 'alarm_events_site_scope'"
+            )
+        ).scalar_one()
+        assert "IS NULL" not in pol_strict
+        relforce_strict = conn.execute(
+            sa.text(
+                "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'alarm_events'"
+            )
+        ).scalar_one()
+        assert relforce_strict
+
+
+def test_cross_site_membership_and_engineer_review_under_strict_rls(monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+    admin_url = URL
+
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
+            hide_password=False
+        ),
+    )
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", admin_url)
+
+    with database_engine(admin_url).begin() as conn:
+        pw_literal = runtime_pw.replace("'", "''")
+        conn.execute(
+            sa.text(
+                f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+            )
+        )
+        admin_id = conn.execute(
+            sa.text("SELECT user_id FROM users WHERE username = 'admin'")
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO memberships(user_id,site_id,role_name) "
+                "VALUES (:u,'west-rls','admin') ON CONFLICT DO NOTHING"
+            ),
+            {"u": admin_id},
+        )
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        res = client.post(
+            "/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}
+        )
+        assert res.status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        # Enable engineer_review on selected site and verify resolve_actor() sees True
+        rp = client.post("/api/v1/auth/review-policy", json={"engineer_review": True})
+        assert rp.status_code == 200
+        me = client.get("/api/v1/auth/me").json()
+        assert me["engineer_review"] is True
+
+        # Cross-site membership grant succeeds and writes audit logs at both sites
+        mem = client.post(
+            "/api/v1/auth/membership",
+            json={
+                "username": "operator",
+                "target_site": "west-rls",
+                "role": "engineer",
+            },
+        )
+        assert mem.status_code == 200
+
+    with get_conn(site_id="west-rls") as db:
+        audit_row = db.execute(
+            "SELECT action FROM audit_logs WHERE site_id='west-rls' AND action='MEMBERSHIP_CHANGED'"
+        ).fetchone()
+        assert audit_row is not None
+
+
+def test_0010_backfill_preserves_critical_when_membership_row_missing():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    ev_id = str(uuid.uuid4())
+    inst_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "0009_strict_rls_and_runtime_role")
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_events(event_id,site_id,source_event_id,asset_id,console_id,tag_name,alarm_type,state,priority,message,occurred_at,received_at,provenance,raw_payload) "
+                "VALUES (:eid,:s,'legacy-crit-no-mem','P-204','C1','LEGACY-CRIT','Pressure','ACTIVE','CRITICAL','Legacy critical',:ts,:ts,'TEST','{}')"
+            ),
+            {"eid": ev_id, "s": SITE, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_instances(instance_id,canonical_alarm_id,site_id,asset_id,console_id,tag_name,alarm_type,activation_event_id,activated_at) "
+                "VALUES (:iid,'legacy-crit-canon',:s,'P-204','C1','LEGACY-CRIT','Pressure',:eid,:ts)"
+            ),
+            {"iid": inst_id, "s": SITE, "eid": ev_id, "ts": now_iso},
+        )
+        command.upgrade(config, "head")
+        eff = conn.execute(
+            sa.text(
+                "SELECT effective_priority FROM alarm_instances WHERE instance_id = :iid"
+            ),
+            {"iid": inst_id},
+        ).scalar_one()
+        assert eff == "CRITICAL"
+
+
+def test_bootstrap_succeeds_under_strict_rls(monkeypatch):
+    from sqlalchemy.engine import make_url
+    from backend import bootstrap
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+
+    with database_engine(URL).begin() as conn:
+        pw_literal = runtime_pw.replace("'", "''")
+        conn.execute(
+            sa.text(
+                f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+            )
+        )
+        conn.execute(sa.text("TRUNCATE memberships, users CASCADE"))
+
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        parsed.set(username=runtime_role, password=runtime_pw).render_as_string(
+            hide_password=False
+        ),
+    )
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+
+    inputs = iter(["bootadmin", "boot-site-01", "Bootstrap Plant"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(
+        bootstrap, "getpass", lambda _prompt="": "bootstrap-passphrase-16+"
+    )
+
+    bootstrap.main()
+
+    with get_conn(site_id="boot-site-01") as db:
+        row = db.execute(
+            "SELECT action, site_id FROM audit_logs WHERE site_id='boot-site-01' AND action='BOOTSTRAP'"
+        ).fetchone()
+        assert row is not None
+        assert row["site_id"] == "boot-site-01"

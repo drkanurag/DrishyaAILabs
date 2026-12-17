@@ -1060,6 +1060,39 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "OperatorQueuePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedAlarm"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "OperatorQueuePage",
+        "type": "object"
+      },
       "OverviewKPIs": {
         "properties": {
           "active_alarms": {
@@ -1177,6 +1210,12 @@
             },
             "title": "Unresolved Unack",
             "type": "array"
+          },
+          "unresolved_unack_total": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unresolved Unack Total",
+            "type": "integer"
           }
         },
         "required": [
@@ -1651,6 +1690,62 @@
           }
         },
         "summary": "List Alarms",
+        "tags": [
+          "alarms"
+        ]
+      }
+    },
+    "/api/v1/alarms/queue": {
+      "get": {
+        "operationId": "get_operator_queue_api_v1_alarms_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorQueuePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Operator Queue",
         "tags": [
           "alarms"
         ]

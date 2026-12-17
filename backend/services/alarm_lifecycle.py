@@ -68,10 +68,24 @@ def _event_identity(event: Any) -> str:
     )
 
 
+_PRIORITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+
+
+def _norm_priority(value: str | None) -> str:
+    upper = str(value or "MEDIUM").strip().upper()
+    return upper if upper in _PRIORITY_RANK else "MEDIUM"
+
+
+def _higher_priority(current: str | None, incoming: str | None) -> str:
+    cur = _norm_priority(current)
+    inc = _norm_priority(incoming)
+    return inc if _PRIORITY_RANK[inc] > _PRIORITY_RANK[cur] else cur
+
+
 def _open_instance(db, site_id: str, identity: str):
     return db.execute(
         """SELECT instance_id, canonical_alarm_id, activation_event_id,
-                  activated_at, cleared_at, acknowledged_at
+                  activated_at, cleared_at, acknowledged_at, effective_priority
            FROM alarm_instances
            WHERE site_id=:p0 AND canonical_alarm_id=:p1 AND cleared_at IS NULL
            ORDER BY activated_at DESC, instance_id DESC LIMIT 1""",
@@ -112,11 +126,52 @@ def _latest_closed_instance(db, site_id: str, identity: str):
     ).fetchone()
 
 
+def _has_raw_clearance_between(
+    db, record: dict[str, Any], start_ts: Any, end_ts: Any
+) -> bool:
+    """Return True if any raw CLEARED event exists in (start_ts, end_ts] for the full alarm identity."""
+    is_pg = db.conn.dialect.name == "postgresql"
+    time_filter = (
+        "occurred_at::timestamptz > :p5 AND occurred_at::timestamptz <= :p6"
+        if is_pg
+        else "occurred_at > :p5 AND occurred_at <= :p6"
+    )
+    start_val = as_utc(start_ts) if is_pg else as_utc(start_ts).isoformat()
+    end_val = as_utc(end_ts) if is_pg else as_utc(end_ts).isoformat()
+    row = db.execute(
+        f"""SELECT 1 FROM alarm_events
+           WHERE site_id = :p0
+             AND tag_name = :p1
+             AND COALESCE(asset_id, '') = COALESCE(:p2, '')
+             AND COALESCE(console_id, '') = COALESCE(:p3, '')
+             AND COALESCE(alarm_type, '') = COALESCE(:p4, '')
+             AND state = 'CLEARED'
+             AND {time_filter}
+           LIMIT 1""",
+        (
+            record["site_id"],
+            record["tag_name"],
+            record.get("asset_id"),
+            record.get("console_id"),
+            record.get("alarm_type"),
+            start_val,
+            end_val,
+        ),
+    ).fetchone()
+    return row is not None
+
+
 def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
     """Project one ingested alarm event onto its activation instances."""
     identity = _event_identity(record)
     site_id = record["site_id"]
     state = record["state"]
+
+    if db.conn.dialect.name == "postgresql":
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
+            (identity,),
+        )
 
     existing_membership = instance_for_event(db, site_id, record)
     if existing_membership is not None:
@@ -125,12 +180,6 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
             "instance_id": existing_membership["instance_id"],
             "status": "ALREADY_LINKED",
         }
-
-    if db.conn.dialect.name == "postgresql":
-        db.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(:p0, 0))",
-            (identity,),
-        )
 
     if state == "ACTIVE":
         event_time = as_utc(record["occurred_at"])
@@ -150,39 +199,68 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
         if open_inst is not None:
             activation_time = as_utc(open_inst["activated_at"])
             if event_time < activation_time:
+                if _has_raw_clearance_between(
+                    db, record, record["occurred_at"], open_inst["activated_at"]
+                ):
+                    return {
+                        "canonical_alarm_id": identity,
+                        "instance_id": None,
+                        "status": "AMBIGUOUS_LATE_ACTIVE",
+                    }
                 if open_inst["acknowledged_at"] is None and (
                     latest_closed is None
                     or event_time >= as_utc(latest_closed["cleared_at"])
                 ):
-                    db.execute(
+                    merged_priority = _higher_priority(
+                        open_inst.get("effective_priority"), record.get("priority")
+                    )
+                    updated = db.execute(
                         """UPDATE alarm_instances
-                           SET activated_at=:p0, activation_event_id=:p1
-                           WHERE instance_id=:p2 AND site_id=:p3 AND cleared_at IS NULL""",
+                           SET activated_at=:p0, activation_event_id=:p1, effective_priority=:p4
+                           WHERE instance_id=:p2 AND site_id=:p3
+                             AND cleared_at IS NULL AND acknowledged_at IS NULL
+                             AND activated_at > :p0""",
                         (
                             record["occurred_at"],
                             record["event_id"],
                             open_inst["instance_id"],
                             site_id,
+                            merged_priority,
                         ),
                     )
-                    record_membership(
-                        db, site_id, record["event_id"], open_inst["instance_id"]
-                    )
-                    return {
-                        "canonical_alarm_id": identity,
-                        "instance_id": open_inst["instance_id"],
-                        "status": "ALREADY_ACTIVE",
-                    }
+                    if updated.rowcount:
+                        record_membership(
+                            db, site_id, record["event_id"], open_inst["instance_id"]
+                        )
+                        return {
+                            "canonical_alarm_id": identity,
+                            "instance_id": open_inst["instance_id"],
+                            "status": "ALREADY_ACTIVE",
+                            "effective_priority": merged_priority,
+                        }
                 return {
                     "canonical_alarm_id": identity,
                     "instance_id": None,
                     "status": "LATE_ACTIVE_BEFORE_OPEN",
                 }
             record_membership(db, site_id, record["event_id"], open_inst["instance_id"])
+            cur_priority = _norm_priority(open_inst.get("effective_priority"))
+            merged_priority = _higher_priority(cur_priority, record.get("priority"))
+            if (
+                merged_priority != cur_priority
+                or open_inst.get("effective_priority") is None
+            ):
+                db.execute(
+                    """UPDATE alarm_instances
+                       SET effective_priority=:p0
+                       WHERE instance_id=:p1 AND site_id=:p2 AND cleared_at IS NULL""",
+                    (merged_priority, open_inst["instance_id"], site_id),
+                )
             return {
                 "canonical_alarm_id": identity,
                 "instance_id": open_inst["instance_id"],
                 "status": "ALREADY_ACTIVE",
+                "effective_priority": merged_priority,
             }
 
         if latest_closed is not None and event_time < as_utc(
@@ -196,12 +274,13 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
             }
 
         instance_id = str(uuid.uuid4())
+        initial_priority = _norm_priority(record.get("priority"))
         inserted = db.execute(
             """INSERT INTO alarm_instances
                (instance_id, canonical_alarm_id, site_id, asset_id, console_id,
                 tag_name, alarm_type, activation_event_id, clearance_event_id,
-                activated_at, cleared_at, acknowledged_at, acknowledged_by)
-               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,NULL,:p8,NULL,NULL,NULL)
+                activated_at, cleared_at, acknowledged_at, acknowledged_by, effective_priority)
+               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,NULL,:p8,NULL,NULL,NULL,:p9)
                ON CONFLICT (site_id, canonical_alarm_id)
                WHERE cleared_at IS NULL DO NOTHING
                RETURNING instance_id""",
@@ -215,6 +294,7 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 record["alarm_type"],
                 record["event_id"],
                 record["occurred_at"],
+                initial_priority,
             ),
         ).fetchone()
         if inserted:
@@ -223,6 +303,7 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 "canonical_alarm_id": identity,
                 "instance_id": instance_id,
                 "status": "ACTIVATED",
+                "effective_priority": initial_priority,
             }
         # A repeated ACTIVE of an uncleared condition joins the open activation.
         current = _open_instance(db, site_id, identity)
@@ -232,11 +313,25 @@ def derive_instance(db, record: dict[str, Any]) -> dict[str, Any]:
                 "instance_id": None,
                 "status": "OPEN_CONFLICT",
             }
+        merged_priority = _higher_priority(
+            current.get("effective_priority"), record.get("priority")
+        )
+        if (
+            merged_priority != _norm_priority(current.get("effective_priority"))
+            or current.get("effective_priority") is None
+        ):
+            db.execute(
+                """UPDATE alarm_instances
+                   SET effective_priority=:p0
+                   WHERE instance_id=:p1 AND site_id=:p2 AND cleared_at IS NULL""",
+                (merged_priority, current["instance_id"], site_id),
+            )
         record_membership(db, site_id, record["event_id"], current["instance_id"])
         return {
             "canonical_alarm_id": identity,
             "instance_id": current["instance_id"],
             "status": "ALREADY_ACTIVE",
+            "effective_priority": merged_priority,
         }
 
     if state == "CLEARED":

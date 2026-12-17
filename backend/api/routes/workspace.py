@@ -212,7 +212,7 @@ def queue_report(
             ),
         )
         audit(db, actor, "QUEUE_HANDOVER", uid)
-    tasks.add_task(run_report, uid)
+    tasks.add_task(run_report, uid, actor["site_id"])
     return {"job_id": uid}
 
 
@@ -228,31 +228,49 @@ def job_status(uid: str, actor=Depends(get_current_actor)):
         return dict(row)
 
 
-def recover_reports():
+def recover_reports(site_id: str | None = None):
     """Each ASGI worker can recover jobs abandoned by other workers."""
-    with get_conn() as db:
-        jobs = db.execute(
-            """SELECT job_id FROM refresh_jobs WHERE status='QUEUED' OR
-            (status='RUNNING' AND lease_until<=:p0) ORDER BY created_at LIMIT 5""",
-            (int(time.time()),),
-        ).fetchall()
-    for job in jobs:
-        run_report(job["job_id"])
+    if site_id is not None:
+        sites = [site_id]
+    elif current_site.get():
+        sites = [current_site.get()]
+    else:
+        with get_conn() as db:
+            sites = [
+                r["site_id"]
+                for r in db.execute(
+                    "SELECT site_id FROM sites ORDER BY site_id"
+                ).fetchall()
+            ]
+    now = int(time.time())
+    for site in sites:
+        with get_conn(site_id=site) as db:
+            jobs = db.execute(
+                """SELECT job_id FROM refresh_jobs
+                WHERE site_id=:p0
+                  AND (status='QUEUED' OR (status='RUNNING' AND lease_until<=:p1))
+                ORDER BY created_at LIMIT 5""",
+                (site, now),
+            ).fetchall()
+        for job in jobs:
+            run_report(job["job_id"], site_id=site)
 
 
-def run_report(uid):
+def run_report(uid: str, site_id: str | None = None):
+    site = site_id or current_site.get()
+    if not site:
+        return
     claim = str(uuid.uuid4())
     now = int(time.time())
-    with get_conn() as db:
+    with get_conn(site_id=site) as db:
         job = db.execute(
             """UPDATE refresh_jobs SET status='RUNNING',lease_until=:p0,claim=:p1,attempts=attempts+1
-            WHERE job_id=:p2 AND (status='QUEUED' OR (status='RUNNING' AND lease_until<=:p3))
+            WHERE job_id=:p2 AND site_id=:p3 AND (status='QUEUED' OR (status='RUNNING' AND lease_until<=:p4))
             RETURNING user_id,site_id,hours,attempts""",
-            (now + 300, claim, uid, now),
+            (now + 300, claim, uid, site, now),
         ).fetchone()
         if not job:
             return
-        site = job["site_id"]
         user = db.execute(
             """SELECT u.username,m.role_name AS role FROM users u JOIN memberships m ON u.user_id=m.user_id
             WHERE u.user_id=:p0 AND m.site_id=:p1 AND u.is_active=1""",
@@ -268,10 +286,10 @@ def run_report(uid):
         import logging
 
         logging.getLogger(__name__).error("Report generation failed for job %s", uid)
-        with get_conn() as db:
+        with get_conn(site_id=site) as db:
             failed = db.execute(
-                "UPDATE refresh_jobs SET status='FAILED' WHERE job_id=:p0 AND claim=:p1 AND status='RUNNING'",
-                (uid, claim),
+                "UPDATE refresh_jobs SET status='FAILED' WHERE job_id=:p0 AND site_id=:p1 AND claim=:p2 AND status='RUNNING'",
+                (uid, site, claim),
             )
             if failed.rowcount:
                 audit(db, actor, "HANDOVER_FAILED", uid)
@@ -282,7 +300,7 @@ def run_report(uid):
 def persist_report(actor, hours, uid, claim=None):
     site = actor["site_id"]
     report = build_shift_report(site, f"Last {hours} hours", hours)
-    with get_conn() as db:
+    with get_conn(site_id=site) as db:
         if claim:
             updated = db.execute(
                 """UPDATE refresh_jobs SET status='COMPLETED' WHERE job_id=:p0 AND site_id=:p1 AND claim=:p2 AND status='RUNNING'""",
