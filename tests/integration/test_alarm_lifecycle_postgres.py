@@ -405,3 +405,149 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
         assert res.status_code == 200
         ev = client.get(f"/api/v1/events?site_id={SITE}&limit=5")
         assert ev.status_code == 200
+
+
+def test_worker_handover_recovery_two_sites_with_restricted_role(monkeypatch):
+    from sqlalchemy.engine import make_url
+    from backend import worker
+
+    parsed = make_url(URL)
+    runtime_pw = secrets.token_urlsafe(16)
+    runtime_role = "drishya_runtime_rls_test"
+    pw_literal = runtime_pw.replace("'", "''")
+
+    admin_engine = database_engine(URL)
+    with admin_engine.begin() as conn:
+        exists = conn.execute(
+            sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
+            {"r": runtime_role},
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                sa.text(
+                    f"CREATE ROLE {runtime_role} LOGIN PASSWORD '{pw_literal}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+                )
+            )
+        else:
+            conn.execute(
+                sa.text(
+                    f"ALTER ROLE {runtime_role} WITH PASSWORD '{pw_literal}' NOBYPASSRLS"
+                )
+            )
+        conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {runtime_role}"))
+        conn.execute(
+            sa.text(
+                f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(
+                f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime_role}"
+            )
+        )
+        conn.execute(
+            sa.text(f"REVOKE UPDATE, DELETE ON audit_logs FROM {runtime_role}")
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            sa.text(
+                "INSERT INTO sites(site_id,name,region,timezone,environment,created_at) "
+                "VALUES ('west-rls','West RLS','West','UTC','SIMULATION',:ts) ON CONFLICT DO NOTHING"
+            ),
+            {"ts": now_iso},
+        )
+        admin_user = conn.execute(
+            sa.text("SELECT user_id FROM users ORDER BY created_at LIMIT 1")
+        ).fetchone()
+        assert admin_user is not None
+        uid = admin_user[0]
+        conn.execute(
+            sa.text(
+                "INSERT INTO memberships(user_id,site_id,role_name) "
+                "VALUES (:u,'west-rls','admin') ON CONFLICT DO NOTHING"
+            ),
+            {"u": uid},
+        )
+        job_a = str(uuid.uuid4())
+        job_b = str(uuid.uuid4())
+        conn.execute(
+            sa.text(
+                "INSERT INTO refresh_jobs(job_id,site_id,status,created_at,user_id,hours) "
+                "VALUES (:j1,:s1,'QUEUED',:ts,:u,8), (:j2,'west-rls','QUEUED',:ts,:u,8)"
+            ),
+            {"j1": job_a, "s1": SITE, "j2": job_b, "ts": now_iso, "u": uid},
+        )
+
+    runtime_url = parsed.set(
+        username=runtime_role, password=runtime_pw
+    ).render_as_string(hide_password=False)
+    monkeypatch.setattr(settings, "DATABASE_URL", runtime_url)
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", URL)
+    monkeypatch.setenv("DRISHYA_WORKER_SITES", f"{SITE},west-rls")
+
+    # Simulate worker restart/sweep under restricted NOBYPASSRLS credentials.
+    worker.sweep_reports()
+
+    with get_conn(site_id=SITE) as db:
+        r_a = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_a,)
+        ).fetchone()
+        rep_a = db.execute(
+            "SELECT site_id FROM shift_reports WHERE report_id=:p0", (job_a,)
+        ).fetchone()
+        cross = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_b,)
+        ).fetchone()
+        assert r_a["status"] == "COMPLETED"
+        assert rep_a["site_id"] == SITE
+        assert cross is None
+
+    with get_conn(site_id="west-rls") as db:
+        r_b = db.execute(
+            "SELECT status FROM refresh_jobs WHERE job_id=:p0", (job_b,)
+        ).fetchone()
+        rep_b = db.execute(
+            "SELECT site_id FROM shift_reports WHERE report_id=:p0", (job_b,)
+        ).fetchone()
+        assert r_b["status"] == "COMPLETED"
+        assert rep_b["site_id"] == "west-rls"
+
+
+def test_0009_downgrade_restores_0008_rls_and_upgrade_reapplies_strict_rls():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.downgrade(config, "0008_rls_outbox_and_indexes")
+        pol = conn.execute(
+            sa.text(
+                "SELECT qual FROM pg_policies WHERE tablename = 'alarm_events' AND policyname = 'alarm_events_site_scope'"
+            )
+        ).scalar_one()
+        assert "IS NULL" in pol
+        relforce = conn.execute(
+            sa.text(
+                "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'alarm_events'"
+            )
+        ).scalar_one()
+        assert not relforce
+
+        command.upgrade(config, "head")
+        pol_strict = conn.execute(
+            sa.text(
+                "SELECT qual FROM pg_policies WHERE tablename = 'alarm_events' AND policyname = 'alarm_events_site_scope'"
+            )
+        ).scalar_one()
+        assert "IS NULL" not in pol_strict
+        relforce_strict = conn.execute(
+            sa.text(
+                "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'alarm_events'"
+            )
+        ).scalar_one()
+        assert relforce_strict

@@ -198,7 +198,7 @@ def compute_chattering_tags(
 
 
 _SEVERITY_ORDER_SQL = """
-CASE UPPER(COALESCE(ae.priority, 'MEDIUM'))
+CASE UPPER(COALESCE(ai.effective_priority, ae.priority, 'MEDIUM'))
     WHEN 'CRITICAL' THEN 0
     WHEN 'HIGH' THEN 1
     WHEN 'MEDIUM' THEN 2
@@ -218,7 +218,9 @@ def unresolved_alarms(site):
             }
             for row in conn.execute(
                 f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
-                          ai.tag_name, ae.priority, ae.message, ae.state,
+                          ai.tag_name,
+                          COALESCE(ai.effective_priority, ae.priority, 'MEDIUM') AS priority,
+                          ae.message, ae.state,
                           ae.occurred_at, ae.provenance, ai.acknowledged_at
                    FROM alarm_instances ai
                    JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
@@ -250,7 +252,9 @@ def unresolved_unacknowledged_queue(
             }
             for row in conn.execute(
                 f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
-                          ai.tag_name, ae.priority, ae.message, ae.state,
+                          ai.tag_name,
+                          COALESCE(ai.effective_priority, ae.priority, 'MEDIUM') AS priority,
+                          ae.message, ae.state,
                           ae.occurred_at, ae.provenance, ai.acknowledged_at
                    FROM alarm_instances ai
                    JOIN alarm_events ae ON ae.event_id=ai.activation_event_id

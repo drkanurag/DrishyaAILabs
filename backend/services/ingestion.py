@@ -158,17 +158,18 @@ def ingest_validated_event(
         )
         lifecycle = derive_instance(db, record)
         instance_id = lifecycle.get("instance_id")
+        effective_priority = lifecycle.get("effective_priority") or event.priority
         if (
             event.state == "ACTIVE"
-            and event.priority in ("HIGH", "CRITICAL")
+            and effective_priority in ("HIGH", "CRITICAL")
             and instance_id is not None
         ):
             notify(
                 db,
                 event.site_id,
                 "ALARM",
-                event.tag_name + " · " + event.priority,
-                event.priority,
+                event.tag_name + " · " + effective_priority,
+                effective_priority,
                 instance_id=instance_id,
             )
         if event.state == "ACTIVE":

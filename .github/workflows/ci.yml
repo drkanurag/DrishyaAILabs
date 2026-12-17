@@ -255,22 +255,22 @@ jobs:
           node-version: "24"
       - name: Create disposable simulation secrets
         run: |
-          for key in AUTH_SECRET POSTGRES_PASSWORD DRISHYA_DEMO_PASSWORD; do
+          for key in AUTH_SECRET POSTGRES_PASSWORD DRISHYA_APP_DB_PASSWORD DRISHYA_DEMO_PASSWORD; do
             echo "$key=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           done
       - run: docker compose config --quiet && docker compose up --build -d --wait --wait-timeout 180
       - run: docker compose exec -T redis redis-cli ping | grep PONG
       - run: docker compose exec -T postgres psql -U drishya -d drishya -Atc 'SELECT count(*) FROM alarm_events' | grep -E '^[1-9]'
-      - name: Verify database audit protection
+      - name: Verify database audit protection and restricted runtime role
         run: |
-          docker compose exec -T backend python -c "from backend.core.database import get_conn; from sqlalchemy import text; from backend.app.config import settings; from backend.core.database import database_engine; assert database_engine(settings.DATABASE_URL).dialect.name == 'postgresql'"
+          docker compose exec -T backend python - < tests/check_deployment_rls.py
           docker compose exec -T postgres psql -U drishya -d drishya -Atc "SELECT tgname FROM pg_trigger WHERE tgname='immutable_audit'" | grep immutable_audit
       - name: Rehearse legacy PostgreSQL upgrade in a second database
         run: |
           docker compose exec -T postgres createdb -U drishya upgrade_test
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U drishya -d upgrade_test < database/migrations/001_initial_schema.sql
           docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U drishya -d upgrade_test < database/seeds/001_demo_plant.sql
-          docker compose exec -T backend python - < tests/check_legacy_postgres.py
+          docker compose run --rm --no-deps -T migrate python - < tests/check_legacy_postgres.py
       - name: Browser workflows and screenshots
         working-directory: frontend
         run: |

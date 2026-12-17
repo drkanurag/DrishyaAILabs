@@ -31,7 +31,9 @@ def _setup_db(tmp_path: Path, monkeypatch) -> None:
         )
 
 
-def test_late_active_does_not_open_zombie_live_instance(tmp_path: Path, monkeypatch) -> None:
+def test_late_active_does_not_open_zombie_live_instance(
+    tmp_path: Path, monkeypatch
+) -> None:
     _setup_db(tmp_path, monkeypatch)
     t0 = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
     t1 = t0 + timedelta(minutes=5)
@@ -102,7 +104,9 @@ def test_late_active_does_not_open_zombie_live_instance(tmp_path: Path, monkeypa
         assert open_rows == 0
 
 
-def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatch) -> None:
+def test_notification_deduplication_and_outbox_leases(
+    tmp_path: Path, monkeypatch
+) -> None:
     _setup_db(tmp_path, monkeypatch)
     monkeypatch.setenv("DRISHYA_NOTIFICATION_WEBHOOK_URL", "http://127.0.0.1:9999/hook")
     base = datetime(2026, 2, 1, 12, 0, tzinfo=timezone.utc)
@@ -151,13 +155,19 @@ def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatc
 
         # Outbox lease, retry backoff, and dead-letter transition
         claim_now = datetime.now(timezone.utc) + timedelta(seconds=1)
-        batch = claim_outbox_batch(db, worker_id="worker-1", limit=10, lease_seconds=5, now=claim_now)
+        batch = claim_outbox_batch(
+            db, worker_id="worker-1", limit=10, lease_seconds=5, now=claim_now
+        )
         assert len(batch) >= 1
         oid = batch[0]["outbox_id"]
 
         # Simulate worker crash & lease expiration -> worker-2 reclaims
         reclaimed = claim_outbox_batch(
-            db, worker_id="worker-2", limit=10, lease_seconds=30, now=claim_now + timedelta(seconds=10)
+            db,
+            worker_id="worker-2",
+            limit=10,
+            lease_seconds=30,
+            now=claim_now + timedelta(seconds=10),
         )
         assert any(r["outbox_id"] == oid for r in reclaimed)
 
@@ -166,7 +176,7 @@ def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatc
         assert retry_delay(3).total_seconds() == 40
         assert retry_delay(20).total_seconds() == 3600
 
-        assert mark_outbox_delivered(db, oid, "worker-2") is True
+        assert mark_outbox_delivered(db, oid, reclaimed[0]["claim_token"]) is True
 
         # Create another row and exhaust max_attempts -> DEAD_LETTER
         db.execute(
@@ -175,9 +185,13 @@ def test_notification_deduplication_and_outbox_leases(tmp_path: Path, monkeypatc
                VALUES ('ob-fail', (SELECT notification_id FROM notifications LIMIT 1), 'sagd-demo-01', 'WEBHOOK', '{}', 'PENDING', 4, 5, :p0, :p0)""",
             (claim_now.isoformat(),),
         )
-        claimed_fail = claim_outbox_batch(db, worker_id="worker-3", limit=10, now=claim_now)
+        claimed_fail = claim_outbox_batch(
+            db, worker_id="worker-3", limit=10, now=claim_now
+        )
         assert any(r["outbox_id"] == "ob-fail" for r in claimed_fail)
-        final_status = mark_outbox_failed(db, "ob-fail", "worker-3", "HTTP 502", now=claim_now)
+        final_status = mark_outbox_failed(
+            db, "ob-fail", claimed_fail[0]["claim_token"], "HTTP 502", now=claim_now
+        )
         assert final_status == "DEAD_LETTER"
 
 
@@ -226,7 +240,11 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
         # Incomplete cursor must return 422
         bad = client.get(
             "/api/v1/events",
-            params={"site_id": "sagd-demo-01", "tag_name": "CP-TAG", "cursor_id": "abc"},
+            params={
+                "site_id": "sagd-demo-01",
+                "tag_name": "CP-TAG",
+                "cursor_id": "abc",
+            },
         )
         assert bad.status_code == 422
 
@@ -255,7 +273,9 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
         assert len(p2["items"]) == 2
         assert p2["next_cursor_time"] is None
         assert p2["next_cursor_id"] is None
-        seen_ids = {x["event_id"] for x in p1["items"]} | {x["event_id"] for x in p2["items"]}
+        seen_ids = {x["event_id"] for x in p1["items"]} | {
+            x["event_id"] for x in p2["items"]
+        }
         assert len(seen_ids) == 5
 
         # Blank cursor_id -> 422
@@ -284,7 +304,12 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
         # Offset-only client still works
         off_page = client.get(
             "/api/v1/events",
-            params={"site_id": "sagd-demo-01", "tag_name": "CP-TAG", "limit": 2, "offset": 2},
+            params={
+                "site_id": "sagd-demo-01",
+                "tag_name": "CP-TAG",
+                "limit": 2,
+                "offset": 2,
+            },
         ).json()
         assert len(off_page["items"]) == 2
         assert off_page["total"] == 5
@@ -309,7 +334,12 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
         for order_dir in ("desc", "asc"):
             t_p1 = client.get(
                 "/api/v1/events",
-                params={"site_id": "sagd-demo-01", "tag_name": "TIED-TAG", "order": order_dir, "limit": 2},
+                params={
+                    "site_id": "sagd-demo-01",
+                    "tag_name": "TIED-TAG",
+                    "order": order_dir,
+                    "limit": 2,
+                },
             ).json()
             t_p2 = client.get(
                 "/api/v1/events",
@@ -325,7 +355,13 @@ def test_cursor_pagination_stable_total_validation_and_terminal_page(
             assert t_p1["total"] == 4
             assert t_p2["total"] == 4
             assert t_p2["next_cursor_id"] is None
-            assert len({x["event_id"] for x in t_p1["items"]} | {x["event_id"] for x in t_p2["items"]}) == 4
+            assert (
+                len(
+                    {x["event_id"] for x in t_p1["items"]}
+                    | {x["event_id"] for x in t_p2["items"]}
+                )
+                == 4
+            )
 
 
 def test_late_active_before_raw_clearance_does_not_extend_newer_open_instance(
@@ -428,7 +464,9 @@ def test_in_app_does_not_enqueue_outbox_and_escalation_updates_priority(
         )
     )
     with get_conn() as db:
-        outbox_cnt = db.execute("SELECT COUNT(*) AS n FROM notification_outbox").fetchone()["n"]
+        outbox_cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM notification_outbox"
+        ).fetchone()["n"]
         assert outbox_cnt == 0
 
     # 2. Escalate HIGH -> CRITICAL with external webhook enabled -> updates priority to CRITICAL & enqueues WEBHOOK
@@ -453,10 +491,17 @@ def test_in_app_does_not_enqueue_outbox_and_escalation_updates_priority(
         assert notif["priority"] == "CRITICAL"
         delivered: list[dict] = []
         res = dispatch_outbox_batch(
-            db, site_id="sagd-demo-01", worker_id="w-esc", sender=lambda item: delivered.append(item)
+            db,
+            site_id="sagd-demo-01",
+            worker_id="w-esc",
+            sender=lambda item: delivered.append(item),
         )
         assert res["delivered"] >= 1
-        assert any('"category": "ALARM"' in d["payload"] and '"priority": "CRITICAL"' in d["payload"] for d in delivered)
+        assert any(
+            '"category": "ALARM"' in d["payload"]
+            and '"priority": "CRITICAL"' in d["payload"]
+            for d in delivered
+        )
 
 
 def test_operator_queue_orders_critical_before_newer_low_and_paginates(
@@ -516,13 +561,251 @@ def test_operator_queue_orders_critical_before_newer_low_and_paginates(
             )
             assert r_low.status_code == 200
 
-        p1 = client.get("/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0").json()
+        p1 = client.get(
+            "/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0"
+        ).json()
         assert p1["total"] >= 56
         assert len(p1["items"]) == 50
         assert p1["items"][0]["tag_name"] == "OQ-CRIT"
         assert p1["items"][0]["priority"] == "CRITICAL"
 
-        p2 = client.get("/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=50").json()
+        p2 = client.get(
+            "/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=50"
+        ).json()
         assert p2["total"] == p1["total"]
         assert len(p2["items"]) == p1["total"] - 50
 
+
+def test_high_to_critical_escalation_consistent_across_queue_kpis_clearance_and_reactivation(
+    tmp_path: Path, monkeypatch
+):
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+
+    db_path = tmp_path / "escalation.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        base = datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc)
+        # 1. Initial HIGH activation
+        r1 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "esc-high-1",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "ESC-TAG",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "HIGH",
+                "message": "Initial high pressure",
+                "occurred_at": base.isoformat(),
+            },
+        )
+        assert r1.status_code == 200
+        ev1_id = r1.json()["event"]["event_id"]
+
+        ov1 = client.get(
+            "/api/v1/metrics/overview?site_id=sagd-demo-01&hours=24"
+        ).json()
+        q1 = client.get(
+            "/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0"
+        ).json()
+        esc_q1 = [x for x in q1["items"] if x["tag_name"] == "ESC-TAG"]
+        assert len(esc_q1) == 1
+        assert esc_q1[0]["priority"] == "HIGH"
+        assert ov1["kpis"]["critical_alarms"] == 0
+
+        # 2. Escalate same open instance to CRITICAL
+        r2 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "esc-crit-2",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "ESC-TAG",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "CRITICAL",
+                "message": "Escalated critical pressure",
+                "occurred_at": (base + timedelta(minutes=2)).isoformat(),
+            },
+        )
+        assert r2.status_code == 200
+
+        # Duplicate delivery is ignored cleanly
+        dup = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "esc-crit-2",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "ESC-TAG",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "CRITICAL",
+                "message": "Escalated critical pressure",
+                "occurred_at": (base + timedelta(minutes=2)).isoformat(),
+            },
+        )
+        assert dup.status_code == 200
+        assert dup.json()["status"] == "DUPLICATE_IGNORED"
+
+        # Notification, queue, and critical_alarms KPI all reflect CRITICAL while original activation event remains preserved.
+        ov2 = client.get(
+            "/api/v1/metrics/overview?site_id=sagd-demo-01&hours=24"
+        ).json()
+        q2 = client.get(
+            "/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0"
+        ).json()
+        esc_q2 = [x for x in q2["items"] if x["tag_name"] == "ESC-TAG"]
+        assert len(esc_q2) == 1
+        assert esc_q2[0]["priority"] == "CRITICAL"
+        assert esc_q2[0]["event_id"] == ev1_id
+        assert ov2["kpis"]["critical_alarms"] == 1
+
+        notifs = client.get("/api/v1/notifications?limit=20").json()["items"]
+        esc_notifs = [n for n in notifs if "ESC-TAG" in n["message"]]
+        assert len(esc_notifs) == 1
+        assert esc_notifs[0]["priority"] == "CRITICAL"
+
+        # 3. Clear the instance -> KPI drops to 0 and queue empties
+        r3 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "esc-clr-3",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "ESC-TAG",
+                "alarm_type": "Pressure",
+                "state": "CLEARED",
+                "priority": "LOW",
+                "occurred_at": (base + timedelta(minutes=5)).isoformat(),
+            },
+        )
+        assert r3.status_code == 200
+        ov3 = client.get(
+            "/api/v1/metrics/overview?site_id=sagd-demo-01&hours=24"
+        ).json()
+        assert ov3["kpis"]["critical_alarms"] == 0
+
+        # 4. Reactivation at MEDIUM starts a fresh instance with effective_priority == MEDIUM
+        r4 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "esc-react-4",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "ESC-TAG",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "MEDIUM",
+                "occurred_at": (base + timedelta(minutes=10)).isoformat(),
+            },
+        )
+        assert r4.status_code == 200
+        q4 = client.get(
+            "/api/v1/alarms/queue?site_id=sagd-demo-01&limit=50&offset=0"
+        ).json()
+        esc_q4 = [x for x in q4["items"] if x["tag_name"] == "ESC-TAG"]
+        assert len(esc_q4) == 1
+        assert esc_q4[0]["priority"] == "MEDIUM"
+
+
+def test_two_phase_external_notification_delivery_crash_recovery_and_two_workers(
+    tmp_path: Path, monkeypatch
+):
+    import json
+    from backend.core.database import get_conn
+    from backend.services.notifications import (
+        claim_outbox_batch,
+        dispatch_outbox_batch,
+        mark_outbox_delivered,
+    )
+
+    _setup_db(tmp_path, monkeypatch)
+
+    now = datetime.now(timezone.utc)
+    with get_conn(site_id="sagd-demo-01") as db:
+        db.execute(
+            "INSERT INTO sites(site_id,name,region,timezone,environment,created_at) VALUES ('site-two','Site Two','West','UTC','SIMULATION',:p0) ON CONFLICT DO NOTHING",
+            (now.isoformat(),),
+        )
+        for site_id, oid, nid in (
+            ("sagd-demo-01", "out-a-1", "notif-a-1"),
+            ("site-two", "out-b-1", "notif-b-1"),
+        ):
+            db.execute(
+                "INSERT INTO notifications(notification_id,site_id,category,message,priority,created_at) VALUES (:p0,:p1,'ALARM','Msg','CRITICAL',:p2)",
+                (nid, site_id, now.isoformat()),
+            )
+            db.execute(
+                "INSERT INTO notification_outbox(outbox_id,notification_id,site_id,channel,payload,status,attempts,max_attempts,next_attempt_at,created_at) VALUES (:p0,:p1,:p2,'WEBHOOK',:p3,'PENDING',0,5,:p4,:p5)",
+                (
+                    oid,
+                    nid,
+                    site_id,
+                    json.dumps({"site": site_id}),
+                    (now - timedelta(seconds=20)).isoformat(),
+                    now.isoformat(),
+                ),
+            )
+
+    accepted_by_receiver: dict[str, int] = {}
+
+    def fake_sender(item):
+        did = item["delivery_id"]
+        accepted_by_receiver[did] = accepted_by_receiver.get(did, 0) + 1
+
+    # Worker 1 claims site A in a short transaction, receiver accepts, then worker 1 crashes before finalizing.
+    with get_conn(site_id="sagd-demo-01") as claim_db:
+        claimed_a = claim_outbox_batch(
+            claim_db,
+            worker_id="worker-1",
+            lease_seconds=1,
+            now=now - timedelta(seconds=10),
+            site_id="sagd-demo-01",
+        )
+    assert len(claimed_a) == 1
+    fake_sender(claimed_a[0])
+
+    # Stale claim token cannot finalize after lease expiration (0 affected rows).
+    with get_conn(site_id="sagd-demo-01") as stale_db:
+        assert (
+            mark_outbox_delivered(
+                stale_db,
+                claimed_a[0]["outbox_id"],
+                claimed_a[0]["claim_token"],
+                site_id="sagd-demo-01",
+                now=now,
+            )
+            is False
+        )
+
+    # Worker 2 restarts/sweeps both sites using two-phase dispatch_outbox_batch(db=None, ...)
+    res_a = dispatch_outbox_batch(
+        site_id="sagd-demo-01", worker_id="worker-2", sender=fake_sender
+    )
+    res_b = dispatch_outbox_batch(
+        site_id="site-two", worker_id="worker-2", sender=fake_sender
+    )
+    assert res_a["delivered"] == 1
+    assert res_b["delivered"] == 1
+    # Receiver saw stable delivery_id on retry so it can deduplicate.
+    assert accepted_by_receiver["out-a-1"] == 2
+    assert accepted_by_receiver["out-b-1"] == 1

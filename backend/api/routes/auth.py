@@ -77,7 +77,7 @@ def login(req: LoginRequest, response: Response):
     if not ok:
         raise HTTPException(401, "Invalid credentials or account locked")
     actor = resolve_actor(token)
-    with get_conn() as db:
+    with get_conn(site_id=actor["site_id"]) as db:
         record_audit(
             db,
             actor["username"],

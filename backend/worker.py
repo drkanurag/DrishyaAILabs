@@ -43,23 +43,33 @@ def heartbeat_status() -> dict[str, object]:
     }
 
 
-def sweep_notifications(worker_id: str | None = None) -> None:
-    wid = worker_id or f"worker-{os.getpid()}"
+def assigned_sites() -> list[str]:
+    configured = os.getenv("DRISHYA_WORKER_SITES", "").strip()
+    if configured:
+        return [s.strip() for s in configured.split(",") if s.strip()]
     with get_conn() as db:
-        sites = [
+        return [
             r["site_id"]
             for r in db.execute("SELECT site_id FROM sites ORDER BY site_id").fetchall()
         ]
-    for site_id in sites:
-        with get_conn(site_id=site_id) as db:
-            dispatch_outbox_batch(db, site_id=site_id, worker_id=wid)
+
+
+def sweep_reports() -> None:
+    for site_id in assigned_sites():
+        workspace.recover_reports(site_id=site_id)
+
+
+def sweep_notifications(worker_id: str | None = None) -> None:
+    wid = worker_id or f"worker-{os.getpid()}"
+    for site_id in assigned_sites():
+        dispatch_outbox_batch(site_id=site_id, worker_id=wid)
 
 
 def run_sweep() -> None:
     _mark_sweep("running")
     failed = False
     for name, fn in (
-        ("reports", workspace.recover_reports),
+        ("reports", sweep_reports),
         ("notifications", sweep_notifications),
     ):
         try:

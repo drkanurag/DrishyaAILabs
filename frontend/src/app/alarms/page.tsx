@@ -134,6 +134,9 @@ function LinkedCases({ eventId }: { eventId: string }) {
 export default function LiveAlarmFeedPage() {
   const [events, setEvents] = useState<AlarmEvent[]>([]);
   const params = new URLSearchParams(location.search);
+  const [viewMode, setViewMode] = useState<"feed" | "queue">(
+    params.get("view") === "queue" ? "queue" : "feed",
+  );
   const [search, setSearch] = useState(params.get("tag") || "");
   const [asset, setAsset] = useState(params.get("asset") || "");
   const [order, setOrder] = useState("desc");
@@ -143,28 +146,39 @@ export default function LiveAlarmFeedPage() {
   const [priority, setPriority] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [selected, setSelected] = useState<AlarmEvent | null>(null);
+  const pageSize = viewMode === "queue" ? 50 : 100;
 
   const current = useRef(0);
   const loadEvents = useCallback(async () => {
     const sequence = ++current.current;
-    const res = await api.getEvents({
-      site_id: site,
-      search: search || undefined,
-      priority: priority || undefined,
-      state: stateFilter || undefined,
-      limit: 100,
-      order,
-      offset,
-      asset_id: asset || undefined,
-      console_id: params.get("console") || undefined,
-      start: params.get("start") || undefined,
-      end: params.get("end") || undefined,
-      hours: params.has("start") ? undefined : hours,
-    });
+    const res =
+      viewMode === "queue"
+        ? await request<{
+            total: number;
+            limit: number;
+            offset: number;
+            items: AlarmEvent[];
+          }>(
+            `/api/v1/alarms/queue?site_id=${encodeURIComponent(site)}&limit=50&offset=${offset}`,
+          )
+        : await api.getEvents({
+            site_id: site,
+            search: search || undefined,
+            priority: priority || undefined,
+            state: stateFilter || undefined,
+            limit: 100,
+            order,
+            offset,
+            asset_id: asset || undefined,
+            console_id: params.get("console") || undefined,
+            start: params.get("start") || undefined,
+            end: params.get("end") || undefined,
+            hours: params.has("start") ? undefined : hours,
+          });
     if (sequence !== current.current) return;
     setEvents(res.items);
     setTotal(res.total);
-  }, [search, priority, stateFilter, asset, order, offset]);
+  }, [viewMode, search, priority, stateFilter, asset, order, offset]);
 
   useEffect(() => {
     loadEvents().catch(() => {});
@@ -187,10 +201,11 @@ export default function LiveAlarmFeedPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">
-            <Radio className="w-5 h-5 text-[var(--primary)]" /> Live Alarm Feed
+            <Radio className="w-5 h-5 text-[var(--primary)]" />{" "}
+            {viewMode === "queue" ? "Operator Alarm Queue" : "Live Alarm Feed"}
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {total} matching records · Showing up to 100 events per page
+            {total} matching records · Showing up to {pageSize} events per page
           </p>
         </div>
         <button
@@ -203,6 +218,14 @@ export default function LiveAlarmFeedPage() {
       </div>
 
       <div className="flex items-center flex-wrap gap-3 text-xs">
+        <button
+          onClick={() => {
+            setViewMode(viewMode === "queue" ? "feed" : "queue");
+            setOffset(0);
+          }}
+        >
+          {viewMode === "queue" ? "Switch to Live Feed" : "Operator Queue"}
+        </button>
         <input
           className="field"
           placeholder="Asset ID"
@@ -217,10 +240,12 @@ export default function LiveAlarmFeedPage() {
         </button>
         <button onClick={() => csv("alarms", events)}>Export page CSV</button>
         {offset > 0 && (
-          <button onClick={() => setOffset(offset - 100)}>Previous</button>
+          <button onClick={() => setOffset(Math.max(0, offset - pageSize))}>
+            Previous
+          </button>
         )}
-        {offset + 100 < total && (
-          <button onClick={() => setOffset(offset + 100)}>Next</button>
+        {offset + pageSize < total && (
+          <button onClick={() => setOffset(offset + pageSize)}>Next</button>
         )}
         {role !== "operator" && (
           <label>

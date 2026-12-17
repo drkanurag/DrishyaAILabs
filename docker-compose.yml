@@ -24,6 +24,25 @@ services:
       timeout: 3s
       retries: 15
     restart: unless-stopped
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.backend
+    command: ["python", "-c", "from backend.core.database import init_database; init_database()"]
+    environment:
+      DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
+      DRISHYA_SEED_DEMO: ${DRISHYA_SEED_DEMO:-0}
+      DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
+      DATABASE_URL: postgresql+psycopg://${DRISHYA_APP_DB_USER:-drishya_app}:${DRISHYA_APP_DB_PASSWORD:?set DRISHYA_APP_DB_PASSWORD}@postgres:5432/drishya
+      MIGRATION_DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
+      DRISHYA_APP_DB_USER: ${DRISHYA_APP_DB_USER:-drishya_app}
+      DRISHYA_APP_DB_PASSWORD: ${DRISHYA_APP_DB_PASSWORD:?set DRISHYA_APP_DB_PASSWORD}
+      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
+      DRISHYA_CORS_ORIGINS: ${DRISHYA_CORS_ORIGINS:?set explicit origins}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
   backend:
     build:
       context: .
@@ -32,7 +51,7 @@ services:
       DRISHYA_ENV: ${DRISHYA_ENV:?set DRISHYA_ENV}
       DRISHYA_SEED_DEMO: ${DRISHYA_SEED_DEMO:-0}
       DRISHYA_DEMO_PASSWORD: ${DRISHYA_DEMO_PASSWORD:-}
-      DATABASE_URL: postgresql+psycopg://drishya:${POSTGRES_PASSWORD:?required}@postgres:5432/drishya
+      DATABASE_URL: postgresql+psycopg://${DRISHYA_APP_DB_USER:-drishya_app}:${DRISHYA_APP_DB_PASSWORD:?set DRISHYA_APP_DB_PASSWORD}@postgres:5432/drishya
       REDIS_URL: redis://redis:6379/0
       DRISHYA_RAG_URL: ${DRISHYA_RAG_URL:-}
       DRISHYA_RAG_KEY: ${DRISHYA_RAG_KEY:-}
@@ -45,6 +64,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     stop_grace_period: 30s
     restart: unless-stopped
   frontend:

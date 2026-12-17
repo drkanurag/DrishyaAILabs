@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -10,12 +11,13 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.pool import StaticPool
 
 from backend.app.config import ROOT_DIR, settings
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 current_site = ContextVar("site", default=None)
 
@@ -75,12 +77,80 @@ def get_conn(site_id: str | None = None):
         yield Database(conn)
 
 
+def _ensure_runtime_role(conn) -> None:
+    app_user = os.getenv("DRISHYA_APP_DB_USER", "drishya_app").strip() or "drishya_app"
+    app_password = os.getenv("DRISHYA_APP_DB_PASSWORD", "").strip()
+    if not app_password:
+        return
+    if not app_user.replace("_", "").isalnum():
+        raise ValueError("Invalid DRISHYA_APP_DB_USER identifier")
+    pw_literal = app_password.replace("'", "''")
+    exists = conn.execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": app_user}
+    ).fetchone()
+    if not exists:
+        conn.execute(
+            text(
+                f"CREATE ROLE {app_user} LOGIN PASSWORD '{pw_literal}' "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+            )
+        )
+    else:
+        conn.execute(
+            text(
+                f"ALTER ROLE {app_user} WITH LOGIN PASSWORD '{pw_literal}' "
+                "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS"
+            )
+        )
+    conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {app_user}"))
+    conn.execute(
+        text(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {app_user}"
+        )
+    )
+    conn.execute(
+        text(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {app_user}")
+    )
+    existing_tables = set(inspect(conn).get_table_names())
+    if "audit_logs" in existing_tables:
+        conn.execute(text(f"REVOKE UPDATE, DELETE ON audit_logs FROM {app_user}"))
+        conn.execute(text(f"GRANT SELECT, INSERT ON audit_logs TO {app_user}"))
+    if "alembic_version" in existing_tables:
+        conn.execute(
+            text(f"REVOKE INSERT, UPDATE, DELETE ON alembic_version FROM {app_user}")
+        )
+        conn.execute(text(f"GRANT SELECT ON alembic_version TO {app_user}"))
+
+
 def init_database():
     settings.validate()
-    migration_url = settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
-    engine = database_engine(migration_url)
     config = Config()
     config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    runtime_engine = database_engine(settings.DATABASE_URL)
+    if (
+        runtime_engine.dialect.name == "postgresql"
+        and not settings.MIGRATION_DATABASE_URL
+    ):
+        heads = set(ScriptDirectory.from_config(config).get_heads())
+        with runtime_engine.connect() as conn:
+            if "alembic_version" in set(inspect(conn).get_table_names()):
+                current = {
+                    r[0]
+                    for r in conn.execute(
+                        text("SELECT version_num FROM alembic_version")
+                    ).fetchall()
+                }
+                if current == heads:
+                    return
+            is_super = conn.execute(
+                text("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            ).scalar()
+            if not is_super:
+                raise RuntimeError(
+                    "Database schema is not at Alembic head; run migrations with MIGRATION_DATABASE_URL"
+                )
+    migration_url = settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+    engine = database_engine(migration_url)
     with engine.begin() as conn:
         if engine.dialect.name == "postgresql":
             conn.execute(text("SELECT pg_advisory_xact_lock(725195)"))
@@ -93,6 +163,9 @@ def init_database():
             if engine.dialect.name == "postgresql":
                 conn.execute(text("SELECT pg_advisory_xact_lock(725196)"))
             _seed_demo_data(Database(conn))
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            _ensure_runtime_role(conn)
 
 
 def _seed_demo_data(conn: Database) -> None:

@@ -441,10 +441,10 @@ export default function OverviewPage() {
               </p>
             </div>
             <Link
-              href="/alarms"
+              href="/alarms?view=queue"
               className="text-xs text-[var(--primary)] hover:underline inline-flex items-center gap-1"
             >
-              View all alarms <ArrowRight className="w-3.5 h-3.5" />
+              View full queue <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
           <div className="responsive-table">
