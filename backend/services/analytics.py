@@ -171,7 +171,10 @@ def unresolved_alarms(site):
     """Return open activation instances across reporting windows."""
     with get_conn() as conn:
         return [
-            dict(row)
+            {
+                key: value.isoformat() if isinstance(value, datetime) else value
+                for key, value in row.items()
+            }
             for row in conn.execute(
                 """SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
                           ai.tag_name, ae.priority, ae.message, ae.state,
