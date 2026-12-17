@@ -53,7 +53,10 @@ export async function request<T>(
   }
   const active = site;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const cancel = () => controller.abort();
+  if (init.signal?.aborted) cancel();
+  else init.signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(cancel, 15000);
   try {
     const res = await fetch(scoped(path), {
       ...init,
@@ -79,6 +82,7 @@ export async function request<T>(
         ? e
         : new ApiError("Server unavailable or request timed out", 0);
     if (
+      !init.signal?.aborted &&
       active === site &&
       !path.includes("/auth/login") &&
       !path.includes("/auth/csrf")
@@ -87,6 +91,7 @@ export async function request<T>(
     throw err;
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener("abort", cancel);
   }
 }
 export const post = <T = unknown>(path: string, body?: unknown) =>
@@ -115,9 +120,10 @@ export function csv(name: string, rows: object[]) {
 }
 
 export const api = {
-  getOverview: (siteId = site, hours = 24) =>
+  getOverview: (siteId = site, hours = 24, signal?: AbortSignal) =>
     request<import("@/types/plant").OverviewMetrics>(
-      `/api/v1/metrics/overview?site_id=${siteId}&hours=${hours}`,
+      `/api/v1/metrics/overview?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
+      { signal },
     ),
   getEvents: (params: Record<string, string | number | undefined> = {}) => {
     const qs = new URLSearchParams();
@@ -148,9 +154,10 @@ export const api = {
     request<import("@/types/plant").FloodsResponse>(
       `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
     ),
-  getBadActors: (siteId = site, hours = 24) =>
+  getBadActors: (siteId = site, hours = 24, signal?: AbortSignal) =>
     request<import("@/types/plant").BadActorsResponse>(
-      `/api/v1/metrics/bad-actors?site_id=${siteId}&hours=${hours}`,
+      `/api/v1/metrics/bad-actors?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
+      { signal },
     ),
   getChatteringTags: (siteId = site, hours = 24) =>
     request<import("@/types/plant").ChatteringResponse>(

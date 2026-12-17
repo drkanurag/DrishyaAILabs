@@ -141,7 +141,9 @@ def compute_chattering_tags(
         return []
     df = activations(df)
     chattering: list[dict[str, Any]] = []
-    for tag, grp in df.groupby("tag_name"):
+    for (tag, asset, console), grp in df.groupby(
+        ["tag_name", "asset_id", "console_id"], dropna=False
+    ):
         g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
         max_30m = max(count for _, _, count in rolling(times, 30)) - 1
@@ -150,12 +152,8 @@ def compute_chattering_tags(
             chattering.append(
                 {
                     "tag_name": str(tag),
-                    "asset_id": str(g["asset_id"].dropna().iloc[-1])
-                    if not g["asset_id"].dropna().empty
-                    else None,
-                    "console_id": str(g["console_id"].dropna().iloc[-1])
-                    if not g["console_id"].dropna().empty
-                    else None,
+                    "asset_id": None if pd.isna(asset) else str(asset),
+                    "console_id": None if pd.isna(console) else str(console),
                     "total_events": int(len(g)),
                     "peak_30m_repeats": int(max_30m),
                     "repeated_occurrences": int(max_30m),
@@ -189,8 +187,10 @@ def unresolved_alarms(site):
         ]
 
 
-def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
-    df = _load_events_df(site_id, hours=hours)
+def get_overview_metrics(
+    site_id: str, hours: int = 24, *, events=None, floods=None
+) -> dict[str, Any]:
+    df = events if events is not None else _load_events_df(site_id, hours=hours)
     with get_conn() as conn:
         open_incidents = conn.execute(
             "SELECT COUNT(*) AS n FROM incidents WHERE site_id = :p0 AND status != 'CLOSED'",
@@ -217,7 +217,7 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
     df = activations(df)
     active_count = int(len(active_df))
 
-    floods = site_floods(df, site_id)
+    floods = floods if floods is not None else site_floods(df, site_id)
     chattering = compute_chattering_tags(df, min_repeats_30m=2)
 
     prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper())
@@ -318,8 +318,10 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
     }
 
 
-def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
-    df = _load_events_df(site_id, hours=hours)
+def get_bad_actors(
+    site_id: str, hours: int = 24, *, events=None, floods=None
+) -> list[dict[str, Any]]:
+    df = events if events is not None else _load_events_df(site_id, hours=hours)
     if df.empty:
         return []
     end = datetime.now(timezone.utc)
@@ -363,7 +365,7 @@ def get_bad_actors(site_id: str, hours: int = 24) -> list[dict[str, Any]]:
         observed[name] = round(minutes, 2) if complete else None
     df = activations(df)
     total = len(df)
-    floods = site_floods(df, site_id)
+    floods = floods if floods is not None else site_floods(df, site_id)
     flood_tags = {tag for f in floods for tag in f["affected_tags"]}
 
     actors = []
@@ -440,8 +442,14 @@ def simulate_what_if(
         }
 
     # An on-delay only excludes activations with an observed, prompt clear.
-    clear = df.occurred_at_dt.where(df.state == "CLEARED").groupby(df.tag_name).bfill()
-    short = (clear - df.occurred_at_dt).dt.total_seconds() < min_on_delay_seconds
+    identity_columns = ["tag_name", "asset_id", "console_id", "alarm_type"]
+    clear = (
+        df.occurred_at_dt.where(df.state == "CLEARED")
+        .groupby([df[column] for column in identity_columns], dropna=False)
+        .bfill()
+    )
+    delay = (clear - df.occurred_at_dt).dt.total_seconds()
+    short = delay.ge(0) & delay.lt(min_on_delay_seconds)
     df = activations(df)
     baseline_count = int(len(df))
     sim_df = df[~df["tag_name"].isin(exclude_tags) & ~short.loc[df.index]].copy()
@@ -449,14 +457,17 @@ def simulate_what_if(
     # Simulate debounce / chattering suppression window per tag
     if suppress_chattering_window_minutes > 0:
         kept_indices = []
-        last_seen: dict[str, pd.Timestamp] = {}
+        last_seen: dict[tuple, pd.Timestamp] = {}
         window = timedelta(minutes=suppress_chattering_window_minutes)
         for idx, row in sim_df.iterrows():
-            tag = str(row["tag_name"])
+            key = tuple(
+                None if pd.isna(row[column]) else row[column]
+                for column in identity_columns
+            )
             ts = row["occurred_at_dt"]
-            if tag not in last_seen or (ts - last_seen[tag]) >= window:
+            if key not in last_seen or (ts - last_seen[key]) >= window:
                 kept_indices.append(idx)
-                last_seen[tag] = ts
+                last_seen[key] = ts
         sim_df = sim_df.loc[kept_indices]
 
     before_group = len(sim_df)
@@ -514,10 +525,10 @@ def simulate_what_if(
 def build_shift_report(
     site_id: str, shift_name: str = "Day Shift (06:00-14:00)", hours: int = 8
 ) -> dict[str, Any]:
-    overview = get_overview_metrics(site_id=site_id, hours=hours)
     df = _load_events_df(site_id, hours=hours)
-    bad_actors = get_bad_actors(site_id=site_id, hours=hours)[:5]
     floods = site_floods(df, site_id)
+    overview = get_overview_metrics(site_id, hours, events=df, floods=floods)
+    bad_actors = get_bad_actors(site_id, hours, events=df, floods=floods)[:5]
 
     with get_conn() as conn:
         incidents = [
