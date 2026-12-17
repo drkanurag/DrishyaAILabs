@@ -168,16 +168,20 @@ def compute_chattering_tags(
 
 
 def unresolved_alarms(site):
-    """Activation state carries across shift boundaries, independent of acknowledgement."""
+    """Return open activation instances across reporting windows."""
     with get_conn() as conn:
         return [
-            dict(r)
-            for r in conn.execute(
-                """SELECT asset_id,tag_name,priority,message,occurred_at,acknowledged_at
-            FROM (SELECT *,ROW_NUMBER() OVER (PARTITION BY tag_name ORDER BY occurred_at DESC,received_at DESC,event_id DESC) AS rn
-            FROM alarm_events WHERE site_id=:p0 AND state IN ('ACTIVE','CLEARED') AND occurred_at<=:p1) a
-            WHERE rn=1 AND state='ACTIVE' ORDER BY occurred_at DESC""",
-                (site, datetime.now(timezone.utc).isoformat()),
+            dict(row)
+            for row in conn.execute(
+                """SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
+                          ai.tag_name, ae.priority, ae.message, ae.state,
+                          ae.occurred_at, ae.provenance, ai.acknowledged_at
+                   FROM alarm_instances ai
+                   JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                                       AND ae.site_id=ai.site_id
+                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL
+                   ORDER BY ai.activated_at DESC, ai.instance_id DESC""",
+                (site,),
             )
         ]
 
@@ -288,7 +292,9 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
         "last_updated": datetime.now(timezone.utc).isoformat(),
         "kpis": {
             "active_alarms": active_count,
-            "critical_alarms": int((active_df.priority == "CRITICAL").sum()),
+            "critical_alarms": int(
+                (active_df.priority.fillna("").str.upper() == "CRITICAL").sum()
+            ),
             "flood_windows": int(len(floods)),
             "chattering_tags": int(len(chattering)),
             "open_incidents": int(open_incidents),
@@ -305,6 +311,7 @@ def get_overview_metrics(site_id: str, hours: int = 24) -> dict[str, Any]:
         if len(df) or active or open_incidents
         else "No observations",
         "is_simulation": env == "SIMULATION",
+        "unresolved_unack": [r for r in active if r["acknowledged_at"] is None][:50],
     }
 
 

@@ -37,6 +37,20 @@ class ConsoleWorkload(BaseModel):
     isa18_status: str
 
 
+class UnresolvedAlarm(BaseModel):
+    instance_id: str
+    event_id: str
+    asset_id: str | None
+    console_id: str | None
+    tag_name: str
+    priority: str | None
+    message: str | None
+    state: str
+    occurred_at: datetime
+    provenance: str
+    acknowledged_at: datetime | None
+
+
 class OverviewResponse(BaseModel):
     site_id: str
     environment: str
@@ -52,6 +66,7 @@ class OverviewResponse(BaseModel):
     risk_explanation: str
     plant_risk_level: str
     is_simulation: bool
+    unresolved_unack: list[UnresolvedAlarm] = Field(default_factory=list)
 
     @field_serializer("last_updated", when_used="json")
     def serialize_last_updated(self, value: datetime) -> str:

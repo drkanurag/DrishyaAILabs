@@ -225,3 +225,34 @@ def test_cross_site_acknowledgement_is_rejected(client):
         client.post(f"/api/v1/alarms/{foreign}/acknowledge?site_id={SITE}").status_code
         == 200
     )
+
+
+def test_overview_separates_reused_tags_and_excludes_acknowledged(client):
+    assert login(client, "admin").is_success
+    first = _event(client, SITE, "overview-1", "ACTIVE", 30, asset="A-900")
+    second = _event(client, SITE, "overview-2", "ACTIVE", 20, asset="A-901")
+    overview = client.get("/api/v1/metrics/overview").json()
+    ids = {row["event_id"] for row in overview["unresolved_unack"]}
+    assert {first, second} <= ids
+    client.post(f"/api/v1/alarms/{first}/acknowledge").raise_for_status()
+    overview = client.get("/api/v1/metrics/overview").json()
+    ids = {row["event_id"] for row in overview["unresolved_unack"]}
+    assert first not in ids
+    assert second in ids
+
+
+def test_ambiguous_identity_is_quarantined(client):
+    assert login(client, "admin").is_success
+    response = client.post(
+        "/api/v1/events",
+        json={
+            "site_id": SITE,
+            "source_event_id": "invalid-identity",
+            "tag_name": "T|1",
+            "alarm_type": "Pressure",
+            "state": "ACTIVE",
+            "occurred_at": _stamp(1),
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["status"] == "QUARANTINED"

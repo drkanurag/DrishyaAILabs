@@ -144,9 +144,11 @@ def predict_chattering_for_tag(
     # Data freshness is measured against the analysis cutoff and the selected
     # tag scope, never against wall-clock time.
     freshness_minutes: float | None = None
-    scoped = events_df[events_df["tag_name"] == tag_name]
-    if scoped.empty:
-        scoped = events_df
+    scoped = events_df[
+        (events_df["tag_name"] == tag_name) & (events_df["asset_id"] == asset_id)
+    ]
+    if console_id is not None:
+        scoped = scoped[scoped["console_id"] == console_id]
     if not scoped.empty:
         latest_ts = pd.to_datetime(
             scoped["occurred_at"], errors="coerce", utc=True, format="mixed"

@@ -1342,6 +1342,8 @@ export interface components {
             site_id: string;
             /** Timeline */
             timeline: components["schemas"]["HourlyMetric"][];
+            /** Unresolved Unack */
+            unresolved_unack?: components["schemas"]["UnresolvedAlarm"][];
         };
         /** Policy */
         Policy: {
@@ -1395,6 +1397,34 @@ export interface components {
             code: string;
             /** Name */
             name: string;
+        };
+        /** UnresolvedAlarm */
+        UnresolvedAlarm: {
+            /** Acknowledged At */
+            acknowledged_at: string | null;
+            /** Asset Id */
+            asset_id: string | null;
+            /** Console Id */
+            console_id: string | null;
+            /** Event Id */
+            event_id: string;
+            /** Instance Id */
+            instance_id: string;
+            /** Message */
+            message: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Priority */
+            priority: string | null;
+            /** Provenance */
+            provenance: string;
+            /** State */
+            state: string;
+            /** Tag Name */
+            tag_name: string;
         };
         /** ValidationError */
         ValidationError: {

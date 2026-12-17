@@ -23,6 +23,18 @@ class AlarmEventInput(BaseModel):
     occurred_at: datetime
     raw_payload: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("site_id", "asset_id", "console_id", "tag_name", "alarm_type")
+    @classmethod
+    def validate_identity_field(cls, value: str | None, info) -> str | None:
+        # The lifecycle identity uses "|" as a separator and "-" for missing
+        # optional fields. Reject ambiguous values before they reach storage.
+        if value is not None and (
+            "|" in value
+            or (info.field_name in {"asset_id", "console_id"} and value in {"", "-"})
+        ):
+            raise ValueError("Reserved character or missing-value marker in identity")
+        return value
+
     @field_validator("occurred_at")
     @classmethod
     def validate_timestamp(cls, value: datetime) -> datetime:
