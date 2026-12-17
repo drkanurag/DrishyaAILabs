@@ -408,7 +408,7 @@ export default function OverviewPage() {
             <div>
               <h2 className="text-sm font-semibold">Priority Alarm Queue</h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                Unresolved, unacknowledged alarms for the current window
+                Open activations awaiting acknowledgement
               </p>
             </div>
             <Link
@@ -541,8 +541,8 @@ export default function OverviewPage() {
       <AnimatedCard>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-sm font-semibold flex items-center gap-2">
-            <Clock className="w-4 h-4 text-[var(--primary)]" /> Recent
-            Operational Events
+            <Clock className="w-4 h-4 text-[var(--primary)]" /> Latest
+            Unacknowledged Activations
           </h2>
           <Link
             href="/replay"
