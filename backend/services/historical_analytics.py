@@ -588,14 +588,24 @@ def chattering(
     }
 
 
-def markov(db: Database, site_id: str) -> dict[str, Any]:
-    latest = db.execute(
-        """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
-           WHERE site_id=:p0 AND status='COMPLETED'
-             AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
-           ORDER BY created_at DESC LIMIT 1""",
-        (site_id,),
-    ).fetchone()
+def markov(
+    db: Database, site_id: str, revision_id: str | None = None
+) -> dict[str, Any]:
+    if revision_id is not None:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED' AND import_id=:p1
+               LIMIT 1""",
+            (site_id, revision_id),
+        ).fetchone()
+    else:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED'
+                 AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
+               ORDER BY created_at DESC LIMIT 1""",
+            (site_id,),
+        ).fetchone()
     if latest is None:
         return {
             "available": False,

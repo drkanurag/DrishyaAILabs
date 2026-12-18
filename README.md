@@ -293,7 +293,7 @@ All routes live under `/api/v1` (see [`docs/API.md`](docs/API.md) and [`frontend
 
 ```bash
 # Run unit & integration tests (strict on SQLite datetime deprecation warnings)
-DRISHYA_TEST_POSTGRES_URL="postgresql://postgres:postgres@127.0.0.1:55432/drishya" \
+DRISHYA_TEST_POSTGRES_URL="postgresql://<user>:<password>@127.0.0.1:55432/<database>" \
 DRISHYA_SAGD_DATASET_PATH="/path/to/authorized-sagd-workbook.xlsx" \
 python -W "error:The default datetime adapter is deprecated:DeprecationWarning" \
   -m pytest -q --tb=short

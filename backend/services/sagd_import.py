@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -744,37 +744,63 @@ def import_workbook(
     return summary
 
 
+def _exclusive_upper_bound(value: Any) -> str | None:
+    """Return a half-open exclusive upper bound (+1 microsecond) for preset queries."""
+    if value is None:
+        return None
+    dt = (
+        value
+        if isinstance(value, datetime)
+        else datetime.fromisoformat(str(value).replace(" ", "T", 1))
+    )
+    if dt.tzinfo is not None and dt.utcoffset() is not None:
+        return None
+    return (dt + timedelta(microseconds=1)).isoformat(sep=" ")
+
+
 def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
     """Return the data sources of one site without mixing them."""
+    active_row = db.execute(
+        "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+        (site_id,),
+    ).fetchone()
+    active_revision_id = (
+        str(active_row["active_import_id"])
+        if active_row is not None and active_row["active_import_id"] is not None
+        else None
+    )
     latest = db.execute(
         """SELECT * FROM dataset_revisions WHERE site_id=:p0
            ORDER BY created_at DESC LIMIT 1""",
         (site_id,),
     ).fetchone()
-    historical = db.execute(
-        """SELECT COUNT(*) AS n, COUNT(DISTINCT tag_name) AS tags,
-                  MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
-           FROM historical_alarm_observations WHERE site_id=:p0 AND import_id=(
-               SELECT active_import_id FROM dataset_active WHERE site_id=:p0
-           )""",
-        (site_id,),
-    ).fetchone()
+    if active_revision_id is not None:
+        historical = db.execute(
+            """SELECT COUNT(*) AS n, COUNT(DISTINCT tag_name) AS tags,
+                      MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
+               FROM historical_alarm_observations
+               WHERE site_id=:p0 AND import_id=:p1""",
+            (site_id, active_revision_id),
+        ).fetchone()
+    else:
+        historical = {"n": 0, "tags": 0, "first_at": None, "last_at": None}
     operational = db.execute(
         """SELECT COUNT(*) AS n, MAX(occurred_at) AS last_at
            FROM alarm_events WHERE site_id=:p0""",
         (site_id,),
     ).fetchone()
+    last_at = historical["last_at"]
     return {
         "site_id": site_id,
         "historical": {
+            "active_revision_id": active_revision_id,
             "records": int(historical["n"] or 0),
             "unique_tags": int(historical["tags"] or 0),
             "coverage_start": str(historical["first_at"])
             if historical["first_at"]
             else None,
-            "coverage_end": str(historical["last_at"])
-            if historical["last_at"]
-            else None,
+            "coverage_end": str(last_at) if last_at else None,
+            "coverage_end_exclusive": _exclusive_upper_bound(last_at),
             "source": "HISTORICAL CASE DATA",
         },
         "operational": {

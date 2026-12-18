@@ -67,8 +67,18 @@ export default function HistoricalAlarmAnalyticsPage() {
   const [eventOffset, setEventOffset] = useState(0);
   const [eventSort, setEventSort] = useState("occurred_at");
   const [eventOrder, setEventOrder] = useState<"asc" | "desc">("asc");
-  const [retry, setRetry] = useState(0);
-  const [eventRetry, setEventRetry] = useState(0);
+  const [statusTick, setStatusTick] = useState(0);
+  const [overviewTick, setOverviewTick] = useState(0);
+  const [timelineTick, setTimelineTick] = useState(0);
+  const [hoursTick, setHoursTick] = useState(0);
+  const [tagsTick, setTagsTick] = useState(0);
+  const [floodsTick, setFloodsTick] = useState(0);
+  const [chatteringTick, setChatteringTick] = useState(0);
+  const [markovTick, setMarkovTick] = useState(0);
+  const [eventTick, setEventTick] = useState(0);
+  const [floodsOpen, setFloodsOpen] = useState(false);
+  const [chatteringOpen, setChatteringOpen] = useState(false);
+  const [markovOpen, setMarkovOpen] = useState(false);
 
   const loadStatus = useCallback(
     (signal: AbortSignal) =>
@@ -79,29 +89,49 @@ export default function HistoricalAlarmAnalyticsPage() {
     JSON.stringify(["dataset-status", siteId]),
     Boolean(siteId),
     loadStatus,
-    retry,
+    statusTick,
   );
+  const revisionId = statusRes.data?.historical.active_revision_id ?? null;
   const coverageEnd = statusRes.data?.historical.coverage_end ?? null;
-  const revisionId = statusRes.data?.latest_import?.import_id ?? null;
+  const coverageEndExclusive =
+    statusRes.data?.historical.coverage_end_exclusive ?? null;
+  const latestImportId = statusRes.data?.latest_import?.import_id ?? null;
+  const hasNewerImport =
+    Boolean(latestImportId) &&
+    Boolean(revisionId) &&
+    latestImportId !== revisionId;
 
   const presetNeedsCoverage = PRESETS[preset].days > 0;
   const coverageReady =
-    !presetNeedsCoverage || (!statusRes.pending && Boolean(coverageEnd));
+    !presetNeedsCoverage ||
+    (!statusRes.pending && Boolean(coverageEnd) && Boolean(coverageEndExclusive));
+  const revisionReady =
+    Boolean(siteId) && !statusRes.pending && Boolean(revisionId) && coverageReady;
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
+    if (revisionId) params.set("revision_id", revisionId);
     const days = PRESETS[preset].days;
-    if (days > 0 && coverageEnd) {
+    if (days > 0 && coverageEnd && coverageEndExclusive) {
       const end = coverageEnd.replace("T", " ");
       params.set("start", subtractDaysFromNaive(end, days));
-      params.set("end", coverageEnd);
+      params.set("end", coverageEndExclusive);
     }
     if (alarmGroup) params.set("alarm_group", alarmGroup);
     if (alarmType) params.set("alarm_type", alarmType);
     if (severity) params.set("severity", severity);
     if (tag.trim()) params.set("tag", tag.trim());
     return params.toString();
-  }, [preset, coverageEnd, alarmGroup, alarmType, severity, tag]);
+  }, [
+    revisionId,
+    preset,
+    coverageEnd,
+    coverageEndExclusive,
+    alarmGroup,
+    alarmType,
+    severity,
+    tag,
+  ]);
 
   const baseKey = JSON.stringify([siteId, revisionId, query]);
   const loadOverview = useCallback(
@@ -154,8 +184,12 @@ export default function HistoricalAlarmAnalyticsPage() {
   );
   const loadMarkov = useCallback(
     (signal: AbortSignal): Promise<HistoricalMarkov> =>
-      api.historicalMarkov(siteId, { signal, suppressGlobalError: true }),
-    [siteId],
+      api.historicalMarkov(
+        siteId,
+        { signal, suppressGlobalError: true },
+        revisionId,
+      ),
+    [siteId, revisionId],
   );
   const loadEvents = useCallback(
     (signal: AbortSignal): Promise<HistoricalEvents> =>
@@ -166,18 +200,23 @@ export default function HistoricalAlarmAnalyticsPage() {
     [query, eventOffset, eventSort, eventOrder, siteId],
   );
 
-  const overviewRes = useScopedResource(baseKey, Boolean(siteId) && coverageReady, loadOverview, retry);
-  const timelineRes = useScopedResource(baseKey, Boolean(siteId) && coverageReady, loadTimeline, retry);
-  const hoursRes = useScopedResource(baseKey, Boolean(siteId) && coverageReady, loadHours, retry);
-  const tagsRes = useScopedResource(JSON.stringify([baseKey, order]), Boolean(siteId) && coverageReady, loadTags, retry);
-  const floodsRes = useScopedResource(baseKey, Boolean(siteId) && coverageReady, loadFloods, retry);
-  const chatteringRes = useScopedResource(baseKey, Boolean(siteId) && coverageReady, loadChattering, retry);
-  const markovRes = useScopedResource(JSON.stringify([siteId, revisionId]), Boolean(siteId), loadMarkov, retry);
+  const overviewRes = useScopedResource(baseKey, revisionReady, loadOverview, overviewTick);
+  const timelineRes = useScopedResource(baseKey, revisionReady, loadTimeline, timelineTick);
+  const hoursRes = useScopedResource(baseKey, revisionReady, loadHours, hoursTick);
+  const tagsRes = useScopedResource(JSON.stringify([baseKey, order]), revisionReady, loadTags, tagsTick);
+  const floodsRes = useScopedResource(baseKey, revisionReady && floodsOpen, loadFloods, floodsTick);
+  const chatteringRes = useScopedResource(baseKey, revisionReady && chatteringOpen, loadChattering, chatteringTick);
+  const markovRes = useScopedResource(
+    JSON.stringify([siteId, revisionId]),
+    Boolean(siteId) && Boolean(revisionId) && markovOpen,
+    loadMarkov,
+    markovTick,
+  );
   const eventsRes = useScopedResource(
     JSON.stringify([baseKey, eventOffset, eventSort, eventOrder]),
-    Boolean(siteId) && coverageReady,
+    revisionReady,
     loadEvents,
-    retry + eventRetry,
+    eventTick,
   );
 
   const overview = overviewRes.data;
@@ -189,8 +228,20 @@ export default function HistoricalAlarmAnalyticsPage() {
   const markov = markovRes.data;
   const events = eventsRes.data;
   const loading = overviewRes.pending && !overview;
-  const error = overviewRes.error || "";
+  const error = overviewRes.error || statusRes.error || "";
   const eventError = eventsRes.error || "";
+  const setRetry = (fn: (n: number) => number) => {
+    setStatusTick(fn);
+    setOverviewTick(fn);
+    setTimelineTick(fn);
+    setHoursTick(fn);
+    setTagsTick(fn);
+    if (floodsOpen) setFloodsTick(fn);
+    if (chatteringOpen) setChatteringTick(fn);
+    if (markovOpen) setMarkovTick(fn);
+    setEventTick(fn);
+  };
+  const setEventRetry = setEventTick;
 
   const resetFilter = (apply: () => void) => {
     setEventOffset(0);
@@ -221,9 +272,22 @@ export default function HistoricalAlarmAnalyticsPage() {
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
             {overview
-              ? `HISTORICAL CASE DATA · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
+              ? `HISTORICAL CASE DATA · revision ${revisionId || "—"} · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
               : "Imported SAGD workbook records, separate from live alarms"}
           </p>
+          {hasNewerImport ? (
+            <p className="text-[11px] text-amber-300 mt-1">
+              A newer import ({latestImportId}) exists than the pinned active
+              revision ({revisionId}).{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setStatusTick((n) => n + 1)}
+              >
+                Refresh revision
+              </button>
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5">
@@ -423,15 +487,41 @@ export default function HistoricalAlarmAnalyticsPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <h2 className="text-sm font-semibold mb-3">Alarm floods (plant-wide)</h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-sm font-semibold">Alarm floods (plant-wide)</h2>
+            {!floodsOpen ? (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setFloodsOpen(true)}
+              >
+                Load floods
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setFloodsTick((n) => n + 1)}
+              >
+                Retry floods
+              </button>
+            )}
+          </div>
           <p className="text-xs text-[var(--text-secondary)]">
-            {floods?.rule.definition || "Flood rule unavailable"} The source
-            has no console ids, so this view is not per console.
+            {floods?.rule.definition ||
+              (floodsOpen
+                ? floodsRes.pending
+                  ? "Loading flood episodes…"
+                  : "Flood rule unavailable."
+                : "On-demand panel. Click Load floods to scan the pinned active revision.")}{" "}
+            The source has no console ids, so this view is not per console.
           </p>
           <div className="mt-3 text-2xl font-bold tabular-nums">
-            {floods?.records === 0
-              ? "No observations"
-              : `${floods?.episode_count ?? "—"} episodes`}
+            {!floodsOpen
+              ? "—"
+              : floods?.records === 0
+                ? "No observations"
+                : `${floods?.episode_count ?? "—"} episodes`}
           </div>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
             {floods?.time_in_flood_percent === null ||
@@ -503,12 +593,37 @@ export default function HistoricalAlarmAnalyticsPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <h2 className="text-sm font-semibold mb-1">
-            Repetition and recurrence proxies
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <h2 className="text-sm font-semibold">
+              Repetition and recurrence proxies
+            </h2>
+            {!chatteringOpen ? (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setChatteringOpen(true)}
+              >
+                Load repetition
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setChatteringTick((n) => n + 1)}
+              >
+                Retry repetition
+              </button>
+            )}
+          </div>
           <p className="text-[11px] text-[var(--text-secondary)] mb-3">
-            {chattering?.rule.case_definition} Neither is confirmed lifecycle
-            chattering; CHB labels have no linked event timestamps.
+            {chattering?.rule.case_definition ||
+              (chatteringOpen
+                ? chatteringRes.pending
+                  ? "Loading repetition proxies…"
+                  : "Case rule unavailable."
+                : "On-demand panel. Click Load repetition to analyze the pinned active revision.")}{" "}
+            Neither is confirmed lifecycle chattering; CHB labels have no linked
+            event timestamps.
           </p>
           {chatteringRes.error ? (
             <p role="alert" className="text-xs text-amber-300 mb-2">
@@ -664,12 +779,35 @@ export default function HistoricalAlarmAnalyticsPage() {
       </AnimatedCard>
 
       <AnimatedCard>
-        <h2 className="text-sm font-semibold mb-1">
-          Type-transition analysis (Markov)
-        </h2>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <h2 className="text-sm font-semibold">
+            Type-transition analysis (Markov)
+          </h2>
+          {!markovOpen ? (
+            <button
+              type="button"
+              className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+              onClick={() => setMarkovOpen(true)}
+            >
+              Load Markov
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+              onClick={() => setMarkovTick((n) => n + 1)}
+            >
+              Retry Markov
+            </button>
+          )}
+        </div>
         <p className="text-[11px] text-[var(--text-secondary)] mb-3">
           {markov?.meaning ||
-            "Workbook matrix is descriptive; operational predictions are disabled."}
+            (markovOpen
+              ? markovRes.pending
+                ? "Loading Markov matrix…"
+                : "Workbook matrix is descriptive; operational predictions are disabled."
+              : "On-demand panel pinned to the active revision; operational predictions are disabled.")}
         </p>
         {markovRes.error ? (
           <p role="alert" className="text-xs text-amber-300 mb-2">

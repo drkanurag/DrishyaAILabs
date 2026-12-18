@@ -133,10 +133,12 @@ export function csv(name: string, rows: object[]) {
 export type DatasetStatus = {
   site_id: string;
   historical: {
+    active_revision_id: string | null;
     records: number;
     unique_tags: number;
     coverage_start: string | null;
     coverage_end: string | null;
+    coverage_end_exclusive: string | null;
     source: string;
   };
   operational: {
@@ -466,9 +468,18 @@ export const api = {
       withSite(`/api/v1/historical/chattering?${query}`, siteId),
       opts,
     ),
-  historicalMarkov: (siteId?: string, opts?: RequestOptions) =>
+  historicalMarkov: (
+    siteId?: string,
+    opts?: RequestOptions,
+    revisionId?: string | null,
+  ) =>
     request<HistoricalMarkov>(
-      withSite("/api/v1/historical/markov", siteId),
+      withSite(
+        revisionId
+          ? `/api/v1/historical/markov?revision_id=${encodeURIComponent(revisionId)}`
+          : "/api/v1/historical/markov",
+        siteId,
+      ),
       opts,
     ),
   caseStudy: () => request<CaseStudy>("/api/v1/historical/case-study"),

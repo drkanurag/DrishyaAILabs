@@ -38,11 +38,30 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install pytest pytest-cov ruff==0.12.0 bandit pip-audit detect-secrets
+
+      - name: Scan for secrets
+        run: |
           detect-secrets scan --exclude-files "node_modules|[.]git/|[.]ipynb|[.]csv|[.]json|[.]joblib" > /tmp/secrets.json
-          python -c "import json; results=json.load(open('/tmp/secrets.json'))['results']; print(list(results)); assert not results"
+          python - <<'PY'
+          import json
+          results = json.load(open("/tmp/secrets.json"))["results"]
+          summary = {
+              path: [(f["type"], f["line_number"]) for f in findings]
+              for path, findings in results.items()
+          }
+          if summary:
+              print("Secret scan findings (values redacted):", summary)
+              raise SystemExit(1)
+          print("No secrets detected.")
+          PY
+
+      - name: Run Ruff format and lint
+        run: |
           ruff format --check backend database
           ruff check backend database --select F,E9
-          bandit -r backend -lll
+
+      - name: Run Bandit security scan
+        run: bandit -r backend -lll
 
       - name: Verify generated OpenAPI schema
         run: |

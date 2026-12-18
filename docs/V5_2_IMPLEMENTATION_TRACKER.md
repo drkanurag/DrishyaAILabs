@@ -128,3 +128,22 @@ approves and the service is available.
   - Ruff check on all modified Python files: **passed**.
   - Frontend: `npm run lint`, `npm run typecheck`, `npm test -- --run` (**13 passed across 4 files**, including new `scoped_overview.test.tsx`), `npm run build` (**24 routes**) → **all passed**.
   - Isolated Docker Compose (`drishya-rls-ci-test`, `DRISHYA_PORT=3100`): `tests/check_deployment_rls.py` passed; Playwright `npm run e2e` passed (**1 passed, 26.3s**).
+
+## Verification update — 2026-12-19 (PR #11 review fixes)
+
+- **Secret scan CI blocker (`detect-secrets`)**: Reproduced locally against `b574b41`; finding was `README.md` line 296 (`Basic Auth Credentials`, example test DSN). Replaced with `postgresql://<user>:<password>@127.0.0.1:55432/<database>`. Split `.github/workflows/ci.yml` `Install dependencies` into named steps (`Install dependencies`, `Scan for secrets` with redacted summary, `Run Ruff format and lint`, `Run Bandit security scan`). Local `detect-secrets scan` returned **0 findings** with `README.md` included.
+- **Historical revision pinning & exclusive preset upper bound**: `backend/services/sagd_import.py` `dataset_status()` returns `historical.active_revision_id` and `historical.coverage_end_exclusive` (`+1 µs`, space-separated) from the active dataset snapshot, keeping `latest_import` separate. `historical_analytics.markov()` and `GET /api/v1/historical/markov` accept `revision_id`. `frontend/src/app/historical/page.tsx` pins every panel, event page, Markov request, and CSV export to `active_revision_id`, waits for `revisionId`, uses `coverage_end_exclusive` for bounded presets, loads `floods`/`chattering`/`markov` lazily on demand, and provides per-panel Retry triggers.
+- **Regression tests & PG16 snapshot drill**:
+  - `tests/integration/test_pr11_revision_and_presets.py` → **2 passed** (active vs latest import, pointer swap pinning, single row, tied last rows, adjacent half-open ranges).
+  - Migration `0014` restored PostgreSQL 16 snapshot drill (`0013_alarm_identity_v2` → `pg_dump` → restore → `alembic upgrade head`): `pre_rls_forced=true`, `post_rls_forced=true`, both legacy `alarm_tags` rows preserved with JSON-tuple `canonical_alarm_id`.
+- **Full SAGD workbook benchmark** (`85,397` rows, import separate `72.59 s`):
+  - `overview`: `first=3149.4 ms`, `warm_median=1244.7 ms`, `warm_p95=2079.0 ms`
+  - `timeline_month`: `first=137.7 ms`, `warm_median=147.5 ms`, `warm_p95=205.8 ms`
+  - `timeline_hour`: `first=183.9 ms`, `warm_median=202.0 ms`, `warm_p95=209.9 ms`
+  - `tags_top10`: `first=540.1 ms`, `warm_median=459.1 ms`, `warm_p95=475.5 ms`
+  - `floods_bisect`: `first=540.6 ms`, `warm_median=475.8 ms`, `warm_p95=544.1 ms`
+  - `chattering`: `first=742.4 ms`, `warm_median=1064.9 ms`, `warm_p95=2782.3 ms`
+  - `markov`: `first=3.6 ms`, `warm_median=1.9 ms`, `warm_p95=2.0 ms`
+  - Lazy-loading `floods`, `chattering`, and `markov` avoids ~2.3 s of eager compute and cuts initial Historical analytics requests by 3.
+- **Frontend, OpenAPI & E2E**: `export_openapi.py`, `npm run api:types`, `eslint`, `tsc`, `vitest` (**13 passed**), `next build` (**24 routes**), Compose RLS check, and Playwright `npm run e2e` (**2 passed, 45.8s**: `operations.spec.mjs` + new `sse_isolation.spec.mjs` verifying SSE burst coalescing while `bad-actors` is blocked) → **all passed**.
+- **Remaining blockers**: Forecasting stays disabled pending independent validation meeting recall ≥90% and specificity ≥70%; plant integrations remain read-only; no automatic merge to `main`.
