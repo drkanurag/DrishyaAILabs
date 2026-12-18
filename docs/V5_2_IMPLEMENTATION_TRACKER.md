@@ -193,3 +193,21 @@ approves and the service is available.
   - Restored RLS & restricted runtime role (`drishya_app`): `rls_forced_tables=7/7`, `restricted_role_missing_ctx_rows=0`, `restricted_role_authorized_site_rows=1`, `restricted_role_cross_site_rows=0`.
   - Separate timings: `restore_ms=903.77`, `validate_ms=95.69`. Decrypted dump and disposable container cleaned up on exit.
 - **Remaining blockers**: No authorized production encrypted backup/key is available in this environment, so real production restore/RPO/RTO remain unverified; forecasting stays disabled pending independent recall (≥90%) and specificity (≥70%) validation; plant integrations remain read-only.
+
+## Final Verification — 2026-12-19 (Release candidate `efc33f2cab7975eae3f352e0c88649eb3471785c`)
+
+- **Candidate benchmark (`tests/benchmark_sagd_workload.py`, in-process `TestClient` on SQLite — NOT hosted latency or full process cold start)**:
+  - Host: Windows 11 (`Intel64 Family 6 Model 186 Stepping 2`, 20 cores, 15.7 GB RAM), Python 3.13.9, SQLite 3.51.0, workbook SHA-256 prefix `5db25e4f4b62` (`85,397` rows, `701` unique tags, no filters, `warmups=5`, `samples=20`, `failed_samples={}`, `active_revision_id_matches=true`).
+  - Separate intervals: `lifespan_start_ms=419.31` (after imports), `csrf_and_login_ms=72.45`, `import_seconds=32.75`.
+  - Endpoint timings (`first / warm_median / warm_p95`, 0 failures each):
+    - `operational_overview`: `30.44 / 18.06 / 21.94 ms`
+    - `datasets_status`: `119.86 / 34.44 / 40.86 ms`
+    - `historical_overview`: `1092.48 / 1136.94 / 1467.84 ms`
+    - `historical_floods`: `520.41 / 514.62 / 648.80 ms`
+    - `historical_events_p1`: `25.39 / 19.75 / 22.23 ms`
+  - Consistent with paired baseline `bd92428` and `8ea7181` (no regressions; differences within normal local variance).
+- **CI evidence for `efc33f2cab7975eae3f352e0c88649eb3471785c`**:
+  - `pull_request` run [`50389355838`](https://github.com/drkanurag/DrishyaAILabs/actions/runs/50389355838): **completed / success** (`lifecycle-postgres`, `frontend`, `deployment`, `backend-and-ml` all **success**)
+  - `push` run [`50389348318`](https://github.com/drkanurag/DrishyaAILabs/actions/runs/50389348318): **completed / success**
+- **Real backup / RPO / RTO blocker**: No authorized production encrypted backup artifact or decryption key exists in this environment. The `SYNTHETIC_ONLY` drill in `tests/drill_encrypted_restore.py` (`restore_ms=903.77`, `validate_ms=95.69`, `audit_rows_total=2`, `rls_forced_tables=7/7`) remains separate synthetic evidence; real production restore, RPO, and RTO remain **unmeasured**.
+- **Handback status**: No application code or test scripts modified; forecasting remains disabled; plant integrations remain read-only; PR #11 is ready for human review (not auto-merged).
