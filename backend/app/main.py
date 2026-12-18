@@ -15,8 +15,10 @@ from backend.api.routes import (
     alarms,
     assets,
     auth,
+    datasets,
     events,
     feedback,
+    historical,
     incidents,
     investigations,
     predictions,
@@ -31,6 +33,38 @@ stats = Counter()
 buckets = Counter()
 logger = logging.getLogger("uvicorn.error")
 redis = None
+UPLOAD_PATH = "/api/v1/datasets/imports"
+
+
+def _is_dataset_upload(request: Request) -> bool:
+    """A workbook is sent as a raw body, not as multipart form data."""
+    return (
+        request.url.path == UPLOAD_PATH
+        and request.method == "POST"
+        and request.headers.get("content-type", "").split(";")[0].strip()
+        == "application/octet-stream"
+    )
+
+
+async def _spool_upload(request: Request) -> str:
+    """Stream an upload to a private temporary file with its own size limit."""
+    import tempfile
+    from pathlib import Path
+
+    handle = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+    size = 0
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > settings.MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "Payload too large")
+            handle.write(chunk)
+    except Exception:
+        handle.close()
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+    handle.close()
+    return handle.name
 
 
 @asynccontextmanager
@@ -150,7 +184,7 @@ async def authorize(request):
             await _read_bounded_body(request)
         return
     sites = request.query_params.getlist("site_id")
-    if write:
+    if write and not _is_dataset_upload(request):
         raw_body = await _read_bounded_body(request)
         if request.headers.get("content-type", "").split(";")[0].strip() != "text/csv":
             try:
@@ -178,6 +212,9 @@ async def middleware(request: Request, call_next):
     rid = uuid.uuid4().hex
     try:
         await authorize(request)
+        if _is_dataset_upload(request):
+            request.state.upload_path = await _spool_upload(request)
+            request._body = b""
         response = await call_next(request)
     except HTTPException as e:
         response = JSONResponse(
@@ -201,6 +238,11 @@ async def middleware(request: Request, call_next):
         ctx_tok = getattr(request.state, "_site_ctx_token", None)
         if ctx_tok is not None:
             current_site.reset(ctx_tok)
+        upload_path = getattr(request.state, "upload_path", None)
+        if upload_path:
+            from pathlib import Path
+
+            Path(upload_path).unlink(missing_ok=True)
     elapsed = round((time.perf_counter() - started) * 1000, 2)
     if request.url.path.startswith("/api/v1/predictions/"):
         stats["prediction_ms_total"] += elapsed
@@ -322,5 +364,7 @@ for module in (
     reports,
     feedback,
     workspace,
+    historical,
+    datasets,
 ):
     app.include_router(module.router)

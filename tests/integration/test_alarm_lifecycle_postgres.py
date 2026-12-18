@@ -8,14 +8,18 @@ point it at a database that holds records you want to keep.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import secrets
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 
 from backend.app.config import settings
@@ -27,6 +31,12 @@ from backend.services.alarm_lifecycle import canonical_alarm_id, derive_instance
 URL = os.getenv("DRISHYA_TEST_POSTGRES_URL")
 PASSWORD = secrets.token_urlsafe(24)
 SITE = "sagd-demo-01"
+HISTORICAL_MIGRATION_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "alembic"
+    / "versions"
+    / "0012_sagd_historical_datasets.py"
+)
 
 pytestmark = pytest.mark.skipif(
     not URL,
@@ -308,7 +318,7 @@ def test_timestamps_and_constraints_match_a_fresh_install():
             )
 
 
-def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
+def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch, request):
     from sqlalchemy.engine import make_url
 
     parsed = make_url(URL)
@@ -316,6 +326,20 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
     runtime_role = "drishya_runtime_rls_test"
 
     admin_engine = database_engine(URL)
+
+    def cleanup_historical_test_rows():
+        with admin_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "DELETE FROM historical_alarm_observations WHERE import_id LIKE 'rls-%'"
+                )
+            )
+            conn.execute(
+                sa.text("DELETE FROM dataset_revisions WHERE import_id LIKE 'rls-%'")
+            )
+
+    request.addfinalizer(cleanup_historical_test_rows)
+
     with admin_engine.begin() as conn:
         exists = conn.execute(
             sa.text("SELECT 1 FROM pg_roles WHERE rolname = :r"),
@@ -360,6 +384,47 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
             ),
             {"eid": str(uuid.uuid4()), "ts": now_iso},
         )
+        occurred_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        for site_id in (SITE, "west-rls"):
+            import_id = f"rls-{site_id}"
+            conn.execute(
+                sa.text(
+                    """INSERT INTO dataset_revisions
+                       (site_id, import_id, dataset_name, dataset_version,
+                        source_filename, file_sha256, parser_version, status,
+                        imported_by, created_at)
+                       VALUES (:site, :import_id, 'RLS test', 'v1', 'test.xlsx',
+                               :digest, 'test', 'STAGING', 'admin', :created_at)
+                       ON CONFLICT (site_id, import_id) DO NOTHING"""
+                ),
+                {
+                    "site": site_id,
+                    "import_id": import_id,
+                    "digest": (site_id.encode().hex() * 32)[:64],
+                    "created_at": now_iso,
+                },
+            )
+            conn.execute(
+                sa.text(
+                    """INSERT INTO historical_alarm_observations
+                       (record_id, site_id, import_id, source_sheet, source_row_id,
+                        occurred_at, tag_name, severity, alarm_group, alarm_type,
+                        plant_area, is_evaporator, is_3k_series, source_order,
+                        row_hash, duplicate_fingerprint, original_values,
+                        normalized_values)
+                       VALUES (:record_id, :site, :import_id, 'RLS test', 1,
+                               :occurred_at, 'RLS-TAG', 3, 'Evap 1', 'Level',
+                               'Evap', TRUE, FALSE, 1, :digest, :digest, '{}', '{}')
+                       ON CONFLICT (site_id, record_id) DO NOTHING"""
+                ),
+                {
+                    "record_id": f"rls-record-{site_id}",
+                    "site": site_id,
+                    "import_id": import_id,
+                    "occurred_at": occurred_at,
+                    "digest": (site_id.encode().hex() * 32)[:64],
+                },
+            )
 
     runtime_url = parsed.set(
         username=runtime_role, password=runtime_pw
@@ -373,6 +438,12 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
         with get_conn() as db:
             assert (
                 db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"]
+                == 0
+            )
+            assert (
+                db.execute(
+                    "SELECT COUNT(*) AS n FROM historical_alarm_observations"
+                ).fetchone()["n"]
                 == 0
             )
         with pytest.raises(sa.exc.DBAPIError):
@@ -392,6 +463,15 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
     with get_conn(site_id="west-rls") as db:
         rows_b = db.execute("SELECT DISTINCT site_id FROM alarm_events").fetchall()
         assert {r["site_id"] for r in rows_b} == {"west-rls"}
+        history_b = db.execute(
+            "SELECT DISTINCT site_id FROM historical_alarm_observations"
+        ).fetchall()
+        assert {r["site_id"] for r in history_b} == {"west-rls"}
+    with get_conn(site_id=SITE) as db:
+        history_a = db.execute(
+            "SELECT DISTINCT site_id FROM historical_alarm_observations"
+        ).fetchall()
+        assert {r["site_id"] for r in history_a} == {SITE}
     with get_conn() as db:
         assert db.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0
 
@@ -405,6 +485,151 @@ def test_strict_rls_isolates_sites_and_denies_missing_context(monkeypatch):
         assert res.status_code == 200
         ev = client.get(f"/api/v1/events?site_id={SITE}&limit=5")
         assert ev.status_code == 200
+
+
+def test_completed_historical_observation_cannot_move_to_staging_revision():
+    engine = database_engine(URL)
+    with engine.connect() as conn:
+        transaction = conn.begin()
+        try:
+            now = datetime.now(timezone.utc)
+            completed_id = f"completed-{uuid.uuid4()}"
+            staging_id = f"staging-{uuid.uuid4()}"
+            for import_id in (completed_id, staging_id):
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO dataset_revisions
+                           (site_id, import_id, dataset_name, dataset_version,
+                            source_filename, file_sha256, parser_version, status,
+                            imported_by, created_at)
+                           VALUES (:site, :import_id, 'immutability test', :version,
+                                   'test.xlsx', :digest, 'test', 'STAGING',
+                                   'admin', :created_at)"""
+                    ),
+                    {
+                        "site": SITE,
+                        "import_id": import_id,
+                        "version": import_id,
+                        "digest": uuid.uuid4().hex * 2,
+                        "created_at": now,
+                    },
+                )
+            conn.execute(
+                sa.text(
+                    """INSERT INTO historical_alarm_observations
+                       (record_id, site_id, import_id, source_sheet, source_row_id,
+                        occurred_at, tag_name, severity, alarm_group, alarm_type,
+                        plant_area, is_evaporator, is_3k_series, source_order,
+                        row_hash, duplicate_fingerprint, original_values,
+                        normalized_values)
+                       VALUES (:record_id, :site, :import_id, 'test', 1, :occurred_at,
+                               'IMMUTABLE-TAG', 3, 'Evap 1', 'Level', 'Evap',
+                               TRUE, FALSE, 1, :digest, :digest, '{}', '{}')"""
+                ),
+                {
+                    "record_id": str(uuid.uuid4()),
+                    "site": SITE,
+                    "import_id": completed_id,
+                    "occurred_at": now.replace(tzinfo=None),
+                    "digest": uuid.uuid4().hex * 2,
+                },
+            )
+            conn.execute(
+                sa.text(
+                    """UPDATE dataset_revisions SET status='COMPLETED'
+                       WHERE site_id=:site AND import_id=:import_id"""
+                ),
+                {"site": SITE, "import_id": completed_id},
+            )
+
+            with pytest.raises(sa.exc.DBAPIError):
+                with conn.begin_nested():
+                    conn.execute(
+                        sa.text(
+                            """UPDATE historical_alarm_observations
+                               SET import_id=:new_import
+                               WHERE site_id=:site AND import_id=:old_import"""
+                        ),
+                        {
+                            "new_import": staging_id,
+                            "site": SITE,
+                            "old_import": completed_id,
+                        },
+                    )
+
+            current_import_id = conn.execute(
+                sa.text(
+                    """SELECT import_id FROM historical_alarm_observations
+                       WHERE site_id=:site"""
+                ),
+                {"site": SITE},
+            ).scalar_one()
+            assert current_import_id == completed_id
+        finally:
+            transaction.rollback()
+
+
+def test_historical_downgrade_guard_sees_rows_under_forced_rls():
+    spec = importlib.util.spec_from_file_location(
+        "sagd_historical_migration", HISTORICAL_MIGRATION_PATH
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = database_engine(URL)
+    migration_role = f"drishya_migration_guard_{uuid.uuid4().hex[:12]}"
+    with engine.connect() as conn:
+        transaction = conn.begin()
+        try:
+            conn.execute(sa.text(f"CREATE ROLE {migration_role} NOLOGIN NOBYPASSRLS"))
+            conn.execute(
+                sa.text("GRANT USAGE, CREATE ON SCHEMA public TO " + migration_role)
+            )
+            now = datetime.now(timezone.utc)
+            import_id = f"guard-{uuid.uuid4()}"
+            conn.execute(
+                sa.text(
+                    """INSERT INTO dataset_revisions
+                       (site_id, import_id, dataset_name, dataset_version,
+                        source_filename, file_sha256, parser_version, status,
+                        imported_by, created_at)
+                       VALUES (:site, :import_id, 'downgrade guard', :version,
+                               'test.xlsx', :digest, 'test', 'STAGING',
+                               'admin', :created_at)"""
+                ),
+                {
+                    "site": SITE,
+                    "import_id": import_id,
+                    "version": import_id,
+                    "digest": uuid.uuid4().hex * 2,
+                    "created_at": now,
+                },
+            )
+            for table in migration.SITE_TABLES:
+                conn.execute(sa.text(f"ALTER TABLE {table} OWNER TO {migration_role}"))
+            conn.execute(
+                sa.text(
+                    f"ALTER FUNCTION reject_sealed_dataset_write() OWNER TO {migration_role}"
+                )
+            )
+            conn.execute(sa.text(f"SET ROLE {migration_role}"))
+
+            with Operations.context(MigrationContext.configure(conn)):
+                with pytest.raises(
+                    RuntimeError, match="Refusing to drop imported dataset revisions"
+                ):
+                    migration.downgrade()
+
+            assert (
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM dataset_revisions")
+                ).scalar_one()
+                == 1
+            )
+        finally:
+            conn.execute(sa.text("RESET ROLE"))
+            transaction.rollback()
 
 
 def test_worker_handover_recovery_two_sites_with_restricted_role(monkeypatch):

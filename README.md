@@ -28,6 +28,7 @@ For an isolated walkthrough, **before step 2** choose a separate Compose project
 | Would fewer repeated messages change workload? | Run a historical what-if and send a proposal to Rationalization for independent review. |
 | What do we tell the next team? | Review the rolling Shift Report and save a Handover for another reviewer. |
 | What can the system predict? | Predictions shows observed repetition and experimental next-alarm estimates. Models exposes evaluation and limitations. |
+| How do we inspect the original SAGD case? | Historical Analytics, Case Study and Data Health keep workbook observations separate from live alarms. |
 | Who has access? | Settings provides password changes, role-specific diagnostics, audit history and site administration. |
 
 ## How data moves
@@ -36,6 +37,10 @@ For an isolated walkthrough, **before step 2** choose a separate Compose project
 flowchart TD
   A["Next.js and React"] --> B["FastAPI session and site checks"]
   C["Authorized JSON or CSV client"] --> B
+  W["Authorized XLSX workbook"] --> J["Site-scoped leased import job"]
+  J --> H["Immutable historical dataset revision"]
+  H --> I["Historical analytics and audit"]
+  I --> A
   B --> D["Pydantic validation and deduplication"]
   D --> E["PostgreSQL events, replay and audit"]
   D --> F["Quarantine"]
@@ -46,7 +51,7 @@ flowchart TD
   B --> I["Redis rate limits"]
 ```
 
-SQLAlchemy Core and Alembic manage the application schema. SQLite supports local development. Timestamps are normalized to UTC. Analytics distinguish activations from acknowledgement and clear events. Copilot searches authorized records and returns excerpts. An optional HTTPS provider can select from those records only.
+SQLAlchemy Core and Alembic manage the application schema. SQLite supports local development. Operational timestamps are normalized to UTC; historical workbook timestamps remain timezone-naive until the source timezone is confirmed. Analytics distinguish activations from acknowledgement and clear events. Copilot searches authorized records and returns excerpts. An optional HTTPS provider can select from those records only.
 
 The separate pandas and scikit-learn research pipeline uses chronological features, validation thresholds and holdout comparisons. Its synthetic label comes from a random count. An observed burst means at least **three activations of the same tag in 30 minutes**. These targets are different. [Read the model card](docs/ML_MODEL_CARD.md) before interpreting the results.
 
@@ -62,4 +67,5 @@ Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.
 - [API and ingestion](docs/API.md) and [field definitions](docs/DATA_DICTIONARY.md)
 - [Access controls and remaining risks](docs/SECURITY.md)
 - [Deployment](docs/DEPLOYMENT.md) and [model evaluation](docs/ML_MODEL_CARD.md)
+- [Historical alarm data](docs/HISTORICAL_DATA.md), asynchronous import workflow, row explorer and validation limits
 - [Roadmap](docs/PRODUCT_ROADMAP.md), [change log](docs/CHANGELOG.md) and [changed files](docs/FILES.md)

@@ -192,7 +192,7 @@ class AlarmInstance(Base):
     )
 
     instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    canonical_alarm_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    canonical_alarm_id: Mapped[str] = mapped_column(Text, nullable=False)
     site_id: Mapped[str] = mapped_column(
         ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
     )

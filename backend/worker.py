@@ -12,6 +12,7 @@ from backend.api.routes import workspace
 from backend.app.config import settings
 from backend.core.database import get_conn
 from backend.services.notifications import dispatch_outbox_batch
+from backend.services.dataset_jobs import process_next
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_KEY = "drishya:worker:sweep:v1"
@@ -156,12 +157,36 @@ def sweep_notifications(worker_id: str | None = None) -> dict[str, int]:
     return {"failed_sites": 0}
 
 
+def sweep_dataset_imports(worker_id: str | None = None) -> dict[str, int]:
+    wid = worker_id or f"worker-{os.getpid()}"
+    failed_sites = 0
+    processed = 0
+    for site_id in assigned_sites():
+        try:
+            processed += int(process_next(site_id, wid))
+        except Exception:
+            failed_sites += 1
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "worker_site_job_failed",
+                        "job": "dataset_imports",
+                        "site_id": site_id,
+                    }
+                )
+            )
+    if failed_sites:
+        raise RuntimeError(f"dataset imports failed on {failed_sites} site(s)")
+    return {"failed_sites": 0, "jobs_processed": processed}
+
+
 def run_sweep() -> None:
     _mark_sweep("running")
     failed = False
     for name, fn in (
         ("reports", sweep_reports),
         ("notifications", sweep_notifications),
+        ("dataset_imports", sweep_dataset_imports),
     ):
         try:
             fn()

@@ -119,7 +119,341 @@ export function csv(name: string, rows: object[]) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+export type DatasetStatus = {
+  site_id: string;
+  historical: {
+    records: number;
+    unique_tags: number;
+    coverage_start: string | null;
+    coverage_end: string | null;
+    source: string;
+  };
+  operational: {
+    events: number;
+    latest_event_at: string | null;
+    source: string;
+  };
+  latest_import: {
+    import_id: string;
+    dataset_version: string;
+    status: string;
+    imported_rows: number;
+    coverage_start: string | null;
+    coverage_end: string | null;
+    completed_at: string | null;
+  } | null;
+};
+
+export type HistoricalOverview = {
+  range: { first_at: string | null; last_at: string | null; timezone: string };
+  totals: {
+    records: number;
+    unique_tags: number;
+    alarm_groups: number;
+    three_k_series: number;
+    evaporator_records: number;
+    miscellaneous_records: number;
+  };
+  severity: { severity: number; count: number }[];
+  alarm_types: { alarm_type: string; count: number }[];
+  plant_area: { plant_area: string; count: number }[];
+  note: string;
+};
+
+export type HistoricalTimeline = {
+  bucket: string;
+  points: { bucket: string | number; count: number }[];
+  shift_totals?: { shift: string; count: number }[];
+  range: { first_at: string | null; last_at: string | null };
+};
+
+export type HistoricalTags = {
+  tags: {
+    tag_name: string;
+    alarm_group: string;
+    alarm_type: string;
+    count: number;
+    first_at: string;
+    last_at: string;
+  }[];
+  groups: { alarm_group: string; count: number }[];
+  tag_count: number;
+};
+
+export type HistoricalEvents = {
+  total: number;
+  limit: number;
+  offset: number;
+  sort_by: string;
+  order: string;
+  items: {
+    record_id: string;
+    revision_id: string;
+    source_sheet: string;
+    source_row_id: number;
+    occurred_at: string;
+    tag_name: string;
+    severity: number;
+    alarm_group: string;
+    alarm_type: string;
+    duplicate_fingerprint: string;
+    original_values: Record<string, unknown>;
+    normalized_values: Record<string, unknown>;
+  }[];
+};
+
+export type HistoricalFloods = {
+  rule: {
+    window_minutes: number;
+    threshold: number;
+    definition: string;
+    scope: string;
+  };
+  episodes: {
+    started_at: string;
+    ended_at: string;
+    duration_seconds: number;
+    ongoing: boolean;
+    alarm_records: number;
+    peak_rolling_alarm_count: number;
+    severity_distribution: Record<string, number>;
+    affected_tags: string[];
+    repeated_record_count: number;
+  }[];
+  episode_count: number;
+  monthly: { month: string; floods: number }[];
+  time_in_flood_seconds: number;
+  monitored_time_seconds: number | null;
+  time_in_flood_percent: number | null;
+  status: string;
+  records: number;
+  note: string;
+};
+
+export type HistoricalChattering = {
+  rule: {
+    min_repeats: number;
+    window_minutes: number;
+    definition: string;
+    case_definition: string;
+    recurrence_definition: string;
+  };
+  tags: {
+    tag_name: string;
+    alarm_group: string;
+    alarm_type: string;
+    raw_record_count: number;
+    distinct_pattern_count: number;
+    repeated_record_count: number;
+    peak_60_second_count: number;
+    case_chattering_proxy: boolean;
+    peak_30_minute_count: number;
+    recurring_30_minute: boolean;
+  }[];
+  identity_count: number;
+  case_proxy_count: number;
+  recurring_30_minute_count: number;
+  confirmed_lifecycle_chattering: { available: boolean; reason: string };
+  retrospective_chb: {
+    available: boolean;
+    reason?: string;
+    status?: string;
+    counts?: { sheet: string; label: number; count: number }[];
+  };
+  note: string;
+};
+
+export type HistoricalMarkov = {
+  available: boolean;
+  reason?: string;
+  types?: string[];
+  counts?: Record<string, Record<string, number>>;
+  probabilities?: Record<string, Record<string, number>>;
+  most_likely_next?: Record<string, string>;
+  chronological_training_counts?: Record<string, Record<string, number>>;
+  chronological_training_probabilities?: Record<string, Record<string, number>>;
+  chronological_evaluation?: {
+    status: string;
+    split_method?: string;
+    split_at?: string | null;
+    training_transitions?: number;
+    holdout_transitions?: number;
+    scored_holdout_transitions?: number;
+    prediction_coverage?: number | null;
+    top1_accuracy?: number | null;
+    majority_baseline_accuracy?: number | null;
+    release_eligible?: boolean;
+    operational_predictions_enabled?: boolean;
+    limitations?: string[];
+  };
+  operational_predictions_enabled?: boolean;
+  meaning?: string;
+  dataset_version?: string;
+};
+
+export type CaseStudy = {
+  available: boolean;
+  date: string;
+  reason?: string;
+  revision_id?: string;
+  day_records?: number;
+  day_unique_tag_names?: number;
+  first_shift_records?: number;
+  first_shift_unique_tag_names?: number;
+  hourly_06_to_14?: { hour: string; records: number }[];
+  narrative_reported_unique_alarms?: number;
+  narrative_source?: string;
+  narrative_discrepancy?: {
+    status: string;
+    actual_workbook_tag_names: number;
+    narrative_reported_unique_alarms: number;
+  };
+  coverage_warning?: string;
+  source: string;
+};
+
+export type ImportResult = {
+  status: string;
+  import_id?: string;
+  imported_rows?: number;
+  stored_rows?: number;
+  rejected_rows?: number;
+  duplicate_rows?: number;
+  coverage_start?: string;
+  coverage_end?: string;
+  file_sha256?: string;
+  message?: string;
+  sheets?: { training_rows: number; test_rows: number; historical_rows: number };
+  unique_tags?: number;
+  severity_counts?: Record<string, number>;
+  alarm_type_counts?: Record<string, number>;
+  preview?: {
+    source_order: number;
+    occurred_at: string;
+    tag_name: string;
+    severity: number;
+    alarm_group: string;
+    alarm_type: string;
+  }[];
+};
+
+export type DatasetImportJob = {
+  job_id: string;
+  status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED";
+  mode?: "dry_run" | "apply";
+  progress?: number;
+  result?: ImportResult;
+  last_error?: string | null;
+};
+
+export type HistoricalDataQuality = {
+  available: boolean;
+  status?: string;
+  reason?: string;
+  revision?: {
+    import_id: string;
+    dataset_version: string;
+    status: string;
+    source_rows: number;
+    imported_rows: number;
+    rejected_rows: number;
+    duplicate_rows: number;
+    coverage_start: string | null;
+    coverage_end: string | null;
+    source_metadata: Record<string, unknown>;
+    quality_report: {
+      audit?: Record<string, unknown>;
+      chronological_markov?: Record<string, unknown>;
+      [key: string]: unknown;
+    };
+  };
+  limitations?: string[];
+  import_errors?: {
+    error_id: string;
+    error_code: string;
+    safe_message: string;
+    created_at: string;
+  }[];
+};
+
 export const api = {
+  datasetStatus: () => request<DatasetStatus>("/api/v1/datasets/status"),
+  datasetImports: (limit = 20) =>
+    request<{
+      items: Array<Record<string, unknown>>;
+      jobs: Array<Record<string, unknown>>;
+    }>(
+      `/api/v1/datasets/imports?limit=${limit}`,
+    ),
+  datasetImportJob: (jobId: string) =>
+    request<DatasetImportJob>(
+      `/api/v1/datasets/imports/${encodeURIComponent(jobId)}`,
+    ),
+  historicalDataQuality: () =>
+    request<HistoricalDataQuality>("/api/v1/historical/data-quality"),
+  historicalOverview: (query = "") =>
+    request<HistoricalOverview>(`/api/v1/historical/overview?${query}`),
+  historicalTimeline: (query = "", bucket = "month") =>
+    request<HistoricalTimeline>(
+      `/api/v1/historical/timeline?bucket=${bucket}&${query}`,
+    ),
+  historicalTags: (query = "", limit = 10, order = "desc") =>
+    request<HistoricalTags>(
+      `/api/v1/historical/tags?limit=${limit}&order=${order}&${query}`,
+    ),
+  historicalEvents: (
+    query = "",
+    limit = 50,
+    offset = 0,
+    sortBy = "occurred_at",
+    order = "asc",
+  ) =>
+    request<HistoricalEvents>(
+      `/api/v1/historical/events?limit=${limit}&offset=${offset}&sort_by=${sortBy}&order=${order}&${query}`,
+    ),
+  historicalFloods: (query = "") =>
+    request<HistoricalFloods>(`/api/v1/historical/floods?${query}`),
+  historicalChattering: (query = "") =>
+    request<HistoricalChattering>(`/api/v1/historical/chattering?${query}`),
+  historicalMarkov: () =>
+    request<HistoricalMarkov>("/api/v1/historical/markov"),
+  caseStudy: () => request<CaseStudy>("/api/v1/historical/case-study"),
+  uploadDataset: async (
+    file: File,
+    mode: "dry_run" | "apply",
+    version: string,
+    replace = false,
+  ): Promise<DatasetImportJob> => {
+    const headers = new Headers({ "Content-Type": "application/octet-stream" });
+    const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
+    if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
+    const qs = new URLSearchParams({
+      mode,
+      version,
+      replace: String(replace),
+    });
+    try {
+      const res = await fetch(scoped(`/api/v1/datasets/imports?${qs}`), {
+        method: "POST",
+        body: file,
+        headers,
+        credentials: "include",
+        cache: "no-store",
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok)
+        throw new ApiError(
+          typeof body?.detail === "string"
+            ? body.detail
+            : "Import failed (" + res.status + ")",
+          res.status,
+        );
+      return body as DatasetImportJob;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError("Upload failed", 0);
+    }
+  },
   getOverview: (siteId = site, hours = 24, signal?: AbortSignal) =>
     request<import("@/types/plant").OverviewMetrics>(
       `/api/v1/metrics/overview?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,

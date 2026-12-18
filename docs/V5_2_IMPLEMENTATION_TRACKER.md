@@ -27,7 +27,7 @@ PostgreSQL database or the running Compose stack.
 
 | ID | Requirement | Status |
 |---|---|---|
-| P1-001 | Canonical identity correctness | NOT_STARTED (identity is still the `|`-separated string) |
+| P1-001 | Canonical identity correctness | VERIFIED | Migration `0013_alarm_identity_v2` rekeys lifecycle records as compact JSON tuples; delimiter values and NULL markers remain distinct. PostgreSQL 16 upgrade/downgrade tests and SQLite identity regressions pass; downgrade restores legacy-safe IDs and refuses ambiguous values. |
 | P1-002 | Canonical alarm metadata | NOT_STARTED |
 | P1-003 | Correct unresolved alarm calculations | VERIFIED | operator dashboard (`frontend/src/app/page.tsx`) now renders only unresolved unacknowledged alarms from the new `overview.unresolved_unack` field, sourced from `backend/services/analytics.py:255` (`unresolved_alarms`) and returned directly by `get_overview_metrics` without the old latest-8 events fetch. `tests/integration/test_platform.py::test_state_carries_between_shifts` confirms the unresolved alarm survives an 8-hour window, rejects duplicate acknowledgement, and disappears on clear.
 | P1-004 | Correct activation and recurrence counts | NOT_STARTED |
@@ -41,11 +41,28 @@ calibration, immutable versions, verified monitoring) are NOT_STARTED in this
 session. The earlier retraining result stays `NO_ACCEPTABLE_THRESHOLD`; no model
 was overwritten.
 
-## Phase 4 — Infrastructure and security
+## ## Phase 4 — Infrastructure and security
 
-P1-012 to P1-015 (RLS, restricted roles, durable workers, backup restoration) are
-NOT_STARTED. P1-016 branch protection and P1-017 branch deletion remain BLOCKED:
-no `gh` client or administration token in this environment.
+- **P1-012 RLS:** VERIFIED for the seven new historical dataset tables. Migration
+  `0012_sagd_historical_datasets` enables and forces site policies; a PostgreSQL
+  16 test confirms missing-context denial, cross-site isolation of historical
+  observations, and protection against moving records out of sealed revisions.
+  The migration downgrade also fails safely when data exists under forced RLS.
+  This does not substitute for production authorization review.
+- **P1-013 restricted roles:** VERIFIED in the disposable PostgreSQL suite.
+  Compose separates `DATABASE_URL` from `MIGRATION_DATABASE_URL`, creates a
+  `NOBYPASSRLS` runtime role, and tests site isolation and worker access under
+  that role. Production credential rotation and owner review remain required.
+- **P1-014 durable workers:** PARTIAL. Historical import jobs and notification
+  delivery use persisted leases and worker sweeps. Handover jobs remain
+  in-process, and large-scale multi-worker failure/restart behavior is not
+  validated.
+- **P1-015 backup restore:** SMOKE-TESTED on PostgreSQL 16 with a disposable
+  synthetic revision and observation; `pg_dump`/`pg_restore` preserved both.
+  A production-sized restore rehearsal remains blocked without an authorized
+  production backup and target database.
+- **P1-016/P1-017:** branch protection and branch deletion remain BLOCKED because
+  no GitHub admin CLI or authorization is available.
 
 ## Phase 5 — Product completion
 
@@ -69,3 +86,18 @@ approves and the service is available.
   table yet.
 - Ambiguous late clearances are counted and left unmatched; they are not yet
   queued for human review.
+
+## Verification update — 2026-12-18
+
+- Python: `python -m pytest -q --tb=short` with the authorized workbook →
+  **107 passed, 14 skipped**.
+- PostgreSQL 16: `tests/integration/test_alarm_lifecycle_postgres.py` →
+  **14 passed**, including historical RLS isolation, sealed-revision update
+  rejection and the forced-RLS downgrade guard.
+- The same PostgreSQL suite verifies restricted-runtime role isolation and
+  worker behavior on the disposable database.
+- PostgreSQL backup/restore smoke test preserved one synthetic historical
+  revision and its observation in a separate restored database.
+- Frontend: tests (**9 passed**), typecheck, lint and production build passed.
+- The PostgreSQL run caught and fixed an Alembic revision identifier longer
+  than its 32-character version column.

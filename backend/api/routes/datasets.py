@@ -1,0 +1,110 @@
+"""Dataset status and the administrator workbook import."""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+
+from backend.app.config import settings
+from backend.core.database import get_conn, record_audit
+from backend.core.security import get_current_actor, permission
+from backend.services.dataset_jobs import enqueue, job_history, job_status
+from backend.services.sagd_import import dataset_status, import_history
+
+router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
+
+REQUIRED_ARCHIVE_FILES = {
+    "[Content_Types].xml",
+    "xl/workbook.xml",
+}
+MAX_UNCOMPRESSED = 400 * 1024 * 1024
+
+
+@router.get("/status")
+def status(actor=Depends(get_current_actor)):
+    with get_conn() as db:
+        data = dataset_status(db, actor["site_id"])
+    return data
+
+
+@router.get("/imports")
+def imports(
+    actor=Depends(get_current_actor),
+    limit: int = Query(20, ge=1, le=100),
+):
+    with get_conn() as db:
+        return {
+            "items": import_history(db, actor["site_id"], limit),
+            "jobs": job_history(db, actor["site_id"], limit),
+        }
+
+
+@router.get("/imports/{job_id}")
+def import_job(job_id: str, actor=Depends(get_current_actor)):
+    with get_conn() as db:
+        job = job_status(db, actor["site_id"], job_id)
+    if job is None:
+        raise HTTPException(404, "Import job not found")
+    return job
+
+
+def _check_archive(path: str) -> None:
+    """Reject a file that is not a small, valid XLSX archive."""
+    if not zipfile.is_zipfile(path):
+        raise HTTPException(422, "The file is not a valid XLSX workbook")
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if not REQUIRED_ARCHIVE_FILES <= names or not any(
+                name.startswith("xl/worksheets/") and name.endswith(".xml")
+                for name in names
+            ):
+                raise HTTPException(422, "The workbook is missing required XLSX parts")
+            if sum(info.file_size for info in archive.infolist()) > MAX_UNCOMPRESSED:
+                raise HTTPException(413, "The workbook expands beyond the limit")
+            if archive.testzip() is not None:
+                raise HTTPException(422, "The workbook archive is corrupted")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(422, "The file is not a valid XLSX workbook") from exc
+
+
+@router.post("/imports", status_code=202)
+async def upload(
+    request: Request,
+    mode: str = Query("dry_run", pattern="^(dry_run|apply)$"),
+    version: str = Query("v1", max_length=64),
+    replace: bool = Query(False),
+    actor=Depends(permission("write:all")),
+):
+    path = getattr(request.state, "upload_path", None)
+    if not path or not Path(path).is_file():
+        raise HTTPException(400, "Upload an XLSX workbook as the request body")
+    try:
+        if Path(path).stat().st_size > settings.MAX_UPLOAD_BYTES:
+            raise HTTPException(413, "Payload too large")
+        _check_archive(path)
+        payload = Path(path).read_bytes()
+        with get_conn(site_id=actor["site_id"]) as db:
+            job = enqueue(
+                db,
+                site_id=actor["site_id"],
+                user_id=actor["user_id"],
+                mode=mode,
+                version=version,
+                replace_existing=replace,
+                payload=payload,
+            )
+            record_audit(
+                db,
+                actor["username"],
+                actor["role"],
+                "QUEUE_SAGD_DATASET_IMPORT",
+                "dataset",
+                job["job_id"],
+                {"mode": mode, "version": version},
+            )
+    finally:
+        Path(path).unlink(missing_ok=True)
+    return job

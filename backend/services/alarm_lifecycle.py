@@ -17,12 +17,10 @@ V5.2 corrective work:
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any
-
-SEPARATOR = "|"
-
 
 def as_utc(value) -> datetime:
     """Parse a stored or incoming timestamp as a timezone-aware UTC datetime."""
@@ -46,16 +44,11 @@ def canonical_alarm_id(
     A tag name reused on another asset or console is a different canonical
     alarm.
     """
-    parts = (
-        site_id,
-        asset_id or "-",
-        console_id or "-",
-        tag_name,
-        alarm_type or "-",
+    return json.dumps(
+        [site_id, asset_id, console_id, tag_name, alarm_type],
+        ensure_ascii=False,
+        separators=(",", ":"),
     )
-    if any(SEPARATOR in str(part) for part in parts):
-        raise ValueError("Canonical identity fields must not contain '|'")
-    return SEPARATOR.join(str(part) for part in parts)
 
 
 def _event_identity(event: Any) -> str:

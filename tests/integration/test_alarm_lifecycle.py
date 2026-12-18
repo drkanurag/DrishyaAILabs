@@ -81,8 +81,12 @@ def test_canonical_identity_separates_assets_and_sites():
     assert base != canonical_alarm_id(SITE, "A-2", "C", "T", "Pressure")
     assert base != canonical_alarm_id("other", "A-1", "C", "T", "Pressure")
     assert base == canonical_alarm_id(SITE, "A-1", "C", "T", "Pressure")
-    with pytest.raises(ValueError):
-        canonical_alarm_id(SITE, "A|1", "C", "T", "Pressure")
+    assert canonical_alarm_id(SITE, None, "C", "T", "Pressure") != canonical_alarm_id(
+        SITE, "-", "C", "T", "Pressure"
+    )
+    assert canonical_alarm_id(SITE, "A|B", "C", "T", "Pressure") != canonical_alarm_id(
+        SITE, "A", "B|C", "T", "Pressure"
+    )
 
 
 def test_activation_clearance_and_acknowledgement(client):
@@ -241,18 +245,37 @@ def test_overview_separates_reused_tags_and_excludes_acknowledged(client):
     assert second in ids
 
 
-def test_ambiguous_identity_is_quarantined(client):
+def test_delimiter_values_do_not_collide_in_alarm_identity(client):
     assert login(client, "admin").is_success
-    response = client.post(
-        "/api/v1/events",
-        json={
+    base = {
             "site_id": SITE,
-            "source_event_id": "invalid-identity",
-            "tag_name": "T|1",
+            "tag_name": "T",
             "alarm_type": "Pressure",
             "state": "ACTIVE",
             "occurred_at": _stamp(1),
-        },
+        }
+    first = client.post(
+        "/api/v1/events",
+        json={**base, "source_event_id": "identity-one", "asset_id": "A|B", "console_id": "C"},
     )
-    assert response.status_code == 422
-    assert response.json()["detail"]["status"] == "QUARANTINED"
+    second = client.post(
+        "/api/v1/events",
+        json={**base, "source_event_id": "identity-two", "asset_id": "A", "console_id": "B|C"},
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    with get_conn() as db:
+        identities = db.execute(
+            """SELECT canonical_alarm_id FROM alarm_instances
+               WHERE site_id=:p0 AND instance_id IN (
+                   SELECT instance_id FROM alarm_instance_events
+                   WHERE event_id IN (:p1, :p2)
+               )""",
+            (
+                SITE,
+                first.json()["event"]["event_id"],
+                second.json()["event"]["event_id"],
+            ),
+        ).fetchall()
+    assert len(identities) == 2
+    assert identities[0]["canonical_alarm_id"] != identities[1]["canonical_alarm_id"]
