@@ -104,6 +104,12 @@ approves and the service is available.
 
 ## Verification update — 2026-12-18 (P1-002, P1-004, P1-005, SAGD workbook)
 
-- Full Python suite (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine` + `DRISHYA_SAGD_DATASET_PATH=C:\Users\anura\Downloads\IM009B-XLS-ENG (6).xlsx`): `python -m pytest -q --tb=short` → **128 passed** (0 failed, 0 skipped, 0 `SAWarning`s), including `0014_canonical_alarm_metadata` SQLite + PostgreSQL 16 upgrade/downgrade and schema-parity tests, null-sensitive `repeat_count` (`NULL` vs `""`), and `notify()` `dedup_key` transition tests.
+- Full Python suite (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine` + `DRISHYA_SAGD_DATASET_PATH` pointing to the authorized workbook): `python -m pytest -q --tb=short` → **128 passed** (0 failed, 0 skipped, 0 `SAWarning`s), including `0014_canonical_alarm_metadata` SQLite + PostgreSQL 16 upgrade/downgrade and schema-parity tests, null-sensitive `repeat_count` (`NULL` vs `""`), and `notify()` `dedup_key` transition tests.
 - Focused migration/edge-case/PostgreSQL suite: `python -m pytest -v tests/integration/test_outbox_and_lifecycle_edge_cases.py tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_migration_compatibility.py` → **34 passed**.
 - Frontend: `npm run lint`, `npm run typecheck`, `npm test -- --run` (**9 passed**), and `npm run build` (**24 routes**) passed.
+
+## Verification update — 2026-12-18 (E2E, frozen migration, security docs, deprecation warnings)
+
+- Full Python suite (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine` + `DRISHYA_SAGD_DATASET_PATH` + `-W "error:The default datetime adapter is deprecated:DeprecationWarning"`): `python -W "error:The default datetime adapter is deprecated:DeprecationWarning" -m pytest -q --tb=short` → **128 passed** (0 failed, 0 skipped, 0 SQLite `datetime` adapter `DeprecationWarning`s), including `alembic/versions/0001_initial_sqlalchemy_schema.py` frozen to `database.schema_v1.metadata.create_all`.
+- Frontend: `npm audit --audit-level=high` (**0 vulnerabilities**), `npm run lint`, `npm run typecheck`, `npm test -- --run` (**9 passed**), and `npm run build` (**24 routes**) passed; `python scripts/export_openapi.py` matched `frontend/openapi.json` with 0 diff; `pip check` reported no broken requirements.
+- Isolated Docker Compose (`drishya-rls-ci-test`, `DRISHYA_ENV=SIMULATION`, `DRISHYA_SEED_DEMO=1`): `tests/check_deployment_rls.py` passed and Playwright `npm run e2e` (`frontend/e2e/operations.spec.mjs` with `layout()` helper and `DRISHYA_E2E_SCREEN_DIR`) passed (**1 passed**, 46.8s).

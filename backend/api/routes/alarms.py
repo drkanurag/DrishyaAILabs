@@ -177,7 +177,7 @@ def acknowledge_alarm(
             )
         changed = conn.execute(
             "UPDATE alarm_instances SET acknowledged_at = :p0, acknowledged_by = :p1 WHERE instance_id = :p2 AND site_id = :p3 AND cleared_at IS NULL AND acknowledged_at IS NULL",
-            (now, actor["username"], activation["instance_id"], site),
+            (now_iso, actor["username"], activation["instance_id"], site),
         )
         if not changed.rowcount:
             raise HTTPException(

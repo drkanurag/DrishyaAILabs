@@ -697,7 +697,7 @@ def import_workbook(
             json.dumps(summary, ensure_ascii=False, allow_nan=False, default=str),
             actor,
             active_import_id,
-            _now(),
+            _now().isoformat(),
         ),
     )
     if not rows:
@@ -730,9 +730,9 @@ def import_workbook(
             stored,
             rejected,
             repeated,
-            bundle.viz_df["Date Timestamp"].min().to_pydatetime(),
-            bundle.viz_df["Date Timestamp"].max().to_pydatetime(),
-            _now(),
+            bundle.viz_df["Date Timestamp"].min().to_pydatetime().isoformat(),
+            bundle.viz_df["Date Timestamp"].max().to_pydatetime().isoformat(),
+            _now().isoformat(),
             site_id,
             import_id,
         ),

@@ -57,7 +57,7 @@ def enqueue(
             active["active_import_id"] if active else None,
             payload,
             int(now.timestamp()),
-            now,
+            now.isoformat(),
         ),
     )
     return {
@@ -129,7 +129,7 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
         (
             claim,
             now + LEASE_SECONDS,
-            datetime.now(timezone.utc),
+            datetime.now(timezone.utc).isoformat(),
             site_id,
             row["job_id"],
             row["attempts"],
@@ -166,7 +166,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 params = (
                     percent,
                     int(updated_at.timestamp()) + LEASE_SECONDS,
-                    updated_at,
+                    updated_at.isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
@@ -213,7 +213,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
                     json.dumps(
                         summary, ensure_ascii=False, allow_nan=False, default=str
                     ),
-                    datetime.now(timezone.utc),
+                    datetime.now(timezone.utc).isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
@@ -264,7 +264,7 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                 int(now.timestamp()) + min(60 * job["attempts"], 300),
                 safe_message,
                 json.dumps(history),
-                now,
+                now.isoformat(),
                 site_id,
                 job["job_id"],
                 job["claim"],
@@ -282,6 +282,6 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                     job["job_id"],
                     "WORKBOOK_IMPORT_FAILED",
                     safe_message,
-                    now,
+                    now.isoformat(),
                 ),
             )
