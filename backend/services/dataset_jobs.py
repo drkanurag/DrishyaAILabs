@@ -203,12 +203,14 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 check_active_revision=job["mode"] == "apply",
                 progress_callback=update_progress,
             )
-        with get_conn(site_id=site_id) as db:
+            # Commit revision publication and job completion atomically behind
+            # the active claim fence so a crash between them cannot leave an
+            # orphaned published revision with a retryable job.
             result = db.execute(
                 """UPDATE dataset_import_jobs
                    SET status='COMPLETED', progress=100, payload=NULL, claim=NULL,
                        lease_until=NULL, result=:p0, last_error=NULL, updated_at=:p1
-                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4""",
+                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4 AND status='RUNNING'""",
                 (
                     json.dumps(
                         summary, ensure_ascii=False, allow_nan=False, default=str

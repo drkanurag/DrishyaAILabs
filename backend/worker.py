@@ -48,20 +48,45 @@ def _mark_sweep(state: str, *, stats: dict[str, object] | None = None) -> None:
             logger.warning("worker_heartbeat_write_unavailable")
 
 
+def _read_redis_heartbeat() -> dict[str, object] | None:
+    if not settings.REDIS_URL:
+        return None
+    try:
+        from redis import Redis
+
+        with Redis.from_url(
+            settings.REDIS_URL, socket_timeout=2, socket_connect_timeout=2
+        ) as client:
+            raw = client.get(HEARTBEAT_KEY)
+            if raw:
+                data = json.loads(raw)
+                if isinstance(data, dict) and "timestamp" in data:
+                    return data
+    except Exception:
+        logger.warning("worker_heartbeat_read_unavailable")
+    return None
+
+
 def _collect_queue_stats() -> dict[str, object]:
     oldest_pending: str | None = None
     dead_letters = 0
-    for site_id in assigned_sites():
+    queue_depth = 0
+    readable_sites = 0
+    sites = assigned_sites()
+    for site_id in sites:
         try:
             with get_conn(site_id=site_id) as db:
                 row = db.execute(
-                    """SELECT MIN(next_attempt_at) AS oldest,
+                    """SELECT MIN(CASE WHEN status='PENDING' THEN next_attempt_at END) AS oldest,
+                              SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) AS pending_count,
                               SUM(CASE WHEN status='DEAD_LETTER' THEN 1 ELSE 0 END) AS dl
                        FROM notification_outbox
                        WHERE site_id = :p0 AND status IN ('PENDING', 'DEAD_LETTER')""",
                     (site_id,),
                 ).fetchone()
+                readable_sites += 1
                 if row:
+                    queue_depth += int(row["pending_count"] or 0)
                     dead_letters += int(row["dl"] or 0)
                     if row["oldest"] is not None:
                         val = (
@@ -73,31 +98,58 @@ def _collect_queue_stats() -> dict[str, object]:
                             oldest_pending = val
         except Exception:
             continue
+    stats_available = readable_sites > 0 or len(sites) == 0
+    oldest_due_age_seconds: int | None = None
+    if oldest_pending is not None:
+        try:
+            parsed = datetime.fromisoformat(oldest_pending.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            oldest_due_age_seconds = max(
+                0, int((datetime.now(timezone.utc) - parsed).total_seconds())
+            )
+        except ValueError:
+            oldest_due_age_seconds = None
     return {
-        "oldest_pending_work_utc": oldest_pending,
-        "dead_letters": dead_letters,
+        "stats_available": stats_available,
+        "queue_depth": queue_depth if stats_available else None,
+        "oldest_pending_work_utc": oldest_pending if stats_available else None,
+        "oldest_due_age_seconds": oldest_due_age_seconds if stats_available else None,
+        "dead_letters": dead_letters if stats_available else None,
         "lease_losses": _lease_losses_total,
     }
 
 
 def heartbeat_status() -> dict[str, object]:
-    if _heartbeat is None:
+    remote = _read_redis_heartbeat()
+    hb = _heartbeat
+    if remote is not None and (
+        hb is None or int(remote.get("timestamp", 0)) >= int(hb.get("timestamp", 0))
+    ):
+        hb = remote
+    if hb is None:
         return {
             "state": "unknown",
             "last_progress_utc": None,
             "last_successful_sweep_utc": None,
+            "stats_available": False,
+            "queue_depth": None,
             "oldest_pending_work_utc": None,
-            "dead_letters": 0,
+            "oldest_due_age_seconds": None,
+            "dead_letters": None,
             "lease_losses": _lease_losses_total,
         }
-    ts = int(_heartbeat["timestamp"])  # type: ignore[arg-type]
+    ts = int(hb["timestamp"])  # type: ignore[arg-type]
     return {
-        "state": "stale_progress" if time.time() - ts > 90 else _heartbeat["state"],
+        "state": "stale_progress" if time.time() - ts > 90 else hb["state"],
         "last_progress_utc": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
-        "last_successful_sweep_utc": _heartbeat.get("last_successful_sweep_utc"),
-        "oldest_pending_work_utc": _heartbeat.get("oldest_pending_work_utc"),
-        "dead_letters": _heartbeat.get("dead_letters", 0),
-        "lease_losses": _lease_losses_total,
+        "last_successful_sweep_utc": hb.get("last_successful_sweep_utc"),
+        "stats_available": hb.get("stats_available", True),
+        "queue_depth": hb.get("queue_depth"),
+        "oldest_pending_work_utc": hb.get("oldest_pending_work_utc"),
+        "oldest_due_age_seconds": hb.get("oldest_due_age_seconds"),
+        "dead_letters": hb.get("dead_letters", 0),
+        "lease_losses": max(_lease_losses_total, int(hb.get("lease_losses", 0) or 0)),
     }
 
 

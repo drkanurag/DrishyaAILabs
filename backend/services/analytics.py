@@ -210,8 +210,35 @@ def compute_chattering_tags(
     return sorted(chattering, key=lambda x: x["peak_30m_repeats"], reverse=True)
 
 
-_SEVERITY_ORDER_SQL = """
-CASE UPPER(COALESCE(ai.effective_priority, ae.priority, 'MEDIUM'))
+_KNOWN_PRIORITIES = {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+
+
+def normalize_priority(value: Any) -> str:
+    if value is None or pd.isna(value):
+        return "UNKNOWN"
+    s = str(value).strip().upper()
+    return s if s in _KNOWN_PRIORITIES else "UNKNOWN"
+
+
+def _as_utc_dt(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+_NORM_PRIORITY_SQL = (
+    "UPPER(TRIM(COALESCE(NULLIF(TRIM(ai.effective_priority), ''), "
+    "NULLIF(TRIM(ae.priority), ''), 'UNKNOWN')))"
+)
+
+_SEVERITY_ORDER_SQL = f"""
+CASE {_NORM_PRIORITY_SQL}
     WHEN 'CRITICAL' THEN 0
     WHEN 'HIGH' THEN 1
     WHEN 'MEDIUM' THEN 2
@@ -221,70 +248,119 @@ END ASC, ai.activated_at DESC, ai.instance_id DESC
 """
 
 
-def unresolved_alarms(site):
-    """Return open activation instances ordered deterministically by severity then recency."""
-    with get_conn() as conn:
-        return [
-            {
-                key: value.isoformat() if isinstance(value, datetime) else value
-                for key, value in row.items()
-            }
-            for row in conn.execute(
-                f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
-                          ai.tag_name,
-                          COALESCE(ai.effective_priority, ae.priority, 'MEDIUM') AS priority,
-                          ae.message, ae.state,
-                          ae.occurred_at, ae.provenance, ai.acknowledged_at
-                   FROM alarm_instances ai
-                   JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
-                                       AND ae.site_id=ai.site_id
-                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL
-                   ORDER BY {_SEVERITY_ORDER_SQL}""",
-                (site,),
-            )
-        ]
+def _format_active_row(row: Any, as_of_dt: datetime) -> dict[str, Any]:
+    out = {
+        key: value.isoformat() if isinstance(value, datetime) else value
+        for key, value in row.items()
+    }
+    out["priority"] = normalize_priority(out.get("priority"))
+    ack_dt = _as_utc_dt(out.get("acknowledged_at"))
+    if ack_dt is None or ack_dt > as_of_dt:
+        out["acknowledged_at"] = None
+    return out
+
+
+def unresolved_alarms(
+    site: str,
+    *,
+    as_of: datetime | None = None,
+    conn: Any = None,
+) -> list[dict[str, Any]]:
+    """Return active activation instances at ``as_of`` ordered by severity, time, ID."""
+    as_of_dt = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    as_of_iso = as_of_dt.isoformat()
+
+    def _query(db: Any) -> list[dict[str, Any]]:
+        rows = db.execute(
+            f"""SELECT ai.instance_id, ae.event_id, ai.activation_event_id,
+                       ai.asset_id, ai.console_id, ai.tag_name,
+                       {_NORM_PRIORITY_SQL} AS priority,
+                       ae.message, ae.state,
+                       ae.occurred_at, ae.provenance,
+                       ai.activated_at, ai.cleared_at, ai.acknowledged_at
+                FROM alarm_instances ai
+                JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                                    AND ae.site_id=ai.site_id
+                WHERE ai.site_id=:p0
+                  AND ai.activated_at <= :p1
+                  AND (ai.cleared_at IS NULL OR ai.cleared_at > :p1)
+                ORDER BY {_SEVERITY_ORDER_SQL}""",
+            (site, as_of_iso),
+        )
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            act_dt = _as_utc_dt(row.get("activated_at"))
+            clr_dt = _as_utc_dt(row.get("cleared_at"))
+            if act_dt is not None and act_dt > as_of_dt:
+                continue
+            if clr_dt is not None and clr_dt <= as_of_dt:
+                continue
+            items.append(_format_active_row(row, as_of_dt))
+        return items
+
+    if conn is not None:
+        return _query(conn)
+    with get_conn() as db:
+        return _query(db)
 
 
 def unresolved_unacknowledged_queue(
-    site: str, limit: int = 50, offset: int = 0
+    site: str,
+    limit: int = 50,
+    offset: int = 0,
+    *,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     """Return paginated unacknowledged open activations with server-side total and severity ordering."""
+    as_of_dt = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    as_of_iso = as_of_dt.isoformat()
     with get_conn() as conn:
         total = int(
             conn.execute(
                 """SELECT COUNT(*) AS n
                    FROM alarm_instances ai
-                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.acknowledged_at IS NULL""",
-                (site,),
+                   WHERE ai.site_id=:p0
+                     AND ai.activated_at <= :p1
+                     AND (ai.cleared_at IS NULL OR ai.cleared_at > :p1)
+                     AND (ai.acknowledged_at IS NULL OR ai.acknowledged_at > :p1)""",
+                (site, as_of_iso),
             ).fetchone()["n"]
         )
-        items = [
-            {
-                key: value.isoformat() if isinstance(value, datetime) else value
-                for key, value in row.items()
-            }
-            for row in conn.execute(
-                f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
-                          ai.tag_name,
-                          COALESCE(ai.effective_priority, ae.priority, 'MEDIUM') AS priority,
-                          ae.message, ae.state,
-                          ae.occurred_at, ae.provenance, ai.acknowledged_at
-                   FROM alarm_instances ai
-                   JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
-                                       AND ae.site_id=ai.site_id
-                   WHERE ai.site_id=:p0 AND ai.cleared_at IS NULL AND ai.acknowledged_at IS NULL
-                   ORDER BY {_SEVERITY_ORDER_SQL}
-                   LIMIT :p1 OFFSET :p2""",
-                (site, limit, offset),
-            )
-        ]
+        rows = conn.execute(
+            f"""SELECT ai.instance_id, ae.event_id, ai.asset_id, ai.console_id,
+                       ai.tag_name,
+                       {_NORM_PRIORITY_SQL} AS priority,
+                       ae.message, ae.state,
+                       ae.occurred_at, ae.provenance, ai.acknowledged_at
+                FROM alarm_instances ai
+                JOIN alarm_events ae ON ae.event_id=ai.activation_event_id
+                                    AND ae.site_id=ai.site_id
+                WHERE ai.site_id=:p0
+                  AND ai.activated_at <= :p1
+                  AND (ai.cleared_at IS NULL OR ai.cleared_at > :p1)
+                  AND (ai.acknowledged_at IS NULL OR ai.acknowledged_at > :p1)
+                ORDER BY {_SEVERITY_ORDER_SQL}
+                LIMIT :p2 OFFSET :p3""",
+            (site, as_of_iso, limit, offset),
+        ).fetchall()
+        items = [_format_active_row(row, as_of_dt) for row in rows]
     return {"total": total, "limit": limit, "offset": offset, "items": items}
 
 
 def get_overview_metrics(
-    site_id: str, hours: int = 24, *, events=None, floods=None
+    site_id: str,
+    hours: int = 24,
+    *,
+    events=None,
+    floods=None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
-    df = events if events is not None else _load_events_df(site_id, hours=hours)
+    as_of_dt = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    df = (
+        events
+        if events is not None
+        else _load_events_df(site_id, hours=hours, end=as_of_dt)
+    )
     with get_conn() as conn:
         open_incidents = conn.execute(
             "SELECT COUNT(*) AS n FROM incidents WHERE site_id = :p0 AND status != 'CLOSED'",
@@ -299,22 +375,36 @@ def get_overview_metrics(
             "SELECT COUNT(*) AS n FROM alarm_events WHERE site_id=:p0 AND occurred_at>=:p1 AND occurred_at<:p2 AND state='ACTIVE'",
             (
                 site_id,
-                (datetime.now(timezone.utc) - timedelta(hours=hours * 2)).isoformat(),
-                (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(),
+                (as_of_dt - timedelta(hours=hours * 2)).isoformat(),
+                (as_of_dt - timedelta(hours=hours)).isoformat(),
             ),
         ).fetchone()["n"]
-    active = unresolved_alarms(site_id)
+        active = unresolved_alarms(site_id, as_of=as_of_dt, conn=conn)
+        critical = {
+            r["asset_id"]
+            for r in conn.execute(
+                "SELECT asset_id FROM assets WHERE site_id=:p0 AND criticality IN ('HIGH','CRITICAL')",
+                (site_id,),
+            )
+        }
     active_df = pd.DataFrame(active, columns=["asset_id", "priority"])
     if df.empty:
         df = pd.DataFrame(columns=["console_id", "state", "priority", "tag_name"])
         df["occurred_at_dt"] = pd.Series(dtype="datetime64[ns, UTC]")
     df = activations(df)
     active_count = int(len(active_df))
+    unack_items = [r for r in active if r["acknowledged_at"] is None]
+    unack_count = int(len(unack_items))
 
     floods = floods if floods is not None else site_floods(df, site_id)
     chattering = compute_chattering_tags(df, min_repeats_30m=2)
 
-    prio_counts = Counter(df["priority"].fillna("MEDIUM").str.upper())
+    norm_df_prio = (
+        df["priority"].map(normalize_priority)
+        if not df.empty and "priority" in df.columns
+        else pd.Series(dtype=str)
+    )
+    prio_counts = Counter(norm_df_prio)
     total_ev = max(len(df), 1)
     prio_dist = {
         k: {"count": int(v), "pct": round((v / total_ev) * 100.0, 1)}
@@ -325,7 +415,7 @@ def get_overview_metrics(
     df["hour_bucket"] = df["occurred_at_dt"].dt.floor("h")
     timeline = []
     for hour, grp in df.groupby("hour_bucket", sort=True):
-        p_grp = grp["priority"].fillna("MEDIUM").str.upper().value_counts().to_dict()
+        p_grp = grp["priority"].map(normalize_priority).value_counts().to_dict()
         timeline.append(
             {
                 "time": hour.isoformat(),
@@ -351,17 +441,12 @@ def get_overview_metrics(
             }
         )
 
-    high_active = int(
-        (active_df["priority"].fillna("").str.upper().isin(["HIGH", "CRITICAL"])).sum()
+    active_norm = (
+        active_df["priority"].map(normalize_priority)
+        if not active_df.empty
+        else pd.Series(dtype=str)
     )
-    with get_conn() as db:
-        critical = {
-            r["asset_id"]
-            for r in db.execute(
-                "SELECT asset_id FROM assets WHERE site_id=:p0 AND criticality IN ('HIGH','CRITICAL')",
-                (site_id,),
-            )
-        }
+    high_active = int(active_norm.isin(["HIGH", "CRITICAL"]).sum())
     factors = dict(
         high_active=high_active,
         peak_excess=sum(1 + f["peak_10m_rate"] - f["entry"] for f in floods),
@@ -386,12 +471,11 @@ def get_overview_metrics(
     return {
         "site_id": site_id,
         "environment": env,
-        "last_updated": datetime.now(timezone.utc).isoformat(),
+        "last_updated": as_of_dt.isoformat(),
         "kpis": {
             "active_alarms": active_count,
-            "critical_alarms": int(
-                (active_df.priority.fillna("").str.upper() == "CRITICAL").sum()
-            ),
+            "critical_alarms": int((active_norm == "CRITICAL").sum()),
+            "unacknowledged_alarms": unack_count,
             "flood_windows": int(len(floods)),
             "chattering_tags": int(len(chattering)),
             "open_incidents": int(open_incidents),
@@ -408,10 +492,8 @@ def get_overview_metrics(
         if len(df) or active or open_incidents
         else "No observations",
         "is_simulation": env == "SIMULATION",
-        "unresolved_unack_total": sum(
-            1 for r in active if r["acknowledged_at"] is None
-        ),
-        "unresolved_unack": [r for r in active if r["acknowledged_at"] is None][:50],
+        "unresolved_unack_total": unack_count,
+        "unresolved_unack": unack_items[:50],
     }
 
 
@@ -660,9 +742,10 @@ def simulate_what_if(
 def build_shift_report(
     site_id: str, shift_name: str = "Day Shift (06:00-14:00)", hours: int = 8
 ) -> dict[str, Any]:
-    df = _load_events_df(site_id, hours=hours)
+    now = datetime.now(timezone.utc)
+    df = _load_events_df(site_id, hours=hours, end=now)
     floods = site_floods(df, site_id)
-    overview = get_overview_metrics(site_id, hours, events=df, floods=floods)
+    overview = get_overview_metrics(site_id, hours, events=df, floods=floods, as_of=now)
     bad_actors = get_bad_actors(site_id, hours, events=df, floods=floods)[:5]
 
     with get_conn() as conn:
@@ -681,18 +764,17 @@ def build_shift_report(
             ).fetchall()
         ]
 
-    unresolved = unresolved_alarms(site_id)
+    unresolved = unresolved_alarms(site_id, as_of=now)
     major_events = []
     if not df.empty:
         major_events = (
-            df[df["priority"].fillna("").str.upper().isin(["HIGH", "CRITICAL"])][
+            df[df["priority"].map(normalize_priority).isin(["HIGH", "CRITICAL"])][
                 ["tag_name", "asset_id", "state", "priority", "message", "occurred_at"]
             ]
             .tail(15)
             .to_dict(orient="records")
         )
 
-    now = datetime.now(timezone.utc)
     return {
         "site_id": site_id,
         "shift_name": shift_name,
@@ -707,7 +789,9 @@ def build_shift_report(
         "review_actions": [
             {
                 "task": "Review unresolved critical alarms with the outgoing operator",
-                "count": sum(r["priority"] == "CRITICAL" for r in unresolved),
+                "count": sum(
+                    normalize_priority(r["priority"]) == "CRITICAL" for r in unresolved
+                ),
             },
             {
                 "task": "Review active flood episodes by console",

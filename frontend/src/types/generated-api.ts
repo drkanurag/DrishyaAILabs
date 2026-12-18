@@ -1579,6 +1579,11 @@ export interface components {
             flood_windows: number;
             /** Open Incidents */
             open_incidents: number;
+            /**
+             * Unacknowledged Alarms
+             * @default 0
+             */
+            unacknowledged_alarms: number;
         };
         /** OverviewResponse */
         OverviewResponse: {

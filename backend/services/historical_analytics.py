@@ -10,6 +10,7 @@ repetition proxy, and floods are plant-wide.
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -410,17 +411,16 @@ def floods(
         end=end,
     )
     episodes = []
+    lo = 0
     for episode_start, episode_end in clipped:
         source_episode = next(
             item
             for item in intervals
             if item["started_at"] <= episode_start < item["ended_at"]
         )
-        contributing = [
-            row
-            for row, timestamp in zip(rows, times)
-            if episode_start <= timestamp < episode_end
-        ]
+        lo = bisect_left(times, episode_start, lo=lo)
+        hi = bisect_left(times, episode_end, lo=lo)
+        contributing = rows[lo:hi]
         severity_counts: dict[str, int] = {}
         for row in contributing:
             severity = str(int(row["severity"]))

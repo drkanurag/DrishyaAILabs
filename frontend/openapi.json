@@ -1119,6 +1119,12 @@
             "minimum": 0.0,
             "title": "Open Incidents",
             "type": "integer"
+          },
+          "unacknowledged_alarms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unacknowledged Alarms",
+            "type": "integer"
           }
         },
         "required": [

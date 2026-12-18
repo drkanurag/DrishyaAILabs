@@ -1,12 +1,13 @@
 "use client";
 
 import { Database, Upload } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useSession } from "@/components/layout/SessionGate";
+import { useScopedResource } from "@/lib/useScopedResource";
 import {
   api,
   ApiError,
-  role,
   type DatasetImportJob,
   type DatasetStatus,
   type HistoricalDataQuality,
@@ -18,41 +19,62 @@ function formatNumber(value: number | null | undefined) {
 }
 
 export default function DataHealthPage() {
-  const [status, setStatus] = useState<DatasetStatus | null>(null);
-  const [quality, setQuality] = useState<HistoricalDataQuality | null>(null);
-  const [imports, setImports] = useState<Array<Record<string, unknown>>>([]);
-  const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
-  const [error, setError] = useState("");
+  const { siteId, role } = useSession();
+  const [refreshTick, setRefreshTick] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [version, setVersion] = useState("v1");
   const [replace, setReplace] = useState(false);
   const [preview, setPreview] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const pollRef = useRef<AbortController | null>(null);
+
+  const loadStatus = useCallback(
+    (signal: AbortSignal): Promise<DatasetStatus> =>
+      api.datasetStatus(siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+  const loadImports = useCallback(
+    (signal: AbortSignal) =>
+      api.datasetImports(20, siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+  const loadQuality = useCallback(
+    (signal: AbortSignal): Promise<HistoricalDataQuality> =>
+      api.historicalDataQuality(siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+
+  const scopeKey = JSON.stringify([siteId]);
+  const statusRes = useScopedResource(scopeKey, Boolean(siteId), loadStatus, refreshTick);
+  const importsRes = useScopedResource(scopeKey, Boolean(siteId), loadImports, refreshTick);
+  const qualityRes = useScopedResource(scopeKey, Boolean(siteId), loadQuality, refreshTick);
+
+  const status = statusRes.data;
+  const quality = qualityRes.data;
+  const imports = importsRes.data?.items ?? [];
+  const jobs = importsRes.data?.jobs ?? [];
+  const error = statusRes.error || importsRes.error || qualityRes.error || "";
 
   const load = useCallback(() => {
-    setError("");
-    Promise.all([
-      api.datasetStatus(),
-      api.datasetImports(),
-      api.historicalDataQuality(),
-    ])
-      .then(([s, h, q]) => {
-        setStatus(s);
-        setImports(h.items);
-        setJobs(h.jobs);
-        setQuality(q);
-      })
-      .catch((err: ApiError) => setError(err.message || "Status unavailable"));
+    setRefreshTick((n) => n + 1);
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    return () => {
+      pollRef.current?.abort();
+      pollRef.current = null;
+    };
+  }, [siteId]);
 
   const run = async (mode: "dry_run" | "apply") => {
     if (!file) {
       setMessage("Choose an XLSX workbook first.");
       return;
     }
+    pollRef.current?.abort();
+    const controller = new AbortController();
+    pollRef.current = controller;
     setBusy(mode);
     setMessage("");
     try {
@@ -62,15 +84,32 @@ export default function DataHealthPage() {
         version,
         replace,
       );
+      if (controller.signal.aborted) return;
       setMessage(`Queued import ${job.job_id}.`);
       for (let elapsed = 0; elapsed < 300000; elapsed += 1500) {
+        if (controller.signal.aborted) return;
         if (job.status === "COMPLETED" || job.status === "FAILED") break;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        job = await api.datasetImportJob(job.job_id);
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 1500);
+          controller.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (controller.signal.aborted) return;
+        job = await api.datasetImportJob(job.job_id, siteId, {
+          signal: controller.signal,
+          suppressGlobalError: true,
+        });
         setMessage(
           `${job.status === "RUNNING" ? "Processing" : "Waiting"} · ${job.progress ?? 0}%`,
         );
       }
+      if (controller.signal.aborted) return;
       if (job.status === "FAILED")
         throw new ApiError(job.last_error || "Workbook import failed", 422);
       if (job.status !== "COMPLETED" || !job.result) {
@@ -97,9 +136,17 @@ export default function DataHealthPage() {
       }
       load();
     } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : "Upload failed");
+      if (
+        !controller.signal.aborted &&
+        !(err instanceof DOMException && err.name === "AbortError")
+      ) {
+        setMessage(err instanceof ApiError ? err.message : "Upload failed");
+      }
     } finally {
-      setBusy("");
+      if (pollRef.current === controller) {
+        pollRef.current = null;
+        setBusy("");
+      }
     }
   };
 

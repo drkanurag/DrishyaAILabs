@@ -99,6 +99,9 @@ function Shell({
     { kind: string; label: string; key_value: string }[]
   >([]);
   const [cmdQuery, setCmdQuery] = useState("");
+  const [cmdLoading, setCmdLoading] = useState(false);
+  const [cmdError, setCmdError] = useState("");
+  const [cmdRetry, setCmdRetry] = useState(0);
   const [error, setError] = useState("");
   const [stream, setStream] = useState("Connecting");
   const [retry, setRetry] = useState(0);
@@ -147,22 +150,44 @@ function Shell({
 
   useEffect(() => {
     setResults([]);
-    if (!cmdOpen || cmdQuery.trim().length < 2) return;
+    setCmdError("");
+    const q = cmdQuery.trim();
+    if (!cmdOpen || q.length < 2) {
+      setCmdLoading(false);
+      return;
+    }
+    const controller = new AbortController();
     let valid = true;
+    setCmdLoading(true);
     const timer = setTimeout(() => {
       request<{ items: typeof results }>(
-        "/api/v1/search?q=" + encodeURIComponent(cmdQuery.trim()),
+        `/api/v1/search?q=${encodeURIComponent(q)}&site_id=${encodeURIComponent(user.site_id)}`,
+        { signal: controller.signal, suppressGlobalError: true },
       )
         .then((r) => {
-          if (valid) setResults(r.items);
+          if (valid) {
+            setResults(r.items);
+            setCmdError("");
+          }
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          if (valid && !controller.signal.aborted) {
+            setResults([]);
+            setCmdError(
+              err instanceof Error ? err.message : "Search failed",
+            );
+          }
+        })
+        .finally(() => {
+          if (valid && !controller.signal.aborted) setCmdLoading(false);
+        });
     }, 250);
     return () => {
       valid = false;
       clearTimeout(timer);
+      controller.abort();
     };
-  }, [cmdQuery, cmdOpen]);
+  }, [cmdQuery, cmdOpen, cmdRetry, user.site_id]);
   const filteredNav = NAV_ITEMS.filter((item) =>
     item.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
@@ -437,6 +462,35 @@ function Shell({
                 </button>
               </div>
               <div className="max-h-72 overflow-y-auto p-2 space-y-1">
+                {cmdQuery.trim().length >= 2 && cmdLoading ? (
+                  <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    Searching plant records…
+                  </p>
+                ) : null}
+                {cmdQuery.trim().length >= 2 && !cmdLoading && cmdError ? (
+                  <div
+                    role="alert"
+                    className="px-3 py-2 text-xs text-[#F05D70] flex items-center justify-between gap-2"
+                  >
+                    <span>Search failed: {cmdError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCmdRetry((n) => n + 1)}
+                      className="px-2 py-1 rounded border border-[var(--border)] text-[var(--text-primary)]"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : null}
+                {cmdQuery.trim().length >= 2 &&
+                !cmdLoading &&
+                !cmdError &&
+                results.length === 0 &&
+                filteredNav.length === 0 ? (
+                  <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
+                    No results found for “{cmdQuery.trim()}”.
+                  </p>
+                ) : null}
                 {results.map((r) => (
                   <button
                     key={r.kind + r.key_value}
