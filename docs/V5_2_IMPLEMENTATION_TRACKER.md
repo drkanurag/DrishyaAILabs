@@ -147,3 +147,25 @@ approves and the service is available.
   - Lazy-loading `floods`, `chattering`, and `markov` avoids ~2.3 s of eager compute and cuts initial Historical analytics requests by 3.
 - **Frontend, OpenAPI & E2E**: `export_openapi.py`, `npm run api:types`, `eslint`, `tsc`, `vitest` (**13 passed**), `next build` (**24 routes**), Compose RLS check, and Playwright `npm run e2e` (**2 passed, 45.8s**: `operations.spec.mjs` + new `sse_isolation.spec.mjs` verifying SSE burst coalescing while `bad-actors` is blocked) → **all passed**.
 - **Remaining blockers**: Forecasting stays disabled pending independent validation meeting recall ≥90% and specificity ≥70%; plant integrations remain read-only; no automatic merge to `main`.
+
+## Verification update — 2026-12-19 (Benchmark, synthetic backup drill, revision notice, single in-flight overview)
+
+- **Authorized full SAGD HTTP benchmark** (`tests/benchmark_sagd_workload.py`, commit `bd92428`, Windows 11, 20-core Intel, Python 3.13.9, SQLite 3.51.0, SHA-256 prefix `5db25e4f4b62`, `85,397` rows, `701` unique tags, `warmups=2`, `samples=7`, HTTP 200 & shape verified, `failures={}`):
+  - Startup (separate): `491.19 ms`; workbook import (separate): `31.95 s`
+  - `operational_overview`: `first=43.19 ms`, `warm_median=16.40 ms`, `warm_p95=20.97 ms`
+  - `datasets_status`: `first=78.86 ms`, `warm_median=36.05 ms`, `warm_p95=38.62 ms`
+  - `historical_overview`: `first=983.88 ms`, `warm_median=1150.16 ms`, `warm_p95=1311.45 ms`
+  - `historical_floods`: `first=535.01 ms`, `warm_median=520.97 ms`, `warm_p95=687.61 ms`
+  - `historical_events_p1`: `first=24.28 ms`, `warm_median=21.14 ms`, `warm_p95=23.47 ms`
+  - Initial browser Historical requests (6): `datasets/status`, `historical/overview`, `timeline?bucket=month`, `timeline?bucket=hour`, `tags?limit=10`, `events?limit=50&offset=0`. Lazy on-demand (3): `floods`, `chattering`, `markov`.
+- **Synthetic encrypted backup-and-restore drill (`SYNTHETIC_ONLY` — does NOT prove production RPO/RTO)**:
+  - Isolated PostgreSQL 16 (`pg_dump` → AES-256-GCM encrypted → SHA-256 verified → decrypted in temp dir → restored to separate DB): `snapshot_utc=2026-12-18T20:49:55.182311+00:00`, `enc_sha256_prefix=524bf2ac7217`, `alembic=0014_canonical_alarm_metadata`, `events=32`, `instances=7`, `memberships=13`, `audit=0`, `rls_forced_tables=6/6`, `restricted_missing_ctx=0`, `restricted_scoped=32`, `restore_and_validate_ms=2096.4`.
+  - Blocker: no authorized production encrypted backup/key is available in this environment, so real production RPO/RTO remains unmeasured.
+- **Non-disruptive Historical revision switching (`frontend/src/app/historical/page.tsx`)**:
+  - Separates `selectedRevision` from `observedRevision` (refreshed on tab focus, visibility return, and 60s visible poll). Shows **“New dataset revision available”** with **“Switch revision”** without silently switching charts, event pages, or CSV export. On click, swaps `{ id, coverageEnd, coverageEndExclusive }` atomically, resets `eventOffset=0`, and preserves compatible filters. Failed metadata polls keep the pinned revision intact with a non-blocking warning.
+- **Single in-flight + 1 trailing overview refresh (`frontend/src/app/page.tsx`)**:
+  - Same-scope alarm events never abort a healthy in-flight overview request; they mark at most one trailing refresh drained through a 250ms burst window when settled. Scope change/unmount aborts immediately and clears pending work. `bad-actors` never refetches on alarm events.
+- **Verification**:
+  - `ruff check tests/benchmark_sagd_workload.py`: **passed**.
+  - Frontend: `eslint`, `tsc`, `vitest` (**15 passed across 5 files**, including new `historical_revision.test.tsx`), `next build` (**24 routes**) → **all passed**.
+  - Isolated Docker Compose (`drishya-rls-ci-test`, `DRISHYA_PORT=3100`): `tests/check_deployment_rls.py` **passed**; Playwright `npm run e2e` (**2 passed, 24.5s**: `operations.spec.mjs` + sustained-burst `sse_isolation.spec.mjs` verifying `maxConcurrentOverview === 1`, exactly one trailing refresh, and `badActorCalls === 1`).

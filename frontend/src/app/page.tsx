@@ -15,7 +15,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -49,26 +49,39 @@ export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
   const { siteId, hours, role, environment } = useSession();
   const [simulating, setSimulating] = useState(false);
-  const [overviewTick, setOverviewTick] = useState(0);
   const [badActorsTick, setBadActorsTick] = useState(0);
   const scopeKey = JSON.stringify([siteId, hours]);
 
-  const loadOverview = useCallback(
-    (signal: AbortSignal): Promise<OverviewMetrics> =>
-      api.getOverview(siteId, hours, signal, true),
-    [siteId, hours],
+  const [overviewRes, setOverviewRes] = useState<{
+    key: string;
+    data: OverviewMetrics | null;
+    pending: boolean;
+    error: string | null;
+  }>({
+    key: scopeKey,
+    data: null,
+    pending: Boolean(siteId),
+    error: null,
+  });
+
+  // Single in-flight overview request + at most one trailing refresh per scope.
+  // Same-scope alarm events never abort a healthy in-flight overview request.
+  const inFlightRef = useRef<{
+    controller: AbortController;
+    scopeKey: string;
+  } | null>(null);
+  const trailingRef = useRef(false);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
   );
+  const activeScopeRef = useRef(scopeKey);
+  activeScopeRef.current = scopeKey;
+  const mountedRef = useRef(true);
+
   const loadBadActors = useCallback(
     (signal: AbortSignal): Promise<BadActorsResponse> =>
       api.getBadActors(siteId, hours, signal, true),
     [siteId, hours],
-  );
-
-  const overviewRes = useScopedResource(
-    scopeKey,
-    Boolean(siteId),
-    loadOverview,
-    overviewTick,
   );
   const badActorsRes = useScopedResource(
     scopeKey,
@@ -77,21 +90,110 @@ export default function OverviewPage() {
     badActorsTick,
   );
 
-  const overview = overviewRes.data;
+  const runOverviewFetch = useCallback(() => {
+    if (!siteId || !mountedRef.current) return;
+    if (inFlightRef.current && inFlightRef.current.scopeKey === scopeKey) {
+      trailingRef.current = true;
+      return;
+    }
+    inFlightRef.current?.controller.abort();
+    const controller = new AbortController();
+    const reqScope = scopeKey;
+    inFlightRef.current = { controller, scopeKey: reqScope };
+    trailingRef.current = false;
+    setOverviewRes((prev) => ({
+      key: reqScope,
+      data: prev.key === reqScope ? prev.data : null,
+      pending: true,
+      error: null,
+    }));
+    void api
+      .getOverview(siteId, hours, controller.signal, true)
+      .then((data) => {
+        if (
+          mountedRef.current &&
+          !controller.signal.aborted &&
+          activeScopeRef.current === reqScope
+        ) {
+          setOverviewRes({ key: reqScope, data, pending: false, error: null });
+        }
+      })
+      .catch((err: unknown) => {
+        if (
+          mountedRef.current &&
+          !controller.signal.aborted &&
+          activeScopeRef.current === reqScope &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          const message =
+            err instanceof Error ? err.message : "Unable to load overview";
+          setOverviewRes((prev) => ({
+            key: reqScope,
+            data: prev.key === reqScope ? prev.data : null,
+            pending: false,
+            error: message,
+          }));
+        }
+      })
+      .finally(() => {
+        if (inFlightRef.current?.controller === controller) {
+          inFlightRef.current = null;
+          if (
+            mountedRef.current &&
+            activeScopeRef.current === reqScope &&
+            trailingRef.current
+          ) {
+            trailingRef.current = false;
+            clearTimeout(trailingTimerRef.current);
+            trailingTimerRef.current = setTimeout(() => {
+              trailingTimerRef.current = undefined;
+              if (mountedRef.current && activeScopeRef.current === reqScope) {
+                runOverviewFetch();
+              }
+            }, 250);
+          }
+        }
+      });
+  }, [siteId, hours, scopeKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    trailingRef.current = false;
+    clearTimeout(trailingTimerRef.current);
+    trailingTimerRef.current = undefined;
+    runOverviewFetch();
+    return () => {
+      mountedRef.current = false;
+      trailingRef.current = false;
+      clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = undefined;
+      inFlightRef.current?.controller.abort();
+      inFlightRef.current = null;
+    };
+  }, [runOverviewFetch]);
+
+  const overview = overviewRes.key === scopeKey ? overviewRes.data : null;
+  const overviewError = overviewRes.key === scopeKey ? overviewRes.error : null;
+  const overviewPending =
+    overviewRes.key === scopeKey ? overviewRes.pending : Boolean(siteId);
   const badActors = badActorsRes.data?.bad_actors ?? [];
-  const loading = overviewRes.pending && !overview;
+  const loading = overviewPending && !overview;
 
   const refreshOverview = useCallback(() => {
-    setOverviewTick((n) => n + 1);
-  }, []);
+    runOverviewFetch();
+  }, [runOverviewFetch]);
   const refreshAll = useCallback(() => {
-    setOverviewTick((n) => n + 1);
+    runOverviewFetch();
     setBadActorsTick((n) => n + 1);
-  }, []);
+  }, [runOverviewFetch]);
 
   useEffect(() => {
     let burstTimer: ReturnType<typeof setTimeout> | undefined;
     const onAlarmUpdate = () => {
+      if (inFlightRef.current && inFlightRef.current.scopeKey === scopeKey) {
+        trailingRef.current = true;
+        return;
+      }
       if (burstTimer) return;
       burstTimer = setTimeout(() => {
         burstTimer = undefined;
@@ -107,7 +209,7 @@ export default function OverviewPage() {
       clearInterval(slowTimer);
       window.removeEventListener("alarm-update", onAlarmUpdate);
     };
-  }, [refreshOverview]);
+  }, [refreshOverview, scopeKey]);
 
   const handleSimulateBurst = async () => {
     setSimulating(true);
@@ -205,14 +307,14 @@ export default function OverviewPage() {
         </div>
       </div>
 
-      {overviewRes.error ? (
+      {overviewError ? (
         <div
           role="alert"
           className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-amber-400/40"
         >
           <span className="text-amber-300">
             Showing last good overview data for {siteId} (stale — refresh failed:{" "}
-            {overviewRes.error}).
+            {overviewError}).
           </span>
           <button
             type="button"

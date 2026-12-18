@@ -2,7 +2,7 @@
 
 import { History } from "lucide-react";
 import { useReducedMotion } from "motion/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -67,6 +67,12 @@ export default function HistoricalAlarmAnalyticsPage() {
   const [eventOffset, setEventOffset] = useState(0);
   const [eventSort, setEventSort] = useState("occurred_at");
   const [eventOrder, setEventOrder] = useState<"asc" | "desc">("asc");
+  const [selectedRevision, setSelectedRevision] = useState<{
+    siteId: string;
+    id: string;
+    coverageEnd: string | null;
+    coverageEndExclusive: string | null;
+  } | null>(null);
   const [statusTick, setStatusTick] = useState(0);
   const [overviewTick, setOverviewTick] = useState(0);
   const [timelineTick, setTimelineTick] = useState(0);
@@ -91,22 +97,87 @@ export default function HistoricalAlarmAnalyticsPage() {
     loadStatus,
     statusTick,
   );
-  const revisionId = statusRes.data?.historical.active_revision_id ?? null;
-  const coverageEnd = statusRes.data?.historical.coverage_end ?? null;
-  const coverageEndExclusive =
-    statusRes.data?.historical.coverage_end_exclusive ?? null;
+
+  const observedRevision = useMemo(() => {
+    const id = statusRes.data?.historical.active_revision_id ?? null;
+    if (!id || !siteId) return null;
+    return {
+      siteId,
+      id,
+      coverageEnd: statusRes.data?.historical.coverage_end ?? null,
+      coverageEndExclusive:
+        statusRes.data?.historical.coverage_end_exclusive ?? null,
+    };
+  }, [statusRes.data, siteId]);
+
+  // Reset selected revision when switching sites; initialize once when observed
+  // without silently switching an already-displayed revision.
+  useEffect(() => {
+    setSelectedRevision((prev) => {
+      if (prev && prev.siteId === siteId) return prev;
+      return null;
+    });
+    setEventOffset(0);
+  }, [siteId]);
+
+  useEffect(() => {
+    if (!observedRevision) return;
+    setSelectedRevision((prev) => {
+      if (prev && prev.siteId === observedRevision.siteId) return prev;
+      return observedRevision;
+    });
+  }, [observedRevision]);
+
+  // Refresh revision metadata on tab focus, visibility return, and bounded 60s
+  // interval while visible so operators discover new active revisions safely.
+  useEffect(() => {
+    if (!siteId) return;
+    const poll = () => {
+      if (document.visibilityState === "visible") {
+        setStatusTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+    const timer = setInterval(poll, 60000);
+    return () => {
+      window.removeEventListener("focus", poll);
+      document.removeEventListener("visibilitychange", poll);
+      clearInterval(timer);
+    };
+  }, [siteId]);
+
+  const activeSelection =
+    selectedRevision && selectedRevision.siteId === siteId
+      ? selectedRevision
+      : null;
+  const revisionId = activeSelection?.id ?? null;
+  const coverageEnd = activeSelection?.coverageEnd ?? null;
+  const coverageEndExclusive = activeSelection?.coverageEndExclusive ?? null;
+  const newRevisionAvailable =
+    activeSelection !== null &&
+    observedRevision !== null &&
+    observedRevision.siteId === siteId &&
+    activeSelection.id !== observedRevision.id;
   const latestImportId = statusRes.data?.latest_import?.import_id ?? null;
   const hasNewerImport =
     Boolean(latestImportId) &&
     Boolean(revisionId) &&
-    latestImportId !== revisionId;
+    latestImportId !== revisionId &&
+    !newRevisionAvailable;
+
+  const switchRevision = useCallback(() => {
+    if (!newRevisionAvailable || !observedRevision) return;
+    setSelectedRevision(observedRevision);
+    setEventOffset(0);
+  }, [newRevisionAvailable, observedRevision]);
 
   const presetNeedsCoverage = PRESETS[preset].days > 0;
   const coverageReady =
     !presetNeedsCoverage ||
-    (!statusRes.pending && Boolean(coverageEnd) && Boolean(coverageEndExclusive));
+    (Boolean(coverageEnd) && Boolean(coverageEndExclusive));
   const revisionReady =
-    Boolean(siteId) && !statusRes.pending && Boolean(revisionId) && coverageReady;
+    Boolean(siteId) && Boolean(revisionId) && coverageReady;
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -228,7 +299,7 @@ export default function HistoricalAlarmAnalyticsPage() {
   const markov = markovRes.data;
   const events = eventsRes.data;
   const loading = overviewRes.pending && !overview;
-  const error = overviewRes.error || statusRes.error || "";
+  const error = overviewRes.error || (!revisionId ? statusRes.error : null) || "";
   const eventError = eventsRes.error || "";
   const setRetry = (fn: (n: number) => number) => {
     setStatusTick(fn);
@@ -275,7 +346,24 @@ export default function HistoricalAlarmAnalyticsPage() {
               ? `HISTORICAL CASE DATA · revision ${revisionId || "—"} · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
               : "Imported SAGD workbook records, separate from live alarms"}
           </p>
-          {hasNewerImport ? (
+          {newRevisionAvailable && observedRevision ? (
+            <div
+              role="status"
+              className="mt-2 px-3 py-2 rounded border border-[var(--primary)]/50 bg-[rgba(24,215,203,0.08)] text-xs flex flex-wrap items-center gap-3"
+            >
+              <span>
+                New dataset revision available ({observedRevision.id}). Still
+                showing pinned revision {revisionId}.
+              </span>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded border border-[var(--primary)] text-[var(--primary)] font-medium"
+                onClick={switchRevision}
+              >
+                Switch revision
+              </button>
+            </div>
+          ) : hasNewerImport ? (
             <p className="text-[11px] text-amber-300 mt-1">
               A newer import ({latestImportId}) exists than the pinned active
               revision ({revisionId}).{" "}
@@ -284,8 +372,14 @@ export default function HistoricalAlarmAnalyticsPage() {
                 className="underline"
                 onClick={() => setStatusTick((n) => n + 1)}
               >
-                Refresh revision
+                Check status
               </button>
+            </p>
+          ) : null}
+          {statusRes.error && revisionId ? (
+            <p role="alert" className="text-[11px] text-amber-300 mt-1">
+              Revision metadata check failed ({statusRes.error}). Keeping pinned
+              revision {revisionId}.
             </p>
           ) : null}
         </div>
