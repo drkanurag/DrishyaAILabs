@@ -27,6 +27,45 @@ def _identity(site_id, asset_id, console_id, tag_name, alarm_type) -> str:
     )
 
 
+def _sqlite_table(meta: sa.MetaData, *, canonical_pk: bool) -> sa.Table:
+    cols: list[sa.Column | sa.PrimaryKeyConstraint] = [
+        sa.Column("tag_name", sa.String(128), nullable=False),
+        sa.Column(
+            "site_id",
+            sa.String(64),
+            sa.ForeignKey("sites.site_id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "asset_id",
+            sa.String(64),
+            sa.ForeignKey("assets.asset_id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("console_id", sa.String(64), nullable=True),
+        sa.Column("alarm_type", sa.String(64), nullable=False),
+        sa.Column(
+            "default_priority",
+            sa.String(32),
+            nullable=False,
+            server_default=sa.text("'MEDIUM'"),
+        ),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column("sop_reference", sa.Text(), nullable=True),
+    ]
+    if canonical_pk:
+        cols.append(
+            sa.Column(
+                "canonical_alarm_id", sa.String(512), nullable=False, primary_key=True
+            )
+        )
+    else:
+        cols.append(
+            sa.PrimaryKeyConstraint("site_id", "tag_name", name="alarm_tags_pkey")
+        )
+    return sa.Table("alarm_tags", meta, *cols)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     inspector = inspect(bind)
@@ -42,7 +81,7 @@ def upgrade() -> None:
         bind.execute(text("ALTER TABLE alarm_tags NO FORCE ROW LEVEL SECURITY"))
 
     op.add_column(
-        "alarm_tags", sa.Column("canonical_alarm_id", sa.Text(), nullable=True)
+        "alarm_tags", sa.Column("canonical_alarm_id", sa.String(512), nullable=True)
     )
     rows = bind.execute(
         text(
@@ -72,20 +111,17 @@ def upgrade() -> None:
         op.alter_column(
             "alarm_tags",
             "canonical_alarm_id",
-            existing_type=sa.Text(),
+            existing_type=sa.String(512),
             nullable=False,
         )
         op.create_primary_key("pk_alarm_tags", "alarm_tags", ["canonical_alarm_id"])
         op.create_index("ix_alarm_tags_site_tag", "alarm_tags", ["site_id", "tag_name"])
         bind.execute(text("ALTER TABLE alarm_tags FORCE ROW LEVEL SECURITY"))
     else:
-        with op.batch_alter_table("alarm_tags", recreate="always") as batch_op:
-            batch_op.alter_column(
-                "canonical_alarm_id",
-                existing_type=sa.Text(),
-                nullable=False,
-            )
-            batch_op.create_primary_key("pk_alarm_tags", ["canonical_alarm_id"])
+        copy_tbl = _sqlite_table(sa.MetaData(), canonical_pk=True)
+        with op.batch_alter_table(
+            "alarm_tags", copy_from=copy_tbl, recreate="always"
+        ) as batch_op:
             batch_op.create_index("ix_alarm_tags_site_tag", ["site_id", "tag_name"])
 
 
@@ -101,31 +137,26 @@ def downgrade() -> None:
     postgres = bind.dialect.name == "postgresql"
     if postgres:
         bind.execute(text("ALTER TABLE alarm_tags NO FORCE ROW LEVEL SECURITY"))
-        dups = bind.execute(
-            text(
-                "SELECT tag_name FROM alarm_tags GROUP BY tag_name HAVING COUNT(*) > 1"
-            )
-        ).fetchall()
-        if dups:
-            raise RuntimeError(
-                "Refusing to downgrade alarm_tags with duplicate tag_name rows."
-            )
+    dups = bind.execute(
+        text(
+            "SELECT site_id, tag_name FROM alarm_tags "
+            "GROUP BY site_id, tag_name HAVING COUNT(*) > 1"
+        )
+    ).fetchall()
+    if dups:
+        if postgres:
+            bind.execute(text("ALTER TABLE alarm_tags FORCE ROW LEVEL SECURITY"))
+        raise RuntimeError(
+            "Refusing to downgrade alarm_tags with duplicate (site_id, tag_name) rows."
+        )
+
+    if postgres:
         op.drop_index("ix_alarm_tags_site_tag", table_name="alarm_tags")
         op.drop_constraint("pk_alarm_tags", "alarm_tags", type_="primary")
         op.drop_column("alarm_tags", "canonical_alarm_id")
-        op.create_primary_key("alarm_tags_pkey", "alarm_tags", ["tag_name"])
+        op.create_primary_key("alarm_tags_pkey", "alarm_tags", ["site_id", "tag_name"])
         bind.execute(text("ALTER TABLE alarm_tags FORCE ROW LEVEL SECURITY"))
     else:
-        dups = bind.execute(
-            text(
-                "SELECT tag_name FROM alarm_tags GROUP BY tag_name HAVING COUNT(*) > 1"
-            )
-        ).fetchall()
-        if dups:
-            raise RuntimeError(
-                "Refusing to downgrade alarm_tags with duplicate tag_name rows."
-            )
-        with op.batch_alter_table("alarm_tags", recreate="always") as batch_op:
-            batch_op.drop_index("ix_alarm_tags_site_tag")
-            batch_op.drop_column("canonical_alarm_id")
-            batch_op.create_primary_key("pk_alarm_tags", ["tag_name"])
+        copy_tbl = _sqlite_table(sa.MetaData(), canonical_pk=False)
+        with op.batch_alter_table("alarm_tags", copy_from=copy_tbl, recreate="always"):
+            pass

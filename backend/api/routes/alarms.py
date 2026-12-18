@@ -42,18 +42,23 @@ def list_alarms(
     offset: int = Query(0, ge=0),
 ) -> dict[str, Any]:
     with get_conn() as conn:
+        occ_expr = (
+            "ae.occurred_at::timestamptz"
+            if conn.conn.dialect.name == "postgresql"
+            else "ae.occurred_at"
+        )
         rows = conn.execute(
-            """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
+            f"""SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
                       ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
                       (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END
                        FROM alarm_instances sub
                        WHERE sub.site_id=ae.site_id
                          AND sub.tag_name=ae.tag_name
-                         AND COALESCE(sub.asset_id, '')=COALESCE(ae.asset_id, '')
-                         AND COALESCE(sub.console_id, '')=COALESCE(ae.console_id, '')
-                         AND COALESCE(sub.alarm_type, '')=COALESCE(ae.alarm_type, '')
-                         AND sub.activated_at<=ae.occurred_at) as repeat_count
+                         AND (sub.asset_id=ae.asset_id OR (sub.asset_id IS NULL AND ae.asset_id IS NULL))
+                         AND (sub.console_id=ae.console_id OR (sub.console_id IS NULL AND ae.console_id IS NULL))
+                         AND (sub.alarm_type=ae.alarm_type OR (sub.alarm_type IS NULL AND ae.alarm_type IS NULL))
+                         AND sub.activated_at<={occ_expr}) as repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC

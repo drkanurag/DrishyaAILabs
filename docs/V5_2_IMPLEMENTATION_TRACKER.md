@@ -104,7 +104,6 @@ approves and the service is available.
 
 ## Verification update — 2026-12-18 (P1-002, P1-004, P1-005, SAGD workbook)
 
-- Targeted integration + PostgreSQL 16 (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine`): `python -m pytest -v tests/integration/test_outbox_and_lifecycle_edge_cases.py tests/integration/test_alarm_lifecycle_postgres.py` → **28 passed** (14 edge-case/P1 tests + 14 PostgreSQL 16 tests including `0014_canonical_alarm_metadata`).
-- Licensed SAGD workbook suite (`DRISHYA_SAGD_DATASET_PATH=C:\Users\anura\Downloads\IM009B-XLS-ENG (6).xlsx`): `python -m pytest -v tests/test_sagd_pipeline.py` → **8 passed**.
+- Full Python suite (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine` + `DRISHYA_SAGD_DATASET_PATH=C:\Users\anura\Downloads\IM009B-XLS-ENG (6).xlsx`): `python -m pytest -q --tb=short` → **128 passed** (0 failed, 0 skipped, 0 `SAWarning`s), including `0014_canonical_alarm_metadata` SQLite + PostgreSQL 16 upgrade/downgrade and schema-parity tests, null-sensitive `repeat_count` (`NULL` vs `""`), and `notify()` `dedup_key` transition tests.
+- Focused migration/edge-case/PostgreSQL suite: `python -m pytest -v tests/integration/test_outbox_and_lifecycle_edge_cases.py tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_migration_compatibility.py` → **34 passed**.
 - Frontend: `npm run lint`, `npm run typecheck`, `npm test -- --run` (**9 passed**), and `npm run build` (**24 routes**) passed.
-- GitHub Actions `main` (`58c1d71`, run `50321039300`): `frontend` and `lifecycle-postgres` passed; `backend-and-ml` and `deployment` failed.

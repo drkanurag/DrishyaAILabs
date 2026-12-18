@@ -131,7 +131,9 @@ def update_incident(
             "INCIDENT",
             existing["title"] + " · " + new_status,
             dedup_key=notification_key(
-                actor["site_id"], "INCIDENT", f"{incident_id}:{new_status}"
+                actor["site_id"],
+                "INCIDENT",
+                f"{incident_id}:UPDATE:{new_status}:{new_assigned or ''}",
             ),
         )
         record_audit(
