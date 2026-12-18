@@ -877,14 +877,16 @@ def test_worker_site_isolation_observability_and_error_redaction(
 
     _setup_db(tmp_path, monkeypatch)
     redacted = _redact_error(
-        "POST https://user:secretpass@hooks.example.com/hook?token=abc123 failed Bearer mytoken"
+        "POST https://user:secretpass@hooks.example.com/hook?token=abc123 failed Bearer mytoken"  # pragma: allowlist secret
     )
     assert "secretpass" not in redacted
     assert "abc123" not in redacted
     assert "mytoken" not in redacted
 
     try:
-        validate_webhook_url("https://user:pass@hooks.example.com/hook")
+        validate_webhook_url(
+            "https://user:pass@hooks.example.com/hook"  # pragma: allowlist secret
+        )
         raise AssertionError("Expected ValueError for embedded credentials")
     except ValueError:
         pass
