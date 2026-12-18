@@ -159,10 +159,21 @@ def ingest_validated_event(
         lifecycle = derive_instance(db, record)
         instance_id = lifecycle.get("instance_id")
         effective_priority = lifecycle.get("effective_priority") or event.priority
+        is_live_provenance = str(provenance or "").upper() not in {
+            "HISTORICAL",
+            "BACKFILL",
+            "SEED",
+        }
+        is_open_lifecycle = lifecycle.get("status") in {
+            "ACTIVATED",
+            "ALREADY_ACTIVE",
+        }
         if (
             event.state == "ACTIVE"
             and effective_priority in ("HIGH", "CRITICAL")
             and instance_id is not None
+            and is_open_lifecycle
+            and is_live_provenance
         ):
             notify(
                 db,
@@ -172,7 +183,7 @@ def ingest_validated_event(
                 effective_priority,
                 instance_id=instance_id,
             )
-        if event.state == "ACTIVE":
+        if event.state == "ACTIVE" and is_live_provenance and is_open_lifecycle:
             from datetime import timedelta
 
             end = record["occurred_at"]

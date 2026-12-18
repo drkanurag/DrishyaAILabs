@@ -34,15 +34,21 @@ def _identity_tuple(
 def _load_events_df(site_id: str, hours: int = 24, end=None) -> pd.DataFrame:
     end = (end or datetime.now(timezone.utc)).astimezone(timezone.utc)
     cutoff = (end - timedelta(hours=hours)).isoformat()
+    end_iso = end.isoformat()
     with get_conn() as conn:
         rows = conn.execute(
-            """SELECT event_id, source_event_id, site_id, asset_id, console_id, tag_name,
-                      alarm_type, state, priority, message, acknowledged_by, acknowledged_at,
-                      occurred_at, received_at, provenance
-               FROM alarm_events
-               WHERE site_id = :p0 AND occurred_at >= :p1 AND occurred_at <= :p2
-               ORDER BY occurred_at ASC, received_at ASC, event_id ASC""",
-            (site_id, cutoff, end.isoformat()),
+            """SELECT ae.event_id, ae.source_event_id, ae.site_id, ae.asset_id,
+                      ae.console_id, ae.tag_name, ae.alarm_type, ae.state,
+                      ae.priority, ae.message, ae.acknowledged_by, ae.acknowledged_at,
+                      ae.occurred_at, ae.received_at, ae.provenance, aie.instance_id
+               FROM alarm_events ae
+               LEFT JOIN alarm_instance_events aie
+                 ON aie.site_id = ae.site_id AND aie.event_id = ae.event_id
+               WHERE ae.site_id = :p0
+                 AND ae.occurred_at >= :p1
+                 AND ae.occurred_at <= :p2
+               ORDER BY ae.occurred_at ASC, ae.received_at ASC, ae.event_id ASC""",
+            (site_id, cutoff, end_iso),
         ).fetchall()
     if not rows:
         return pd.DataFrame()
@@ -171,11 +177,17 @@ def compute_chattering_tags(
     """Identify tags exhibiting >= min_repeats_30m repetitions after the first occurrence within any 30-minute window."""
     if df.empty:
         return []
-    df = activations(df)
+    df = activations(df).copy()
+    for col in IDENTITY_COLUMNS:
+        if col not in df.columns:
+            df[col] = None
+        df[f"_norm_{col}"] = df[col].map(_norm_id_part)
+    norm_cols = [f"_norm_{col}" for col in IDENTITY_COLUMNS]
     chattering: list[dict[str, Any]] = []
-    for (tag, asset, console), grp in df.groupby(
-        ["tag_name", "asset_id", "console_id"], dropna=False
-    ):
+    for identity, grp in df.groupby(norm_cols, dropna=False):
+        tag, asset, console, alarm_type = tuple(
+            None if pd.isna(v) else v for v in identity
+        )
         g = grp.sort_values("occurred_at_dt", kind="stable")
         times = g["occurred_at_dt"].tolist()
         max_30m = max(count for _, _, count in rolling(times, 30)) - 1
@@ -184,8 +196,9 @@ def compute_chattering_tags(
             chattering.append(
                 {
                     "tag_name": str(tag),
-                    "asset_id": None if pd.isna(asset) else str(asset),
-                    "console_id": None if pd.isna(console) else str(console),
+                    "asset_id": None if asset is None else str(asset),
+                    "console_id": None if console is None else str(console),
+                    "alarm_type": None if alarm_type is None else str(alarm_type),
                     "total_events": int(len(g)),
                     "peak_30m_repeats": int(max_30m),
                     "repeated_occurrences": int(max_30m),
@@ -552,14 +565,24 @@ def simulate_what_if(
     for col in IDENTITY_COLUMNS:
         if col not in df.columns:
             df[col] = None
-    group_keys = (
-        [df["instance_id"]]
-        if "instance_id" in df.columns and df["instance_id"].notna().all()
-        else [df[column].map(_norm_id_part) for column in IDENTITY_COLUMNS]
+    if "instance_id" not in df.columns:
+        df["instance_id"] = None
+    unmatched_events = int(df["instance_id"].isna().sum())
+    group_key = pd.Series(
+        [
+            ("inst", str(row["instance_id"]))
+            if pd.notna(row["instance_id"])
+            else (
+                "ident",
+                *(_norm_id_part(row[col]) for col in IDENTITY_COLUMNS),
+            )
+            for _, row in df.iterrows()
+        ],
+        index=df.index,
     )
     clear = (
         df.occurred_at_dt.where(df.state == "CLEARED")
-        .groupby(group_keys, dropna=False)
+        .groupby(group_key, dropna=False)
         .bfill()
     )
     delay = (clear - df.occurred_at_dt).dt.total_seconds()
@@ -630,6 +653,7 @@ def simulate_what_if(
         "minutes_after": sum(f["duration_minutes"] for f in after),
         "baseline_floods": len(before),
         "simulated_floods": len(after),
+        "unmatched_events": unmatched_events,
     }
 
 

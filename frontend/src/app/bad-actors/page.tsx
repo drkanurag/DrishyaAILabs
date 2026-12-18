@@ -110,7 +110,14 @@ export default function BadActorsPage() {
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {actors.map((a) => (
-                <tr key={a.tag_name}>
+                <tr
+                  key={[
+                    a.tag_name,
+                    a.asset_id ?? "",
+                    a.console_id ?? "",
+                    a.alarm_type ?? "",
+                  ].join("::")}
+                >
                   <td className="py-2.5 pr-3 font-semibold text-[var(--primary)]">
                     {a.tag_name}
                   </td>

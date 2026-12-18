@@ -9,10 +9,10 @@ When a small operations team receives many alarms, counting rows can hide a recu
 
 Use Docker Compose v2 with an empty project volume. For an existing database, first follow the [upgrade checklist](docs/DATABASE.md).
 
-1. Copy `.env.example` to `.env`. Generate two independent values with `python -c "import secrets; print(secrets.token_hex(32))"` and set `POSTGRES_PASSWORD` and `AUTH_SECRET`. Keep the file private.
-2. Run `docker compose config --quiet` and `docker compose up -d --build --wait`.
+1. Copy `.env.example` to `.env`. Generate independent URL-safe secrets with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and set `POSTGRES_PASSWORD` (migration owner `drishya`), `DRISHYA_APP_DB_PASSWORD` (restricted `NOSUPERUSER NOBYPASSRLS` runtime role `drishya_app`), and `AUTH_SECRET`. Keep `.env` private.
+2. Run `docker compose config --quiet` and `docker compose up -d --build --wait`. The one-shot `migrate` service runs Alembic migrations (`MIGRATION_DATABASE_URL`) and provisions `drishya_app`; the `backend` API container runs exclusively with `drishya_app` (`DATABASE_URL`).
 3. Run `docker compose exec backend python -m backend.bootstrap` once. Choose a username, plant code, plant name and passphrase. Open [the workspace](http://127.0.0.1:3000) and sign in. An empty site has no events until you ingest them.
-4. Stop with `docker compose down`. This retains PostgreSQL data.
+4. Stop with `docker compose down`. This retains PostgreSQL data. To rotate credentials, update `DRISHYA_APP_DB_PASSWORD` (or `POSTGRES_PASSWORD` / `AUTH_SECRET`) in `.env` and run `docker compose up -d --force-recreate migrate backend`.
 
 For an isolated walkthrough, **before step 2** choose a separate Compose project and fresh volume, set `DRISHYA_ENV=SIMULATION`, `DRISHYA_SEED_DEMO=1` and generate a third value for `DRISHYA_DEMO_PASSWORD`. Skip bootstrap and sign in as `admin`, `engineer` or `operator` using that simulation password. Never reuse a simulation volume for operational records.
 

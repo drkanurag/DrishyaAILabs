@@ -809,3 +809,147 @@ def test_two_phase_external_notification_delivery_crash_recovery_and_two_workers
     # Receiver saw stable delivery_id on retry so it can deduplicate.
     assert accepted_by_receiver["out-a-1"] == 2
     assert accepted_by_receiver["out-b-1"] == 1
+
+
+def test_historical_delayed_critical_after_clearance_does_not_create_live_notification(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _setup_db(tmp_path, monkeypatch)
+    t0 = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc)
+    # 1. LOW ACTIVE -> CLEARED
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="hist-low-1",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="HIST-NO-NOTIF",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="LOW",
+            occurred_at=t0,
+        )
+    )
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="hist-clr-2",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="HIST-NO-NOTIF",
+            alarm_type="Pressure",
+            state="CLEARED",
+            priority="LOW",
+            occurred_at=t0 + timedelta(minutes=10),
+        )
+    )
+    # 2. Delayed CRITICAL ACTIVE inside the closed [t0, t0+10m] interval -> HISTORICAL_ACTIVE_MATCHED
+    res = ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="hist-crit-3",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="HIST-NO-NOTIF",
+            alarm_type="Pressure",
+            state="ACTIVE",
+            priority="CRITICAL",
+            occurred_at=t0 + timedelta(minutes=5),
+        )
+    )
+    assert res["status"] == "INGESTED"
+    with get_conn() as db:
+        open_cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM alarm_instances WHERE site_id='sagd-demo-01' AND tag_name='HIST-NO-NOTIF' AND cleared_at IS NULL"
+        ).fetchone()["n"]
+        notif_cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE site_id='sagd-demo-01' AND category='ALARM' AND message LIKE 'HIST-NO-NOTIF%'"
+        ).fetchone()["n"]
+        assert open_cnt == 0
+        assert notif_cnt == 0
+
+
+def test_worker_site_isolation_observability_and_error_redaction(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend import worker
+    from backend.services.notifications import _redact_error, validate_webhook_url
+
+    _setup_db(tmp_path, monkeypatch)
+    redacted = _redact_error(
+        "POST https://user:secretpass@hooks.example.com/hook?token=abc123 failed Bearer mytoken"  # pragma: allowlist secret
+    )
+    assert "secretpass" not in redacted
+    assert "abc123" not in redacted
+    assert "mytoken" not in redacted
+
+    try:
+        validate_webhook_url(
+            "https://user:pass@hooks.example.com/hook"  # pragma: allowlist secret
+        )
+        raise AssertionError("Expected ValueError for embedded credentials")
+    except ValueError:
+        pass
+
+    monkeypatch.setenv("DRISHYA_WORKER_SITES", "sagd-demo-01,missing-site")
+    worker.run_sweep()
+    hb = worker.heartbeat_status()
+    assert "last_successful_sweep_utc" in hb
+    assert "oldest_pending_work_utc" in hb
+    assert "dead_letters" in hb
+    assert "lease_losses" in hb
+
+
+def test_compute_chattering_tags_separates_alarm_types_and_simulate_what_if_joins_instances(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.services.analytics import (
+        _load_events_df,
+        compute_chattering_tags,
+        simulate_what_if,
+    )
+
+    _setup_db(tmp_path, monkeypatch)
+    base = datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc)
+    # 2 Pressure + 2 Temperature activations for the same tag/asset/console -> neither should reach 2 repeats (3 total)
+    for idx, atype in enumerate(("Pressure", "Pressure", "Temperature", "Temperature")):
+        ingest_validated_event(
+            AlarmEventInput(
+                source_event_id=f"chat-sep-{idx}",
+                site_id="sagd-demo-01",
+                asset_id="P-204",
+                console_id="CONSOLE-EVAP",
+                tag_name="CHAT-SEP",
+                alarm_type=atype,
+                state="ACTIVE",
+                priority="HIGH",
+                occurred_at=base + timedelta(minutes=idx),
+            )
+        )
+    df = _load_events_df("sagd-demo-01", hours=24, end=base + timedelta(hours=1))
+    assert compute_chattering_tags(df, min_repeats_30m=2) == []
+
+    # Clear first Pressure instance promptly (10s) and check simulate_what_if uses instance_id membership
+    ingest_validated_event(
+        AlarmEventInput(
+            source_event_id="chat-sep-clr",
+            site_id="sagd-demo-01",
+            asset_id="P-204",
+            console_id="CONSOLE-EVAP",
+            tag_name="CHAT-SEP",
+            alarm_type="Pressure",
+            state="CLEARED",
+            priority="HIGH",
+            occurred_at=base + timedelta(seconds=10),
+        )
+    )
+    sim = simulate_what_if(
+        "sagd-demo-01",
+        suppress_chattering_window_minutes=0,
+        min_on_delay_seconds=30,
+        exclude_tags=[],
+        hours=24,
+        end=base + timedelta(hours=1),
+    )
+    assert sim["unmatched_events"] == 0
+    assert sim["events_suppressed"] >= 1

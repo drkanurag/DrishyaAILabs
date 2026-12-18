@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from backend.core.database import get_conn, record_audit
 
@@ -329,6 +331,32 @@ def mark_outbox_failed(
     return new_status
 
 
+def _redact_error(raw: str) -> str:
+    text = str(raw or "")
+    text = re.sub(r"https?://[^/\s:@]+:[^/\s@]+@", "https://[REDACTED]@", text)
+    text = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-]+", r"\1[REDACTED]", text)
+    text = re.sub(r"(?i)(token|secret|password|key)=([^\s&]+)", r"\1=[REDACTED]", text)
+    return text[:500]
+
+
+def validate_webhook_url(url: str) -> str:
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise RuntimeError("No external notification dispatcher configured")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("Invalid notification webhook URL")
+    if parsed.username or parsed.password:
+        raise ValueError("Webhook URL must not embed credentials")
+    return cleaned
+
+
+def _bound_claim_limit(limit: int, lease_seconds: int) -> int:
+    # Reserve ~5s per external HTTP attempt so claimed batches finish within lease_seconds.
+    max_for_lease = max(1, int(lease_seconds) // 5)
+    return max(1, min(int(limit), max_for_lease))
+
+
 def _send_external_item(
     item: dict[str, Any], sender: Callable[[dict[str, Any]], None] | None
 ) -> None:
@@ -336,9 +364,9 @@ def _send_external_item(
     if sender is not None:
         sender(item)
         return
-    webhook_url = os.getenv("DRISHYA_NOTIFICATION_WEBHOOK_URL", "").strip()
-    if not webhook_url:
-        raise RuntimeError("No external notification dispatcher configured")
+    webhook_url = validate_webhook_url(
+        os.getenv("DRISHYA_NOTIFICATION_WEBHOOK_URL", "")
+    )
     import httpx
 
     payload = json.loads(item["payload"])
@@ -358,18 +386,14 @@ def _finalize_outbox_item(
     site_id: str,
     worker_id: str,
     err: Exception | None,
-) -> tuple[int, int, int]:
+) -> tuple[int, int, int, int]:
     claim_token = item.get("claim_token") or worker_id
     if item["channel"] == "IN_APP":
-        return (
-            1
-            if mark_outbox_delivered(
-                fin_db, item["outbox_id"], claim_token, site_id=site_id
-            )
-            else 0,
-            0,
-            0,
-        )
+        if mark_outbox_delivered(
+            fin_db, item["outbox_id"], claim_token, site_id=site_id
+        ):
+            return 1, 0, 0, 0
+        return 0, 0, 0, 1
     if err is None:
         if mark_outbox_delivered(
             fin_db, item["outbox_id"], claim_token, site_id=site_id
@@ -388,11 +412,12 @@ def _finalize_outbox_item(
                 },
                 site_id=site_id,
             )
-            return 1, 0, 0
-        return 0, 0, 0
+            return 1, 0, 0, 0
+        return 0, 0, 0, 1
 
+    safe_err = _redact_error(str(err))
     status = mark_outbox_failed(
-        fin_db, item["outbox_id"], claim_token, str(err), site_id=site_id
+        fin_db, item["outbox_id"], claim_token, safe_err, site_id=site_id
     )
     if status == "DEAD_LETTER":
         record_audit(
@@ -402,13 +427,13 @@ def _finalize_outbox_item(
             action="NOTIFICATION_DEAD_LETTER",
             resource_type="notification_outbox",
             resource_id=item["outbox_id"],
-            details={"channel": item["channel"], "error": str(err)[:200]},
+            details={"channel": item["channel"], "error": safe_err[:200]},
             site_id=site_id,
         )
-        return 0, 0, 1
+        return 0, 0, 1, 0
     if status == "PENDING":
-        return 0, 1, 0
-    return 0, 0, 0
+        return 0, 1, 0, 0
+    return 0, 0, 0, 1
 
 
 def dispatch_outbox_batch(
@@ -420,16 +445,17 @@ def dispatch_outbox_batch(
     lease_seconds: int = 60,
 ) -> dict[str, int]:
     """Claim in a short transaction, send outside it, and finalize in a separate transaction."""
+    bounded_limit = _bound_claim_limit(limit, lease_seconds)
     if db is not None:
         reconciled = reconcile_in_app_outbox(db, site_id=site_id)
         claimed = claim_outbox_batch(
             db,
             worker_id=worker_id,
-            limit=limit,
+            limit=bounded_limit,
             lease_seconds=lease_seconds,
             site_id=site_id,
         )
-        delivered = retried = dead_lettered = 0
+        delivered = retried = dead_lettered = lease_losses = 0
         for item in claimed:
             err: Exception | None = None
             if item["channel"] != "IN_APP":
@@ -437,15 +463,17 @@ def dispatch_outbox_batch(
                     _send_external_item(item, sender)
                 except Exception as exc:
                     err = exc
-            d, r, dl = _finalize_outbox_item(db, item, site_id, worker_id, err)
+            d, r, dl, ll = _finalize_outbox_item(db, item, site_id, worker_id, err)
             delivered += d
             retried += r
             dead_lettered += dl
+            lease_losses += ll
         return {
             "reconciled": reconciled,
             "delivered": delivered,
             "retried": retried,
             "dead_lettered": dead_lettered,
+            "lease_losses": lease_losses,
         }
 
     # Two-phase pattern: short claim transaction -> send outside DB -> separate finalize transaction.
@@ -454,12 +482,12 @@ def dispatch_outbox_batch(
         claimed = claim_outbox_batch(
             claim_db,
             worker_id=worker_id,
-            limit=limit,
+            limit=bounded_limit,
             lease_seconds=lease_seconds,
             site_id=site_id,
         )
 
-    delivered = retried = dead_lettered = 0
+    delivered = retried = dead_lettered = lease_losses = 0
     for item in claimed:
         err = None
         if item["channel"] != "IN_APP":
@@ -468,14 +496,16 @@ def dispatch_outbox_batch(
             except Exception as exc:
                 err = exc
         with get_conn(site_id=site_id) as fin_db:
-            d, r, dl = _finalize_outbox_item(fin_db, item, site_id, worker_id, err)
+            d, r, dl, ll = _finalize_outbox_item(fin_db, item, site_id, worker_id, err)
             delivered += d
             retried += r
             dead_lettered += dl
+            lease_losses += ll
 
     return {
         "reconciled": reconciled,
         "delivered": delivered,
         "retried": retried,
         "dead_lettered": dead_lettered,
+        "lease_losses": lease_losses,
     }

@@ -266,7 +266,7 @@ export default function OverviewPage() {
       {/* Main Analytics Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <AnimatedCard className="lg:col-span-6">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="text-sm font-semibold">
                 Alarm Activity Timeline ({hours}h)
@@ -431,7 +431,7 @@ export default function OverviewPage() {
       {/* Priority Queue & AI Investigation */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <AnimatedCard className="lg:col-span-7 overflow-hidden">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="text-sm font-semibold">
                 Priority Alarm Queue ({overview.unresolved_unack_total ?? overview.unresolved_unack?.length ?? 0})
@@ -461,7 +461,7 @@ export default function OverviewPage() {
               <tbody className="divide-y divide-[var(--border)]">
                 {overview.unresolved_unack?.slice(0, 6).map((ev) => (
                   <tr
-                    key={ev.event_id}
+                    key={ev.instance_id || ev.event_id}
                     className="hover:bg-[var(--surface-elevated)]/40"
                   >
                     <td className="py-2.5 pr-3">

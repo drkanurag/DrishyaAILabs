@@ -125,15 +125,14 @@ def resolve_actor(token, site=None):
     selected = next((s for s in sites if site is None or s["site_id"] == site), None)
     if not selected:
         raise HTTPException(403, "Site access denied")
-    with get_conn(site_id=selected["site_id"]) as db:
-        ctrl = db.execute(
-            "SELECT engineer_review FROM site_controls WHERE site_id=:p0",
-            (selected["site_id"],),
-        ).fetchone()
-    engineer_review = bool(ctrl["engineer_review"]) if ctrl else False
     for s in sites:
-        if s["site_id"] == selected["site_id"]:
-            s["engineer_review"] = int(engineer_review)
+        with get_conn(site_id=s["site_id"]) as db:
+            ctrl = db.execute(
+                "SELECT engineer_review FROM site_controls WHERE site_id=:p0",
+                (s["site_id"],),
+            ).fetchone()
+        s["engineer_review"] = bool(ctrl["engineer_review"]) if ctrl else False
+    engineer_review = bool(selected["engineer_review"])
     return dict(
         user_id=user["user_id"],
         username=user["username"],
