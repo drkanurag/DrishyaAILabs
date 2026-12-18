@@ -169,3 +169,27 @@ approves and the service is available.
   - `ruff check tests/benchmark_sagd_workload.py`: **passed**.
   - Frontend: `eslint`, `tsc`, `vitest` (**15 passed across 5 files**, including new `historical_revision.test.tsx`), `next build` (**24 routes**) → **all passed**.
   - Isolated Docker Compose (`drishya-rls-ci-test`, `DRISHYA_PORT=3100`): `tests/check_deployment_rls.py` **passed**; Playwright `npm run e2e` (**2 passed, 24.5s**: `operations.spec.mjs` + sustained-burst `sse_isolation.spec.mjs` verifying `maxConcurrentOverview === 1`, exactly one trailing refresh, and `badActorCalls === 1`).
+
+## Verification update — 2026-12-19 (Paired benchmark & ACK/audit encrypted restore drill)
+
+- **Paired full-SAGD HTTP benchmark** (`tests/benchmark_sagd_workload.py`, Windows 11, 20-core Intel, 15.7 GB RAM, Python 3.13.9, SQLite 3.51.0, workbook SHA-256 prefix `5db25e4f4b62`, `85,397` rows, `701` unique tags, no filters, `warmups=5`, `samples=20`, `failed_samples={}` on both):
+
+  | Interval / Endpoint | Baseline `bd92428` | Candidate `8ea7181` | Notes |
+  | --- | --- | --- | --- |
+  | `lifespan_start_ms` (`TestClient.__enter__` after imports) | `420.80 ms` | `340.68 ms` | App lifespan only |
+  | `csrf_and_login_ms` (`GET /auth/csrf` + `POST /auth/login`) | `76.05 ms` | `71.92 ms` | Separate from lifespan |
+  | `import_seconds` (`import_workbook()`) | `28.45 s` | `31.41 s` | Run-to-run variance |
+  | `operational_overview` (first / median / p95) | `35.91 / 18.27 / 26.63 ms` | `37.74 / 13.24 / 15.82 ms` | 0 failed |
+  | `datasets_status` (first / median / p95) | `106.32 / 34.62 / 42.25 ms` | `79.09 / 29.63 / 35.47 ms` | Revision & count validated |
+  | `historical_overview` (first / median / p95) | `1287.80 / 1092.93 / 1397.41 ms` | `1305.75 / 1052.71 / 1375.40 ms` | Row count validated |
+  | `historical_floods` (first / median / p95) | `564.98 / 541.70 / 759.60 ms` | `515.57 / 507.45 / 696.45 ms` | 0 failed |
+  | `historical_events_p1` (first / median / p95) | `35.04 / 23.33 / 44.22 ms` | `19.79 / 21.38 / 25.71 ms` | Revision & total validated |
+
+  No backend regressions observed; `8ea7181` changes were frontend/tests/docs, so endpoint differences are within normal local variance (not claimed as a backend speedup).
+
+- **Synthetic encrypted PostgreSQL 16 restore drill with ACK & audit rows** (`tests/drill_encrypted_restore.py`, **`SYNTHETIC_ONLY` — does NOT measure production RPO/RTO**):
+  - `snapshot_utc=2026-12-18T21:08:43.744449+00:00`, `enc_sha256_prefix=bbaeb2e91a5c`, `alembic_revision=0014_canonical_alarm_metadata`, `active_revision_pointer=drill-rev-001`.
+  - Real `POST /api/v1/alarms/drill-evt-a-001/acknowledge` created ACK and immutable `ACKNOWLEDGE_ALARM` audit row: `ack_actor=admin`, `ack_timestamp_matched=true`, `audit_rows_total=2`, `audit_entry_matched=true`.
+  - Restored RLS & restricted runtime role (`drishya_app`): `rls_forced_tables=7/7`, `restricted_role_missing_ctx_rows=0`, `restricted_role_authorized_site_rows=1`, `restricted_role_cross_site_rows=0`.
+  - Separate timings: `restore_ms=903.77`, `validate_ms=95.69`. Decrypted dump and disposable container cleaned up on exit.
+- **Remaining blockers**: No authorized production encrypted backup/key is available in this environment, so real production restore/RPO/RTO remain unverified; forecasting stays disabled pending independent recall (≥90%) and specificity (≥70%) validation; plant integrations remain read-only.
