@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+
 def as_utc(value) -> datetime:
     """Parse a stored or incoming timestamp as a timezone-aware UTC datetime."""
     parsed = (

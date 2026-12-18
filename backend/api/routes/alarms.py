@@ -46,7 +46,14 @@ def list_alarms(
             """SELECT ae.event_id as alarm_id, ae.tag_name, ae.asset_id, ae.console_id,
                       ae.alarm_type, ae.state, ae.priority, ae.message, ae.occurred_at,
                       ae.acknowledged_by, ae.acknowledged_at, ae.provenance,
-                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END FROM alarm_events sub WHERE sub.site_id=ae.site_id AND sub.tag_name=ae.tag_name AND sub.state='ACTIVE' AND sub.occurred_at<=ae.occurred_at) as repeat_count
+                      (SELECT CASE WHEN COUNT(*)>0 THEN COUNT(*)-1 ELSE 0 END
+                       FROM alarm_instances sub
+                       WHERE sub.site_id=ae.site_id
+                         AND sub.tag_name=ae.tag_name
+                         AND COALESCE(sub.asset_id, '')=COALESCE(ae.asset_id, '')
+                         AND COALESCE(sub.console_id, '')=COALESCE(ae.console_id, '')
+                         AND COALESCE(sub.alarm_type, '')=COALESCE(ae.alarm_type, '')
+                         AND sub.activated_at<=ae.occurred_at) as repeat_count
                FROM alarm_events ae
                WHERE ae.site_id = :p0
                ORDER BY ae.occurred_at DESC,ae.received_at DESC,ae.event_id DESC
@@ -76,10 +83,37 @@ def get_alarm(
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Alarm not found")
+        from backend.services.alarm_lifecycle import canonical_alarm_id
+
+        cid = canonical_alarm_id(
+            current_site.get(),
+            row["asset_id"],
+            row["console_id"],
+            row["tag_name"],
+            row["alarm_type"],
+        )
         tag_info = conn.execute(
-            "SELECT * FROM alarm_tags WHERE tag_name = :p0 AND site_id = :p1",
-            (row["tag_name"], current_site.get()),
+            "SELECT * FROM alarm_tags WHERE canonical_alarm_id = :p0 AND site_id = :p1",
+            (cid, current_site.get()),
         ).fetchone()
+        if not tag_info:
+            tag_info = conn.execute(
+                """SELECT * FROM alarm_tags
+                   WHERE tag_name = :p0 AND site_id = :p1
+                     AND (asset_id IS NULL OR asset_id = :p2)
+                     AND (console_id IS NULL OR console_id = :p3)
+                     AND alarm_type = COALESCE(:p4, alarm_type)
+                   ORDER BY CASE WHEN asset_id = :p2 THEN 0 ELSE 1 END,
+                            CASE WHEN console_id = :p3 THEN 0 ELSE 1 END
+                   LIMIT 1""",
+                (
+                    row["tag_name"],
+                    current_site.get(),
+                    row["asset_id"],
+                    row["console_id"],
+                    row["alarm_type"],
+                ),
+            ).fetchone()
         cases = conn.execute(
             """SELECT i.incident_id,i.title,i.status FROM incident_events ie
             JOIN incidents i ON i.incident_id=ie.incident_id

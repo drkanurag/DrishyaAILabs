@@ -70,8 +70,16 @@ def create_incident(
                 (inc_id, ev_id),
             )
         from backend.services.ingestion import notify
+        from backend.services.notifications import notification_key
 
-        notify(conn, req.site_id, "INCIDENT", req.title, req.severity)
+        notify(
+            conn,
+            req.site_id,
+            "INCIDENT",
+            req.title,
+            req.severity,
+            dedup_key=notification_key(req.site_id, "INCIDENT", f"{inc_id}:OPEN"),
+        )
         record_audit(
             conn,
             actor=actor["username"],
@@ -115,9 +123,16 @@ def update_incident(
             ),
         )
         from backend.services.ingestion import notify
+        from backend.services.notifications import notification_key
 
         notify(
-            conn, actor["site_id"], "INCIDENT", existing["title"] + " · " + new_status
+            conn,
+            actor["site_id"],
+            "INCIDENT",
+            existing["title"] + " · " + new_status,
+            dedup_key=notification_key(
+                actor["site_id"], "INCIDENT", f"{incident_id}:{new_status}"
+            ),
         )
         record_audit(
             conn,

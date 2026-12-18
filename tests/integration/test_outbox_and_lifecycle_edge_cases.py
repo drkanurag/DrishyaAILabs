@@ -953,3 +953,189 @@ def test_compute_chattering_tags_separates_alarm_types_and_simulate_what_if_join
     )
     assert sim["unmatched_events"] == 0
     assert sim["events_suppressed"] >= 1
+
+
+def test_p1_002_canonical_alarm_metadata_isolates_reused_tags_and_sites(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+    from backend.services.alarm_lifecycle import canonical_alarm_id
+
+    db_path = tmp_path / "p1_002.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        with get_conn(site_id="sagd-demo-01") as db:
+            for asset, console, atype, sop in (
+                ("P-204", "CONSOLE-EVAP", "Pressure", "SOP-P204-PRESS"),
+                ("B-102", "CONSOLE-UTIL", "Temperature", "SOP-B102-TEMP"),
+            ):
+                cid = canonical_alarm_id(
+                    "sagd-demo-01", asset, console, "SHARED-META", atype
+                )
+                db.execute(
+                    """INSERT INTO alarm_tags
+                       (canonical_alarm_id, tag_name, site_id, asset_id, console_id, alarm_type, default_priority, description, sop_reference)
+                       VALUES (:p0, 'SHARED-META', 'sagd-demo-01', :p1, :p2, :p3, 'HIGH', :p4, :p4)""",
+                    (cid, asset, console, atype, sop),
+                )
+
+        ev1 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "meta-1",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "SHARED-META",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "HIGH",
+                "occurred_at": "2026-06-01T10:00:00+00:00",
+            },
+        ).json()["event"]["event_id"]
+        ev2 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "meta-2",
+                "site_id": "sagd-demo-01",
+                "asset_id": "B-102",
+                "console_id": "CONSOLE-UTIL",
+                "tag_name": "SHARED-META",
+                "alarm_type": "Temperature",
+                "state": "ACTIVE",
+                "priority": "HIGH",
+                "occurred_at": "2026-06-01T10:01:00+00:00",
+            },
+        ).json()["event"]["event_id"]
+
+        d1 = client.get(f"/api/v1/alarms/{ev1}").json()
+        d2 = client.get(f"/api/v1/alarms/{ev2}").json()
+        assert d1["tag_metadata"]["sop_reference"] == "SOP-P204-PRESS"
+        assert d2["tag_metadata"]["sop_reference"] == "SOP-B102-TEMP"
+
+
+def test_p1_004_list_alarms_repeat_count_uses_canonical_instances(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+
+    db_path = tmp_path / "p1_004.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        for idx, (asset, console, atype, state, ts) in enumerate(
+            (
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:00:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:01:00+00:00",
+                ),
+                (
+                    "B-102",
+                    "CONSOLE-UTIL",
+                    "Temperature",
+                    "ACTIVE",
+                    "2026-06-02T10:02:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "CLEARED",
+                    "2026-06-02T10:03:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:04:00+00:00",
+                ),
+            )
+        ):
+            r = client.post(
+                "/api/v1/events",
+                json={
+                    "source_event_id": f"rec-{idx}",
+                    "site_id": "sagd-demo-01",
+                    "asset_id": asset,
+                    "console_id": console,
+                    "tag_name": "SHARED-REC",
+                    "alarm_type": atype,
+                    "state": state,
+                    "priority": "HIGH",
+                    "occurred_at": ts,
+                },
+            )
+            assert r.status_code == 200
+
+        items = client.get("/api/v1/alarms?limit=100").json()["items"]
+        rec_items = [x for x in items if x["tag_name"] == "SHARED-REC"]
+        # Ordered newest first: 10:04 (2nd P-204 instance -> repeat_count=1), 10:02 (B-102 -> 0), 10:01 (1st P-204 instance -> 0)
+        by_ts = {x["occurred_at"]: x["repeat_count"] for x in rec_items}
+        assert by_ts["2026-06-02T10:04:00+00:00"] == 1
+        assert by_ts["2026-06-02T10:02:00+00:00"] == 0
+        assert by_ts["2026-06-02T10:01:00+00:00"] == 0
+
+
+def test_p1_005_handover_and_approval_notifications_deduplicate(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.services.ingestion import notify
+    from backend.services.notifications import notification_key
+
+    _setup_db(tmp_path, monkeypatch)
+    with get_conn(site_id="sagd-demo-01") as db:
+        for _ in range(2):
+            notify(
+                db,
+                "sagd-demo-01",
+                "HANDOVER",
+                "Handover awaiting review · admin",
+                dedup_key=notification_key("sagd-demo-01", "HANDOVER", "rep-1"),
+            )
+            notify(
+                db,
+                "sagd-demo-01",
+                "APPROVAL",
+                "Review requested · PI-204A",
+                dedup_key=notification_key("sagd-demo-01", "APPROVAL", "req-1"),
+            )
+        cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE site_id='sagd-demo-01' AND category IN ('HANDOVER','APPROVAL')"
+        ).fetchone()["n"]
+        assert cnt == 2

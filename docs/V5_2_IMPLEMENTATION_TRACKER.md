@@ -28,10 +28,10 @@ PostgreSQL database or the running Compose stack.
 | ID | Requirement | Status |
 |---|---|---|
 | P1-001 | Canonical identity correctness | VERIFIED | Migration `0013_alarm_identity_v2` rekeys lifecycle records as compact JSON tuples; delimiter values and NULL markers remain distinct. PostgreSQL 16 upgrade/downgrade tests and SQLite identity regressions pass; downgrade restores legacy-safe IDs and refuses ambiguous values. |
-| P1-002 | Canonical alarm metadata | NOT_STARTED |
+| P1-002 | Canonical alarm metadata | VERIFIED | Migration `0014_canonical_alarm_metadata` adds `canonical_alarm_id` as the primary key on `alarm_tags` (replaces global `tag_name` PK), updates `backend/core/models.py` and `backend/core/database.py`, and updates `GET /api/v1/alarms/{alarm_id}` to resolve metadata by canonical identity. Verified by `test_p1_002_canonical_alarm_metadata_isolates_reused_tags_and_sites` and PostgreSQL 16 schema parity (`14 passed`). |
 | P1-003 | Correct unresolved alarm calculations | VERIFIED | operator dashboard (`frontend/src/app/page.tsx`) now renders only unresolved unacknowledged alarms from the new `overview.unresolved_unack` field, sourced from `backend/services/analytics.py:255` (`unresolved_alarms`) and returned directly by `get_overview_metrics` without the old latest-8 events fetch. `tests/integration/test_platform.py::test_state_carries_between_shifts` confirms the unresolved alarm survives an 8-hour window, rejects duplicate acknowledgement, and disappears on clear.
-| P1-004 | Correct activation and recurrence counts | NOT_STARTED |
-| P1-005 | Notification deduplication | NOT_STARTED |
+| P1-004 | Correct activation and recurrence counts | VERIFIED | `GET /api/v1/alarms` (`backend/api/routes/alarms.py`) `repeat_count` now counts distinct `alarm_instances` matching the full canonical `(site_id, tag_name, asset_id, console_id, alarm_type)` identity up to `occurred_at` rather than raw `ACTIVE` events by `tag_name` alone. Verified by `test_p1_004_list_alarms_repeat_count_uses_canonical_instances`. |
+| P1-005 | Notification deduplication | VERIFIED | All `notify(...)` call sites (`ALARM`, `CHATTERING`, `FLOOD`, `HANDOVER`, `APPROVAL`, `INCIDENT`) now supply deterministic `dedup_key` values backed by `ix_notifications_dedup` (`ON CONFLICT (site_id, dedup_key)`). Verified by `test_notification_deduplication_and_outbox_leases` and `test_p1_005_handover_and_approval_notifications_deduplicate`. |
 | P1-006 | Alarm frontend acknowledgement behaviour | IMPLEMENTED (drawer uses `activation.can_acknowledge`; not browser-tested on a cleared alarm) |
 
 ## Phase 3 — Machine learning
@@ -101,3 +101,10 @@ approves and the service is available.
 - Frontend: tests (**9 passed**), typecheck, lint and production build passed.
 - The PostgreSQL run caught and fixed an Alembic revision identifier longer
   than its 32-character version column.
+
+## Verification update — 2026-12-18 (P1-002, P1-004, P1-005, SAGD workbook)
+
+- Targeted integration + PostgreSQL 16 (`DRISHYA_TEST_POSTGRES_URL` on `postgres:16-alpine`): `python -m pytest -v tests/integration/test_outbox_and_lifecycle_edge_cases.py tests/integration/test_alarm_lifecycle_postgres.py` → **28 passed** (14 edge-case/P1 tests + 14 PostgreSQL 16 tests including `0014_canonical_alarm_metadata`).
+- Licensed SAGD workbook suite (`DRISHYA_SAGD_DATASET_PATH=C:\Users\anura\Downloads\IM009B-XLS-ENG (6).xlsx`): `python -m pytest -v tests/test_sagd_pipeline.py` → **8 passed**.
+- Frontend: `npm run lint`, `npm run typecheck`, `npm test -- --run` (**9 passed**), and `npm run build` (**24 routes**) passed.
+- GitHub Actions `main` (`58c1d71`, run `50321039300`): `frontend` and `lifecycle-postgres` passed; `backend-and-ml` and `deployment` failed.
