@@ -12,6 +12,7 @@ from backend.app.config import settings
 from backend.core.database import get_conn, record_audit
 from backend.core.security import get_current_actor, permission
 from backend.services.dataset_jobs import enqueue, job_history, job_status
+from backend.services.filenames import safe_source_name
 from backend.services.sagd_import import dataset_status, import_history
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
@@ -77,6 +78,7 @@ async def upload(
     mode: str = Query("dry_run", pattern="^(dry_run|apply)$"),
     version: str = Query("v1", max_length=64),
     replace: bool = Query(False),
+    filename: str | None = Query(None, max_length=255),
     actor=Depends(permission("write:all")),
 ):
     path = getattr(request.state, "upload_path", None)
@@ -96,6 +98,7 @@ async def upload(
                 version=version,
                 replace_existing=replace,
                 payload=payload,
+                source_filename=safe_source_name(filename),
             )
             record_audit(
                 db,

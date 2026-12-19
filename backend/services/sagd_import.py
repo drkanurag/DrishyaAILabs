@@ -625,6 +625,7 @@ def import_workbook(
     check_active_revision: bool = False,
     progress_callback: Callable[[int], None] | None = None,
     parse_progress_callback: Callable[[int], None] | None = None,
+    source_filename: str | None = None,
 ) -> dict[str, Any]:
     """Validate one workbook and optionally store it for one site."""
     resolved = Path(path)
@@ -712,13 +713,14 @@ def import_workbook(
             DATASET_NAME,
             version,
             version,
-            resolved.name,
+            source_filename if source_filename is not None else resolved.name,
             digest,
             "sagd-workbook-v2",
             summary["sheets"]["historical_rows"],
             json.dumps(
                 {
-                    "sheet_names": bundle.raw_viz_df.attrs.get("sheet_names", []),
+                    "sheet_names": bundle.audit.get("workbook_sheet_names", []),
+                    "sheet_mapping": bundle.audit.get("sheet_mapping", {}),
                     "timezone": "unknown; source timestamps remain timezone-naive",
                 },
                 ensure_ascii=False,

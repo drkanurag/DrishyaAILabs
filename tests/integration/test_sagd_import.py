@@ -529,3 +529,91 @@ def test_repeat_upload_skips_parsing_via_digest_check(tmp_path: Path, monkeypatc
             )
             assert second["status"] == "ALREADY_IMPORTED"
             assert second["import_id"] == first["import_id"]
+
+
+def test_queued_import_records_real_filename_and_sheet_mapping(tmp_path: Path) -> None:
+    import json
+
+    from backend.core.database import get_conn
+    from backend.services.dataset_jobs import process_next
+
+    workbook = _synthetic_workbook(tmp_path / "queued.xlsx")
+    with _client(tmp_path) as client:
+        _login(client, "admin")
+        queued = client.post(
+            "/api/v1/datasets/imports?mode=apply&version=prov-v1"
+            "&filename=Plant%20A%20..%2F..%2Fdata.xlsx",
+            content=workbook.read_bytes(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert queued.status_code == 202
+        assert process_next(SITE, "test-worker") is True
+        with get_conn() as db:
+            row = db.execute(
+                "SELECT source_filename, source_metadata FROM dataset_revisions "
+                "WHERE site_id=:p0 AND dataset_version=:p1",
+                (SITE, "prov-v1"),
+            ).fetchone()
+    assert row["source_filename"] == "data.xlsx"
+    meta = json.loads(row["source_metadata"])
+    assert meta["sheet_names"]
+    assert meta["sheet_mapping"]["Data for Visualization"]
+
+
+def test_queued_import_without_filename_is_explicitly_unavailable(tmp_path: Path) -> None:
+    from backend.core.database import get_conn
+    from backend.services.dataset_jobs import process_next
+    from backend.services.filenames import UNAVAILABLE
+
+    workbook = _synthetic_workbook(tmp_path / "queued.xlsx")
+    with _client(tmp_path) as client:
+        _login(client, "admin")
+        client.post(
+            "/api/v1/datasets/imports?mode=apply&version=noname-v1",
+            content=workbook.read_bytes(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert process_next(SITE, "test-worker") is True
+        with get_conn() as db:
+            row = db.execute(
+                "SELECT source_filename FROM dataset_revisions WHERE dataset_version=:p0",
+                ("noname-v1",),
+            ).fetchone()
+    assert row["source_filename"] == UNAVAILABLE
+
+
+def test_variant_sheet_names_are_recorded_but_canonical_source_sheet_is_kept(
+    tmp_path: Path,
+) -> None:
+    from openpyxl import load_workbook
+
+    from backend.core.database import get_conn
+    from backend.services.dataset_jobs import process_next
+
+    path = _synthetic_workbook(tmp_path / "variant.xlsx")
+    wb = load_workbook(path)
+    # openpyxl appends "1" when renaming a sheet to the same case-insensitive name directly.
+    targets = [ws.title.upper() for ws in wb.worksheets]
+    for i, ws in enumerate(wb.worksheets):
+        ws.title = f"__tmp_sheet_{i}"
+    for ws, target in zip(wb.worksheets, targets):
+        ws.title = target
+    wb.save(path)
+    with _client(tmp_path) as client:
+        _login(client, "admin")
+        client.post(
+            "/api/v1/datasets/imports?mode=apply&version=variant-v1&filename=variant.xlsx",
+            content=path.read_bytes(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert process_next(SITE, "test-worker") is True
+        with get_conn() as db:
+            sheets = {
+                r["source_sheet"]
+                for r in db.execute(
+                    "SELECT DISTINCT source_sheet FROM historical_alarm_observations "
+                    "WHERE site_id=:p0",
+                    (SITE,),
+                ).fetchall()
+            }
+    assert sheets == {"Data for Visualization"}

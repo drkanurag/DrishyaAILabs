@@ -310,6 +310,11 @@ def load_sagd_workbook(workbook_path: str | Path | None = None, progress_callbac
                 raise ValueError(f"Workbook is missing required sheet {expected!r}.")
             return found
 
+        sheet_mapping = {
+            expected.strip(): actual_sheet(expected)
+            for expected in (VIZ_SHEET, TRAINING_SHEET, TEST_SHEET, MARKOV_SHEET)
+        }
+
         raw_viz = xl.parse(actual_sheet(VIZ_SHEET))
         if progress_callback:
             progress_callback(8)
@@ -355,6 +360,8 @@ def load_sagd_workbook(workbook_path: str | Path | None = None, progress_callbac
         "train_rows": int(len(train_df)),
         "test_rows": int(len(test_df)),
         "viz_rows": int(len(viz_df)),
+        "workbook_sheet_names": list(workbook_sheet_names),
+        "sheet_mapping": sheet_mapping,
         "unexpected_sheets": sorted(
             name
             for name in workbook_sheet_names

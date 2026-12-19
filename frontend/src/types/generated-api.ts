@@ -2289,6 +2289,7 @@ export interface operations {
                 mode?: string;
                 version?: string;
                 replace?: boolean;
+                filename?: string | null;
             };
             header?: never;
             path?: never;

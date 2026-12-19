@@ -2352,6 +2352,23 @@
               "title": "Replace",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filename"
+            }
           }
         ],
         "responses": {

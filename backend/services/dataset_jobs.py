@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.database import Database, get_conn
+from backend.services.filenames import UNAVAILABLE
 from backend.services.sagd_import import import_workbook
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ def enqueue(
     version: str,
     replace_existing: bool,
     payload: bytes,
+    source_filename: str | None = None,
 ) -> dict[str, Any]:
     if mode not in {"dry_run", "apply"}:
         raise ValueError("Unsupported import job mode.")
@@ -42,11 +44,11 @@ def enqueue(
     db.execute(
         """INSERT INTO dataset_import_jobs
            (job_id, site_id, user_id, mode, version, replace_existing,
-            expected_active_revision, payload, status, attempts, progress,
+            expected_active_revision, payload, source_filename, status, attempts, progress,
             available_at, lease_until, claim, result, last_error, error_history,
             created_at, updated_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,'PENDING',0,0,
-                   :p8,NULL,NULL,NULL,NULL,'[]',:p9,:p9)""",
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,'PENDING',0,0,
+                   :p9,NULL,NULL,NULL,NULL,'[]',:p10,:p10)""",
         (
             job_id,
             site_id,
@@ -56,6 +58,7 @@ def enqueue(
             replace_existing,
             active["active_import_id"] if active else None,
             payload,
+            source_filename,
             int(now.timestamp()),
             now.isoformat(),
         ),
@@ -173,7 +176,7 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
     lock_clause = " FOR UPDATE SKIP LOCKED" if pg else ""
     row = db.execute(
         f"""SELECT job_id, user_id, mode, version, replace_existing,
-                   expected_active_revision, payload, attempts
+                   expected_active_revision, payload, source_filename, attempts
             FROM dataset_import_jobs
             WHERE site_id=:p0 AND attempts < :p1 AND
                   ((status='PENDING' AND available_at <= :p2)
@@ -270,6 +273,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 parse_progress_callback=lambda percent: update_progress(
                     percent, separate=True
                 ),
+                source_filename=job.get("source_filename") or UNAVAILABLE,
             )
             # Commit revision publication and job completion atomically behind
             # the active claim fence so a crash between them cannot leave an

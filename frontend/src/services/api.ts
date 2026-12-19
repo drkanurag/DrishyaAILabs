@@ -492,6 +492,7 @@ export const api = {
       mode,
       version,
       replace: String(replace),
+      filename: file.name,
     });
     const controller = new AbortController();
     const timeoutMs = options.timeoutMs ?? 60000;

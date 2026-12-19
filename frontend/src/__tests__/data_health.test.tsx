@@ -78,3 +78,16 @@ it("keeps Import disabled when a stale preview for file A resolves after selecti
   }) as HTMLButtonElement;
   expect(importBtn.disabled).toBe(true);
 });
+
+it("sends the selected file name as provenance", async () => {
+  const fetchMock = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(
+      new Response(JSON.stringify({ job_id: "j1", status: "PENDING" }), {
+        status: 202,
+      }),
+    );
+  await api.uploadDataset(new File(["x"], "Plant A.xlsx"), "dry_run", "v1");
+  expect(String(fetchMock.mock.calls[0][0])).toContain("filename=Plant+A.xlsx");
+  fetchMock.mockRestore();
+});
