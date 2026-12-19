@@ -189,6 +189,40 @@ def test_clean_alarm_data_with_report_logs_real_changes() -> None:
     assert cleaned.loc[0, "Severity"] == "High"
 
 
+def test_clean_alarm_data_handles_nullable_string_dtype() -> None:
+    df = pd.DataFrame(
+        {
+            "Timestamp": ["2025-01-01 00:00:00", "2025-01-01 00:01:00"],
+            "Alarm_Type": pd.Series([" Pressure_Alarm ", pd.NA], dtype="string"),
+            "Location": pd.Series(["Plant_A", "Plant_A"], dtype="string"),
+            "Device_ID": pd.Series(["D001", "D001"], dtype="string"),
+            "Severity": pd.Series(["high", "low"], dtype="string"),
+            "Status": pd.Series(["Open", "Closed"], dtype="string"),
+            "Root_Cause": pd.Series([pd.NA, "Process"], dtype="string"),
+            "Department": pd.Series(["Ops", "Ops"], dtype="string"),
+            "Duration_Minutes": [10, 20],
+            "Response_Time_Minutes": [2, 3],
+            "Frequency": [1, 2],
+            "Previous_Alarm_Count": [0, 1],
+        }
+    )
+    cleaned, report = clean_alarm_data_with_report(df)
+    assert report["missing_categoricals_set_unknown"] == 2
+    assert cleaned.loc[1, "Alarm_Type"] == "Unknown"
+    assert cleaned.loc[0, "Root_Cause"] == "Unknown"
+
+
+def test_backend_dockerfile_installs_pinned_runtime_with_openpyxl() -> None:
+    repo = Path(__file__).resolve().parents[2]
+    dockerfile = (repo / "docker" / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "requirements-runtime.txt" in dockerfile
+    runtime = (repo / "requirements-runtime.txt").read_text(encoding="utf-8")
+    docker_runtime = (repo / "docker" / "runtime.txt").read_text(encoding="utf-8")
+    for pkg in ("pandas==", "openpyxl=="):
+        assert pkg in runtime
+        assert pkg in docker_runtime
+
+
 def test_load_verified_joblib_enforces_containment_and_sha256(tmp_path: Path) -> None:
     registry_dir = tmp_path / "models" / "registry"
     registry_dir.mkdir(parents=True)

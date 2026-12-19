@@ -137,19 +137,21 @@ def clean_alarm_data_with_report(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     replaced_unknowns = 0
     for col in ["Alarm_Type", "Location", "Device_ID", "Status", "Root_Cause", "Department", "Severity"]:
         if col in cleaned.columns:
-            orig = cleaned[col].astype(str)
-            stripped = orig.str.strip()
-            trimmed_cells += int((orig != stripped).sum())
-            cleaned[col] = stripped
-    if "Severity" in cleaned.columns:
-        cleaned["Severity"] = cleaned["Severity"].str.title().replace(
-            {"Critical": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"}
-        )
+            missing_orig = cleaned[col].isna()
+            orig_str = cleaned[col].where(~missing_orig, "").astype(str)
+            stripped = orig_str.str.strip()
+            trimmed_cells += int(((orig_str != stripped) & ~missing_orig).sum())
+            if col == "Severity":
+                cleaned[col] = stripped.mask(missing_orig, "Unknown").str.title().replace(
+                    {"Critical": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"}
+                )
+            else:
+                cleaned[col] = stripped.mask(missing_orig, np.nan)
     for col in ["Alarm_Type", "Location", "Device_ID", "Root_Cause", "Department"]:
         if col in cleaned.columns:
-            missing_mask = cleaned[col].isin(["nan", "None", ""])
+            missing_mask = cleaned[col].isna() | cleaned[col].astype(str).isin(["nan", "None", ""])
             replaced_unknowns += int(missing_mask.sum())
-            cleaned[col] = cleaned[col].mask(missing_mask, "Unknown")
+            cleaned[col] = cleaned[col].where(~missing_mask, "Unknown")
 
     imputed_numeric: dict[str, int] = {}
     for col in ["Duration_Minutes", "Response_Time_Minutes", "Frequency", "Previous_Alarm_Count"]:
