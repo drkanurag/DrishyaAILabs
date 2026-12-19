@@ -294,3 +294,64 @@ header > div {
 .react-flow__controls-button svg {
   fill: #e1ffff !important;
 }
+/* Theme surfaces and semantic colors */
+:root {
+  color-scheme: dark;
+  --background: #000000;
+  --shell: #050505;
+  --surface: #0d0d0d;
+  --surface-elevated: #1a1a1a;
+  --primary: #55ded4;
+  --secondary: #78baf2;
+  --success: #55d89a;
+  --warning: #ffc667;
+  --danger: #ff7184;
+  --text-primary: #f4f5f5;
+  --text-secondary: #adb7b6;
+  --border: rgba(255, 255, 255, 0.18);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #f3f7f6;
+  --shell: #ffffff;
+  --surface: #ffffff;
+  --surface-elevated: #e8f0ee;
+  --primary: #006e67;
+  --secondary: #146a9e;
+  --success: #087e50;
+  --warning: #875500;
+  --danger: #b31f39;
+  --text-primary: #142725;
+  --text-secondary: #4d6561;
+  --border: rgba(22, 56, 52, 0.2);
+}
+.ambient-bg {
+  background-image: none;
+}
+.glass-card,
+.panel {
+  background: var(--surface);
+  border-color: var(--border);
+}
+.field,
+option {
+  background: var(--surface-elevated);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+.panel small,
+.panel p,
+.panel dt {
+  color: var(--text-secondary);
+}
+.panel summary,
+.panel a {
+  color: var(--primary);
+}
+.login {
+  background: var(--background);
+}
+:root[data-theme="light"] .glass-card,
+:root[data-theme="light"] .panel {
+  box-shadow: 0 8px 24px rgba(20, 50, 46, 0.08);
+}

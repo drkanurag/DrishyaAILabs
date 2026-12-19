@@ -222,6 +222,8 @@ Keep the authorized workbook outside Git, CI artifacts, and external services. P
 1. Choose **Dry run** first to validate rows, rejected entries, and repeated fields without creating a revision.
 2. Run **Apply** to enqueue a site-scoped, leased import job. Revision publication and `COMPLETED` job status commit **atomically** behind the active claim fence — a lost lease or crash rolls back cleanly without leaving an orphaned published revision.
 
+After a completed Apply, the active revision is stored in the configured site database and is available to that site without another upload. Keep the database and its backups across restarts; a temporary database or `docker compose down -v` discards stored data. Use Data Health again to import a different revision, and review replacement options before changing the active dataset.
+
 ### Environment Variables
 
 | Variable | Required | Default / Example | Purpose |

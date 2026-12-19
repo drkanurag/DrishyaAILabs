@@ -36,6 +36,7 @@ def _client(tmp_path: Path) -> TestClient:
     settings.DATABASE_URL = f"sqlite:///{tmp_path / 'sagd.db'}"
     settings.REDIS_URL = None
     settings.ENVIRONMENT = "SIMULATION"
+    settings.ALLOW_EPHEMERAL_SECRET = True
     settings.SEED = True
     settings.DEMO_PASSWORD = PASSWORD
     from backend.app.main import app
@@ -391,9 +392,10 @@ def test_synthetic_workbook_import_keeps_duplicate_source_rows(tmp_path: Path) -
     assert reversed_filter.status_code == 422
 
 
-def test_upload_creates_a_leased_import_job(tmp_path: Path) -> None:
+def test_upload_creates_a_leased_import_job(tmp_path: Path, monkeypatch) -> None:
     from backend.core.database import get_conn
     from backend.services.dataset_jobs import process_next
+    from backend.services import sagd_import
 
     workbook = _synthetic_workbook(tmp_path / "queued.xlsx")
     with _client(tmp_path) as client:
@@ -406,8 +408,22 @@ def test_upload_creates_a_leased_import_job(tmp_path: Path) -> None:
         assert queued.status_code == 202
         job_id = queued.json()["job_id"]
         assert queued.json()["status"] == "PENDING"
+        observed = []
+        original_load = sagd_import.load_bundle
+
+        def observing_load(path, callback):
+            def observe(percent):
+                callback(percent)
+                status = client.get(f"/api/v1/datasets/imports/{job_id}")
+                assert status.status_code == 200
+                observed.append(status.json()["progress"])
+
+            return original_load(path, observe)
+        
+        monkeypatch.setattr(sagd_import, "load_bundle", observing_load)
 
         assert process_next(SITE, "test-worker") is True
+        assert observed == [8, 10, 12, 14]
         status = client.get(f"/api/v1/datasets/imports/{job_id}")
         assert status.status_code == 200
         assert status.json()["status"] == "COMPLETED"
@@ -418,3 +434,98 @@ def test_upload_creates_a_leased_import_job(tmp_path: Path) -> None:
                 (SITE,),
             ).fetchone()
         assert active is not None
+
+def test_parse_does_not_lock_sqlite_and_rechecks_revision(tmp_path, monkeypatch):
+    import sqlite3
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import URL
+    from backend.core.database import Database
+    from backend.services import sagd_import
+
+    db_path = tmp_path / "parse-lock.db"
+    workbook = tmp_path / "stub.xlsx"
+    workbook.write_bytes(b"stub")
+    engine = create_engine(URL.create("sqlite", database=str(db_path)))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE dataset_active (site_id TEXT PRIMARY KEY, active_import_id TEXT)")
+        conn.exec_driver_sql(
+            "CREATE TABLE dataset_revisions (site_id TEXT, file_sha256 TEXT, status TEXT, import_id TEXT, imported_rows INTEGER, coverage_start TEXT, coverage_end TEXT)"
+        )
+        conn.exec_driver_sql("INSERT INTO dataset_active VALUES ('site', 'old')")
+
+    def parse(_path):
+        with sqlite3.connect(db_path, timeout=0.1) as other:
+            other.execute("UPDATE dataset_active SET active_import_id='new' WHERE site_id='site'")
+        return None
+
+    monkeypatch.setattr(sagd_import, "load_bundle", parse)
+    with engine.begin() as conn:
+        with pytest.raises(ValueError, match="Active dataset revision changed"):
+            sagd_import.import_workbook(Database(conn), workbook, "site", "admin", expected_active_revision="old", check_active_revision=True)
+    engine.dispose()
+
+def test_parse_progress_is_fenced_by_claim(tmp_path: Path, monkeypatch) -> None:
+    from backend.core.database import get_conn
+    from backend.services.dataset_jobs import process_next
+    from backend.services import sagd_import
+
+    workbook = _synthetic_workbook(tmp_path / "lease-lost.xlsx")
+    with _client(tmp_path) as client:
+        _login(client, "admin")
+        queued = client.post(
+            "/api/v1/datasets/imports?mode=apply&version=lost-v1",
+            content=workbook.read_bytes(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert queued.status_code == 202
+        job_id = queued.json()["job_id"]
+
+        def lose_claim(_path, callback):
+            with get_conn(site_id=SITE) as db:
+                db.execute(
+                    "UPDATE dataset_import_jobs SET claim=:p0 WHERE site_id=:p1 AND job_id=:p2",
+                    ("new-owner", SITE, job_id),
+                )
+            callback(8)
+            pytest.fail("An old worker must stop after losing its claim")
+
+        monkeypatch.setattr(sagd_import, "load_bundle", lose_claim)
+        assert process_next(SITE, "old-worker") is True
+        with get_conn(site_id=SITE) as db:
+            job = db.execute(
+                "SELECT status, claim, progress FROM dataset_import_jobs WHERE site_id=:p0 AND job_id=:p1",
+                (SITE, job_id),
+            ).fetchone()
+            active = db.execute("SELECT active_import_id FROM dataset_active WHERE site_id=:p0", (SITE,)).fetchone()
+        assert job["status"] == "RUNNING"
+        assert job["claim"] == "new-owner"
+        assert job["progress"] == 5
+        assert active is None
+
+
+def test_repeat_upload_skips_parsing_via_digest_check(tmp_path: Path, monkeypatch) -> None:
+    from backend.core.database import get_conn
+    from backend.services import sagd_import
+
+    workbook = _synthetic_workbook(tmp_path / "repeat.xlsx")
+    with _client(tmp_path):
+        with get_conn(site_id=SITE) as db:
+            first = import_workbook(db, workbook, SITE, "admin", version="rep-v1")
+            assert first["status"] == "IMPORTED"
+
+        def fail_if_parsed(*_args, **_kwargs):
+            pytest.fail("Repeat upload with matching SHA-256 must not re-parse workbook")
+
+        monkeypatch.setattr(sagd_import, "load_bundle", fail_if_parsed)
+        with get_conn(site_id=SITE) as db:
+            second = import_workbook(
+                db,
+                workbook,
+                SITE,
+                "admin",
+                version="rep-v2",
+                expected_active_revision=first["import_id"],
+                check_active_revision=True,
+            )
+            assert second["status"] == "ALREADY_IMPORTED"
+            assert second["import_id"] == first["import_id"]

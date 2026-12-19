@@ -9,17 +9,29 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.model_loader import sha256_file
 from src.sagd_chattering import FEATURE_COLUMNS, _make_preprocessor
-from src.sagd_data import load_sagd_workbook
+from src.sagd_data import load_sagd_workbook, resolve_workbook_path
 from src.sagd_markov import STATES, _build_transition_matrices, _steady_state
 
 
+def _workbook_available() -> bool:
+    try:
+        return resolve_workbook_path(ROOT).is_file()
+    except FileNotFoundError:
+        return False
+
+
+@unittest.skipUnless(
+    _workbook_available(),
+    "Licensed SAGD workbook not present locally (set DRISHYA_SAGD_DATASET_PATH or place "
+    "IM009B-XLS-ENG.xlsx in data/). See README.md for instructions.",
+)
 class TestSAGDPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -58,6 +70,9 @@ class TestSAGDPipeline(unittest.TestCase):
         for name in ["logistic_regression", "decision_tree", "random_forest", "xgboost"]:
             model_path = ROOT / "models" / f"chattering_{name}.joblib"
             self.assertTrue(model_path.exists(), f"Missing model: {model_path}")
+            # Record digest check before deserialization; legacy research models live outside registry.
+            digest = sha256_file(model_path)
+            self.assertEqual(len(digest), 64)
             model = joblib.load(model_path)
             probs = model.predict_proba(sample)[:, 1]
             self.assertEqual(probs.shape, (5,))

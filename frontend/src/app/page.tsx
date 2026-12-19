@@ -229,7 +229,7 @@ export default function OverviewPage() {
   if (!loading && !overview)
     return (
       <div role="alert" className="panel p-4 text-sm space-y-2">
-        <p className="text-[#F05D70]">
+        <p className="text-[var(--danger)]">
           Overview unavailable{overviewRes.error ? `: ${overviewRes.error}` : "."}
         </p>
         <button
@@ -336,9 +336,9 @@ export default function OverviewPage() {
         <AnimatedCard glow>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Bell className="w-4 h-4 text-[#F05D70]" /> Active Alarms
+              <Bell className="w-4 h-4 text-[var(--danger)]" /> Active Alarms
             </span>
-            <span className="text-[11px] text-[#F05D70]">Current state</span>
+            <span className="text-[11px] text-[var(--danger)]">Current state</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.active_alarms} />
@@ -355,10 +355,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-[#FFB547]" />{" "}
+              <Flame className="w-4 h-4 text-[var(--warning)]" />{" "}
               <Link href="/floods">Flood Windows</Link>
             </span>
-            <span className="text-[11px] text-[#FFB547]">{hours}h window</span>
+            <span className="text-[11px] text-[var(--warning)]">{hours}h window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.flood_windows} />
@@ -371,10 +371,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
+              <Activity className="w-4 h-4 text-[var(--primary)]" />{" "}
               <Link href="/bad-actors">Chattering Tags</Link>
             </span>
-            <span className="text-[11px] text-[#18D7CB]">30m Window</span>
+            <span className="text-[11px] text-[var(--primary)]">30m Window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.chattering_tags} />
@@ -387,10 +387,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" />{" "}
+              <ShieldAlert className="w-4 h-4 text-[var(--secondary)]" />{" "}
               <Link href="/incidents">Open Incidents</Link>
             </span>
-            <span className="text-[11px] text-[#36A9F5]">Workflow</span>
+            <span className="text-[11px] text-[var(--secondary)]">Workflow</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.open_incidents} />
@@ -559,7 +559,7 @@ export default function OverviewPage() {
             <span className="text-[var(--text-secondary)] max-w-[65%]">
               {overview.risk_explanation || "No data"}
             </span>
-            <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547] font-semibold">
+            <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[var(--warning)] font-semibold">
               {overview.plant_risk_level}{" "}
             </span>
           </div>
@@ -632,7 +632,7 @@ export default function OverviewPage() {
                     </td>
                     <td className="py-2.5 pr-3">
                       <span
-                        className="text-[#F05D70] font-medium"
+                        className="text-[var(--danger)] font-medium"
                       >
                         {ev.state}
                       </span>
@@ -671,7 +671,7 @@ export default function OverviewPage() {
                   Recurring alarm summary
                 </h2>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[#36A9F5]">
+              <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[var(--secondary)]">
                 Evidence-Backed
               </span>
             </div>

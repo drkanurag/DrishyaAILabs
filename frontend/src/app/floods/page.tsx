@@ -21,16 +21,32 @@ export default function AlarmFloodsPage() {
   const [floods, setFloods] = useState<FloodWindow[]>([]);
   const [threshold, setThreshold] = useState(10);
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
     Promise.all([
       api.getFloods(site, hours),
       api.getOverview(site, hours),
-    ]).then(([f, o]) => {
-      setFloods(f.flood_windows);
-      setThreshold(f.isa18_threshold_per_10m);
-      setOverview(o);
-    });
+    ])
+      .then(([f, o]) => {
+        if (!active) return;
+        setFloods(f.flood_windows);
+        setThreshold(f.isa18_threshold_per_10m);
+        setOverview(o);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Failed to load flood windows.");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -45,6 +61,17 @@ export default function AlarmFloodsPage() {
           alarms / 10 min per operator console)
         </p>
       </div>
+
+      {loading && (
+        <p role="status" className="text-xs text-[var(--text-secondary)]">
+          Loading flood windows…
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="panel text-xs text-[#F05D70]">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <AnimatedCard>

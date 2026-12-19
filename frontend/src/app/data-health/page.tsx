@@ -46,9 +46,24 @@ export default function DataHealthPage() {
   );
 
   const scopeKey = JSON.stringify([siteId]);
-  const statusRes = useScopedResource(scopeKey, Boolean(siteId), loadStatus, refreshTick);
-  const importsRes = useScopedResource(scopeKey, Boolean(siteId), loadImports, refreshTick);
-  const qualityRes = useScopedResource(scopeKey, Boolean(siteId), loadQuality, refreshTick);
+  const statusRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadStatus,
+    refreshTick,
+  );
+  const importsRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadImports,
+    refreshTick,
+  );
+  const qualityRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadQuality,
+    refreshTick,
+  );
 
   const status = statusRes.data;
   const quality = qualityRes.data;
@@ -86,27 +101,53 @@ export default function DataHealthPage() {
       );
       if (controller.signal.aborted) return;
       setMessage(`Queued import ${job.job_id}.`);
-      for (let elapsed = 0; elapsed < 300000; elapsed += 1500) {
+      for (const deadline = Date.now() + 300000; Date.now() < deadline; ) {
         if (controller.signal.aborted) return;
         if (job.status === "COMPLETED" || job.status === "FAILED") break;
+        const waitMs = Math.min(1500, Math.max(0, deadline - Date.now()));
+        if (waitMs <= 0) break;
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 1500);
-          controller.signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
+          const finish = () => {
+            clearTimeout(timer);
+            controller.signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, waitMs);
+          controller.signal.addEventListener("abort", finish, { once: true });
+        });
+        const remainingMs = deadline - Date.now();
+        if (controller.signal.aborted || remainingMs <= 0) break;
+        const pollController = new AbortController();
+        const abortPoll = () => pollController.abort();
+        controller.signal.addEventListener("abort", abortPoll, { once: true });
+        const deadlineTimer = setTimeout(abortPoll, remainingMs);
+        try {
+          job = await api.datasetImportJob(job.job_id, siteId, {
+            signal: pollController.signal,
+            suppressGlobalError: true,
+          });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          if (pollController.signal.aborted) break;
+          if (
+            err instanceof ApiError &&
+            (err.status === 0 || err.status >= 500)
+          ) {
+            setMessage(
+              `Status temporarily unavailable for import ${job.job_id}. Retrying...`,
+            );
+            continue;
+          }
+          throw new ApiError(
+            `Could not check import ${job.job_id}. Check Import jobs before starting another import.`,
+            err instanceof ApiError ? err.status : 0,
           );
-        });
-        if (controller.signal.aborted) return;
-        job = await api.datasetImportJob(job.job_id, siteId, {
-          signal: controller.signal,
-          suppressGlobalError: true,
-        });
+        } finally {
+          clearTimeout(deadlineTimer);
+          controller.signal.removeEventListener("abort", abortPoll);
+        }
         setMessage(
-          `${job.status === "RUNNING" ? "Processing" : "Waiting"} · ${job.progress ?? 0}%`,
+          `${job.status === "RUNNING" ? "Processing" : "Waiting"} · ${job.progress ?? 0}%. Progress can pause while the workbook is parsed or saved.`,
         );
       }
       if (controller.signal.aborted) return;
@@ -115,7 +156,9 @@ export default function DataHealthPage() {
       if (job.status !== "COMPLETED" || !job.result) {
         load();
         setMessage(
-          `Import ${job.job_id} is still running. Its status is saved in Import jobs.`,
+          "Import " +
+            job.job_id +
+            " has no confirmed result yet. Check Import jobs before starting another import.",
         );
         return;
       }
@@ -216,7 +259,9 @@ export default function DataHealthPage() {
       </div>
 
       <AnimatedCard>
-        <h2 className="text-sm font-semibold mb-3">Source quality and provenance</h2>
+        <h2 className="text-sm font-semibold mb-3">
+          Source quality and provenance
+        </h2>
         {quality?.available && quality.revision ? (
           <>
             <div className="grid grid-cols-2 gap-3 text-xs md:grid-cols-4">
@@ -227,10 +272,16 @@ export default function DataHealthPage() {
                 ["Imported rows", quality.revision.imported_rows],
                 ["Rejected rows", quality.revision.rejected_rows],
                 ["Repeated rows retained", quality.revision.duplicate_rows],
-                ["Coverage start", quality.revision.coverage_start || "Unknown"],
+                [
+                  "Coverage start",
+                  quality.revision.coverage_start || "Unknown",
+                ],
                 ["Coverage end", quality.revision.coverage_end || "Unknown"],
               ].map(([label, value]) => (
-                <div key={String(label)} className="rounded border border-[var(--border)] p-2">
+                <div
+                  key={String(label)}
+                  className="rounded border border-[var(--border)] p-2"
+                >
                   <div className="text-[var(--text-secondary)]">{label}</div>
                   <div className="mt-1 break-words">{String(value)}</div>
                 </div>
@@ -240,9 +291,15 @@ export default function DataHealthPage() {
               Timezone:{" "}
               {String(quality.revision.source_metadata.timezone || "Unknown")} ·
               Timestamp order:{" "}
-              {String(quality.revision.quality_report.audit?.viz_is_chronological ?? "Not measured")} ·
-              Precision:{" "}
-              {String(quality.revision.quality_report.audit?.viz_timestamp_precision || "Not measured")}
+              {String(
+                quality.revision.quality_report.audit?.viz_is_chronological ??
+                  "Not measured",
+              )}{" "}
+              · Precision:{" "}
+              {String(
+                quality.revision.quality_report.audit
+                  ?.viz_timestamp_precision || "Not measured",
+              )}
             </p>
             <ul className="text-xs text-[var(--text-secondary)] mt-3 space-y-1">
               {(quality.limitations || []).map((limitation) => (
@@ -327,9 +384,14 @@ export default function DataHealthPage() {
               </button>
             </div>
           </div>
-          {message ? (
-            <p className="text-xs mt-3 text-[var(--text-secondary)]">{message}</p>
-          ) : null}
+          <p
+            role="status"
+            className={
+              message ? "text-xs mt-3 text-[var(--text-secondary)]" : "sr-only"
+            }
+          >
+            {message}
+          </p>
           {preview?.preview ? (
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -346,7 +408,9 @@ export default function DataHealthPage() {
                 <tbody className="divide-y divide-[var(--border)]">
                   {preview.preview.map((row) => (
                     <tr key={row.source_order}>
-                      <td className="py-2 pr-3 tabular-nums">{row.source_order}</td>
+                      <td className="py-2 pr-3 tabular-nums">
+                        {row.source_order}
+                      </td>
                       <td className="py-2 pr-3">{row.occurred_at}</td>
                       <td className="py-2 pr-3 font-medium">{row.tag_name}</td>
                       <td className="py-2 pr-3">{row.severity}</td>
@@ -447,7 +511,9 @@ export default function DataHealthPage() {
             the live dashboard is empty, but the historical data still loads.
           </li>
           <li>
-            <strong className="text-[var(--text-primary)]">Import failed:</strong>{" "}
+            <strong className="text-[var(--text-primary)]">
+              Import failed:
+            </strong>{" "}
             the history table shows FAILED with the reason in the audit log.
           </li>
           <li>

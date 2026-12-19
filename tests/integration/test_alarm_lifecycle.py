@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
     for key, value in dict(
         DATABASE_URL="sqlite:///" + str(tmp_path / "lifecycle.db"),
         ENVIRONMENT="SIMULATION",
+        ALLOW_EPHEMERAL_SECRET=True,
         SEED=True,
         DEMO_PASSWORD=PASSWORD,
         REDIS_URL=None,

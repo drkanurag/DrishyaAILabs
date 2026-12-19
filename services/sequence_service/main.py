@@ -6,14 +6,15 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from services.auth import require_legacy_service_token
 from src.sequence_pipeline import predict_next_alarm_type
 
 ROOT = Path(__file__).resolve().parents[2]
 MATRIX_PATH = ROOT / "models" / "next_alarm_markov.json"
-app = FastAPI(title="Sequence Service", version="1.0.0")
+app = FastAPI(title="Sequence Service (Deprecated)", version="1.0.0")
 
 
 class NextAlarmRequest(BaseModel):
@@ -30,10 +31,10 @@ def get_matrix() -> dict:
 
 @app.get("/healthz")
 def health() -> dict[str, str]:
-    return {"status": "ok", "service": "sequence"}
+    return {"status": "ok", "service": "sequence", "deprecated": "true"}
 
 
-@app.post("/v1/next-alarm/predictions")
+@app.post("/v1/next-alarm/predictions", dependencies=[Depends(require_legacy_service_token)])
 def predict(request: NextAlarmRequest) -> dict:
     try:
         return {"current_alarm_type": request.current_alarm_type, "predictions": predict_next_alarm_type(get_matrix(), request.current_alarm_type, request.top_k)}

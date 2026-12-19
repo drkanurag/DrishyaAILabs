@@ -9,7 +9,6 @@ if str(ROOT) not in sys.path:
 import numpy as np
 import pandas as pd
 import plotly.express as px
-import plotly.figure_factory as ff
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -20,8 +19,6 @@ from src.alarm_pipeline import (
     load_model,
     predict_alarm_severity,
     resolve_project_paths,
-    RISK_WEIGHTS,
-    SEVERITY_ORDER as PIPELINE_SEVERITY_ORDER,
 )
 
 # ─────────────────────────────────────────────

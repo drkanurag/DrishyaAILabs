@@ -103,7 +103,7 @@ st.sidebar.caption("Chattering model audit")
 st.sidebar.caption("Flood window review")
 
 st.markdown(
-    f"""
+    """
     <div class="topbar">
       <div class="topbar-title">Operations overview</div>
       <div class="status-pill">● Systems nominal</div>

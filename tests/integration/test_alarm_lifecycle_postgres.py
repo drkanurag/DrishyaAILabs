@@ -57,12 +57,14 @@ def postgres_database():
     saved = {
         "DATABASE_URL": settings.DATABASE_URL,
         "ENVIRONMENT": settings.ENVIRONMENT,
+        "ALLOW_EPHEMERAL_SECRET": settings.ALLOW_EPHEMERAL_SECRET,
         "SEED": settings.SEED,
         "DEMO_PASSWORD": settings.DEMO_PASSWORD,
     }
     _clear_schema()
     settings.DATABASE_URL = URL
     settings.ENVIRONMENT = "SIMULATION"
+    settings.ALLOW_EPHEMERAL_SECRET = True
     settings.SEED = True
     settings.DEMO_PASSWORD = PASSWORD
     # The lifespan runs Alembic to head and seeds the demo site.

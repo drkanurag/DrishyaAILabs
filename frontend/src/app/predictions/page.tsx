@@ -50,11 +50,15 @@ function EquipmentWatch() {
   );
 }
 export default function PredictiveIntelligencePage() {
-  const [tagName, setTagName] = useState(
-    new URLSearchParams(location.search).get("tag") || "",
+  const [tagName, setTagName] = useState(() =>
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("tag") || ""
+      : "",
   );
-  const [assetId, setAssetId] = useState(
-    new URLSearchParams(location.search).get("asset") || "",
+  const [assetId, setAssetId] = useState(() =>
+    typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("asset") || ""
+      : "",
   );
   const [chatteringRes, setChatteringRes] =
     useState<ChatteringPrediction | null>(null);

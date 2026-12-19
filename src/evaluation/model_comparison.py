@@ -23,6 +23,76 @@ from src.evaluation.temporal_evaluation import (
 )
 
 
+def compute_chattering_baselines(
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    *,
+    target_col: str,
+    group_col: str = "tag_name",
+    persistence_col: str = "repeat_30m",
+    persistence_threshold: float = 3.0,
+) -> dict[str, dict[str, Any]]:
+    """Compute trivial reference baselines on the held-out split."""
+    y_train = train_df[target_col].to_numpy(dtype=int)
+    y_test = test_df[target_col].to_numpy(dtype=int)
+
+    always_positive_prob = np.ones(len(y_test), dtype=float)
+    baselines: dict[str, dict[str, Any]] = {
+        "always_positive": compute_operator_metrics(y_test, always_positive_prob, 0.5),
+        "majority_class": compute_operator_metrics(
+            y_test, np.full(len(y_test), float(y_train.mean() >= 0.5)), 0.5
+        ),
+    }
+
+    if persistence_col in test_df.columns:
+        persist_pred = (
+            test_df[persistence_col].fillna(0.0).to_numpy(dtype=float)
+            >= persistence_threshold
+        ).astype(float)
+        baselines["persistence_rule"] = compute_operator_metrics(
+            y_test, persist_pred, 0.5
+        )
+    else:
+        baselines["persistence_rule"] = compute_operator_metrics(
+            y_test, np.zeros(len(y_test), dtype=float), 0.5
+        )
+
+    if group_col in train_df.columns and group_col in test_df.columns:
+        prior = float(y_train.mean()) if len(y_train) else 0.0
+        tag_rate = train_df.groupby(group_col)[target_col].mean().to_dict()
+        tag_probs = (
+            test_df[group_col].map(tag_rate).fillna(prior).to_numpy(dtype=float)
+        )
+        baselines["tag_frequency_rule"] = compute_operator_metrics(
+            y_test, tag_probs, 0.5
+        )
+    return baselines
+
+
+def assert_beats_baselines(
+    model_metrics: dict[str, Any],
+    baselines: dict[str, dict[str, Any]],
+    *,
+    metric: str = "pr_auc",
+    fallback_metric: str = "balanced_accuracy",
+) -> None:
+    """Fail promotion if a candidate model does not strictly beat every baseline."""
+    key = metric if model_metrics.get(metric) is not None else fallback_metric
+    model_score = model_metrics.get(key)
+    if model_score is None:
+        raise ValueError(f"Model is missing required metric '{key}' for promotion gate.")
+    failures = []
+    for name, bmetrics in baselines.items():
+        bscore = bmetrics.get(key)
+        if bscore is not None and model_score <= bscore:
+            failures.append(f"{name}={bscore:.4f}")
+    if failures:
+        raise ValueError(
+            f"Promotion blocked: model {key}={model_score:.4f} does not beat "
+            f"baseline(s): {', '.join(failures)}."
+        )
+
+
 def compare_and_select_model(
     events: pd.DataFrame,
     feature_cols: list[str],
@@ -187,6 +257,12 @@ def compare_and_select_model(
         "threshold_options": threshold_options or {},
         "majority_baseline": compute_operator_metrics(
             y_test, np.full(len(y_test), float(y_train.mean() >= 0.5)), 0.5
+        ),
+        "baselines": compute_chattering_baselines(
+            train_df,
+            test_df,
+            target_col=target_col,
+            group_col=group_col,
         ),
         "promotion_allowed": False,
         "label_warning": "Synthetic random previous count, not a future outcome. Research diagnostic only.",

@@ -1,13 +1,2 @@
--r docker/runtime.txt
-scikit-learn==1.7.2
-scipy>=1.11.0
-statsmodels>=0.14.0
-xgboost>=2.0.0
-matplotlib>=3.8.0
-seaborn>=0.13.0
-streamlit>=1.35.0
-joblib>=1.4.0
-plotly>=5.22.0
-openpyxl>=3.1.0
-nbformat>=5.9.0
-jupyter>=1.0.0
+-r requirements-runtime.txt
+-r requirements-research.txt

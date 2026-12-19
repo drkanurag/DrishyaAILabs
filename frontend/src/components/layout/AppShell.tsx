@@ -70,10 +70,27 @@ const NAV_ITEMS = [
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("drishya-theme");
+      if (saved === "light") {
+        setTheme("light");
+        document.documentElement.dataset.theme = "light";
+      }
+    } catch {}
+  }, []);
+  const changeTheme = (next: "dark" | "light") => {
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("drishya-theme", next);
+    } catch {}
+  };
   return (
     <SessionGate>
       {(user, change) => (
-        <Shell user={user} change={change}>
+        <Shell user={user} change={change} theme={theme} changeTheme={changeTheme}>
           {children}
         </Shell>
       )}
@@ -84,10 +101,14 @@ function Shell({
   children,
   user,
   change,
+  theme,
+  changeTheme,
 }: {
   children: ReactNode;
   user: Profile;
   change: (user: Profile | null, range?: number) => void;
+  theme: "dark" | "light";
+  changeTheme: (next: "dark" | "light") => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -173,9 +194,7 @@ function Shell({
         .catch((err: unknown) => {
           if (valid && !controller.signal.aborted) {
             setResults([]);
-            setCmdError(
-              err instanceof Error ? err.message : "Search failed",
-            );
+            setCmdError(err instanceof Error ? err.message : "Search failed");
           }
         })
         .finally(() => {
@@ -194,13 +213,14 @@ function Shell({
 
   return (
     <div className="min-h-screen min-w-0 flex bg-[var(--background)] text-[var(--text-primary)] ambient-bg">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-[var(--surface)] focus:px-4 focus:py-2 focus:text-[var(--text-primary)] focus:outline focus:outline-2 focus:outline-[var(--primary)]">Skip to main content</a>
       {/* Desktop Sidebar */}
       <motion.aside
         animate={{ width: collapsed ? 76 : 256 }}
         transition={
           reduceMotion ? { duration: 0 } : { duration: 0.22, ease: "easeOut" }
         }
-        className="hidden lg:flex flex-col border-r border-[var(--border)] bg-[#08131F]/95 backdrop-blur-md shrink-0 sticky top-0 h-screen z-30"
+        className="hidden lg:flex flex-col border-r border-[var(--border)] bg-[var(--shell)] backdrop-blur-md shrink-0 sticky top-0 h-screen z-30"
       >
         <div className="h-16 px-4 flex items-center justify-between border-b border-[var(--border)]">
           <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
@@ -278,7 +298,7 @@ function Shell({
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-black/70 lg:hidden flex"
           >
-            <div className="w-72 bg-[#08131F] h-full border-r border-[var(--border)] p-4 flex flex-col">
+            <div className="w-72 bg-[var(--shell)] h-full border-r border-[var(--border)] p-4 flex flex-col">
               <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
                 <span className="text-sm font-bold text-[var(--primary)]">
                   DRISHYA PLANT INTELLIGENCE
@@ -321,7 +341,7 @@ function Shell({
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar */}
-        <header className="min-h-16 py-2 flex-wrap border-b border-[var(--border)] bg-[#08131F]/80 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
+        <header className="min-h-16 py-2 flex-wrap border-b border-[var(--border)] bg-[var(--shell)] backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileOpen(true)}
@@ -349,7 +369,7 @@ function Shell({
                 </option>
               ))}
             </select>
-            <span className="text-xs text-amber-300">{environment}</span>
+            <span className="text-xs text-[var(--warning)]">{environment}</span>
             <span className="text-xs hidden xl:block">
               Event stream &middot; {stream}
             </span>
@@ -378,7 +398,17 @@ function Shell({
                 Ctrl K
               </kbd>
             </button>
-
+            <select
+              aria-label="Color theme"
+              className="field"
+              value={theme}
+              onChange={(event) =>
+                changeTheme(event.target.value as "dark" | "light")
+              }
+            >
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+            </select>
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs">
               <User className="w-3.5 h-3.5 text-[var(--primary)]" />
               <Link href="/settings">
@@ -399,7 +429,7 @@ function Shell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="scroll-mt-32 min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           {error ? (
             <section role="alert" className="panel">
               <h2>Data unavailable</h2>

@@ -6,7 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -268,7 +268,7 @@ def _parse_markov_sheet(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return counts, probs
 
 
-def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBundle:
+def load_sagd_workbook(workbook_path: str | Path | None = None, progress_callback: Callable[[int], None] | None = None) -> SAGDDatasetBundle:
     """Load, validate, and cross-link all four data sheets from the IM009B workbook."""
     resolved = resolve_workbook_path(explicit_path=workbook_path)
     with pd.ExcelFile(resolved) as xl:
@@ -286,9 +286,17 @@ def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBu
             return found
 
         raw_viz = xl.parse(actual_sheet(VIZ_SHEET))
+        if progress_callback:
+            progress_callback(8)
         raw_train = xl.parse(actual_sheet(TRAINING_SHEET))
+        if progress_callback:
+            progress_callback(10)
         raw_test = xl.parse(actual_sheet(TEST_SHEET))
+        if progress_callback:
+            progress_callback(12)
         raw_markov = xl.parse(actual_sheet(MARKOV_SHEET), header=None)
+        if progress_callback:
+            progress_callback(14)
 
     viz_df = _normalise_viz_sheet(raw_viz)
 

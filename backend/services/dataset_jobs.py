@@ -161,7 +161,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
             if user is None:
                 raise LookupError("Importing user is no longer available.")
 
-            def update_progress(percent: int) -> None:
+            def update_progress(percent: int, *, separate: bool = False) -> None:
                 updated_at = datetime.now(timezone.utc)
                 params = (
                     percent,
@@ -171,7 +171,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
                     job["job_id"],
                     job["claim"],
                 )
-                if db.conn.dialect.name == "postgresql":
+                if separate or db.conn.dialect.name == "postgresql":
                     with get_conn(site_id=site_id) as progress_db:
                         result = progress_db.execute(
                             """UPDATE dataset_import_jobs
@@ -202,6 +202,9 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 expected_active_revision=job["expected_active_revision"],
                 check_active_revision=job["mode"] == "apply",
                 progress_callback=update_progress,
+                parse_progress_callback=lambda percent: update_progress(
+                    percent, separate=True
+                ),
             )
             # Commit revision publication and job completion atomically behind
             # the active claim fence so a crash between them cannot leave an

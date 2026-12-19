@@ -139,7 +139,7 @@ export function SessionGate({
           }
         }}
       >
-        <div className="flex items-center gap-3 text-teal-300 tracking-widest text-xs font-bold">
+        <div className="flex items-center gap-3 tracking-widest text-xs font-bold" style={{ color: "var(--primary)" }}>
           <Activity size={30} /> DRISHYA AI LABS
         </div>
         <h1 className="text-3xl font-semibold tracking-tight">
@@ -166,7 +166,7 @@ export function SessionGate({
           />
         </label>
         {error && (
-          <div role="alert" className="text-amber-300">
+          <div role="alert" style={{ color: "var(--warning)" }}>
             {error}
           </div>
         )}

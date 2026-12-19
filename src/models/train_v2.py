@@ -50,8 +50,24 @@ POINT_IN_TIME_FEATURES = [
 ]
 
 
+HIERARCHY_PROVENANCE = (
+    "PROXY_HIERARCHY: tag_name is synthesized as '<Device_ID>-<Alarm_Type[:3]>' "
+    "and console_id is mapped from 'Department'. These are NOT real DCS tags or "
+    "operator consoles; any metrics depending on tag_name or console_id reflect "
+    "this synthetic proxy only."
+)
+
+
 def load_canonical_training_frame(csv_path: Path = DATA_PATH) -> pd.DataFrame:
-    """Adapt the repository's synthetic CSV into canonical event columns."""
+    """Adapt the repository's synthetic CSV into canonical event columns.
+
+    WARNING: ``tag_name`` is fabricated from ``Device_ID`` + the first 3 letters
+    of ``Alarm_Type``, and ``console_id`` uses ``Department``. Do not treat
+    per-tag or per-console metrics from this adapter as real plant hierarchy results.
+    """
+    import warnings
+
+    warnings.warn(HIERARCHY_PROVENANCE, UserWarning, stacklevel=2)
     raw = pd.read_csv(csv_path)
     df = pd.DataFrame(
         {
@@ -129,6 +145,7 @@ def run_v2_training(
     bursts = target - events.occurred_at <= pd.Timedelta(minutes=30)
     raw = pd.read_csv(csv_path)
     audit = {
+        "hierarchy_provenance": HIERARCHY_PROVENANCE,
         "rows": len(raw),
         "unique_ids": int(raw.Alarm_ID.nunique()),
         "start": str(events.occurred_at.min()),

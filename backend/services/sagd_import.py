@@ -94,11 +94,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def load_bundle(path: str | Path):
+def load_bundle(
+    path: str | Path, progress_callback: Callable[[int], None] | None = None
+):
     """Parse and validate the workbook with the existing research parser."""
     from src.sagd_data import load_sagd_workbook
 
-    return load_sagd_workbook(str(path))
+    return load_sagd_workbook(str(path), progress_callback=progress_callback)
 
 
 def workbook_summary(bundle) -> dict[str, Any]:
@@ -600,6 +602,17 @@ def activate_revision(
         raise ValueError("Active dataset revision changed before publication.")
 
 
+def _already_imported_payload(existing: Any) -> dict[str, Any]:
+    return {
+        "status": "ALREADY_IMPORTED",
+        "import_id": existing["import_id"],
+        "imported_rows": int(existing["imported_rows"]),
+        "coverage_start": str(existing["coverage_start"]),
+        "coverage_end": str(existing["coverage_end"]),
+        "message": "This workbook is already imported for this site.",
+    }
+
+
 def import_workbook(
     db: Database,
     path: str | Path,
@@ -611,12 +624,37 @@ def import_workbook(
     expected_active_revision: str | None = None,
     check_active_revision: bool = False,
     progress_callback: Callable[[int], None] | None = None,
+    parse_progress_callback: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
     """Validate one workbook and optionally store it for one site."""
     resolved = Path(path)
     if not resolved.is_file():
         raise FileNotFoundError("Workbook not found")
     digest = file_sha256(resolved)
+    # Fast-path repeat uploads before spending CPU parsing the workbook.
+    # Still validate active revision expectations under the lock when required.
+    fast_existing = _completed_import(db, site_id, digest)
+    if fast_existing is not None:
+        if not dry_run:
+            _serialize_activation(db, site_id)
+        if check_active_revision:
+            fast_active = db.execute(
+                "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+                (site_id,),
+            ).fetchone()
+            if (
+                fast_active["active_import_id"] if fast_active else None
+            ) != expected_active_revision:
+                raise ValueError(
+                    "Active dataset revision changed while this import was queued."
+                )
+        return _already_imported_payload(fast_existing)
+    # Parse before acquiring the activation lock; keep revision checks below under it.
+    bundle = (
+        load_bundle(resolved, parse_progress_callback)
+        if parse_progress_callback
+        else load_bundle(resolved)
+    )
     if not dry_run:
         _serialize_activation(db, site_id)
     active = db.execute(
@@ -630,14 +668,7 @@ def import_workbook(
         )
     existing = _completed_import(db, site_id, digest)
     if existing is not None:
-        return {
-            "status": "ALREADY_IMPORTED",
-            "import_id": existing["import_id"],
-            "imported_rows": int(existing["imported_rows"]),
-            "coverage_start": str(existing["coverage_start"]),
-            "coverage_end": str(existing["coverage_end"]),
-            "message": "This workbook is already imported for this site.",
-        }
+        return _already_imported_payload(existing)
     clash = _version_conflict(db, site_id, version)
     if clash is not None and not replace:
         raise ValueError(
@@ -645,7 +676,6 @@ def import_workbook(
             "name or request a replacement."
         )
 
-    bundle = load_bundle(resolved)
     if progress_callback:
         progress_callback(15)
     summary = workbook_summary(bundle)

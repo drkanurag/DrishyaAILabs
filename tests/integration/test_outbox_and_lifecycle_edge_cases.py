@@ -23,6 +23,7 @@ def _setup_db(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "lifecycle_outbox.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
     monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "ALLOW_EPHEMERAL_SECRET", True)
     init_database()
     with get_conn() as db:
         db.execute(

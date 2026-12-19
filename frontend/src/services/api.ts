@@ -82,12 +82,7 @@ export async function request<T>(
     if (body === null) throw new ApiError("Invalid server response", 502);
     return body as T;
   } catch (e) {
-    if (
-      fetchInit.signal?.aborted ||
-      (e instanceof DOMException && e.name === "AbortError")
-    ) {
-      throw e;
-    }
+    if (fetchInit.signal?.aborted) throw e;
     const err =
       e instanceof ApiError
         ? e

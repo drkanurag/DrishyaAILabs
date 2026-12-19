@@ -58,7 +58,7 @@ jobs:
       - name: Run Ruff format and lint
         run: |
           ruff format --check backend database
-          ruff check backend database --select F,E9
+          ruff check backend database src services app tests --select F,E9
 
       - name: Run Bandit security scan
         run: bandit -r backend -lll
