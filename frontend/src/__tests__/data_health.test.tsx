@@ -46,3 +46,35 @@ it("retries transient status errors without uploading again", async () => {
   expect(upload).toHaveBeenCalledTimes(1);
   expect(poll).toHaveBeenCalledTimes(2);
 }, 10000);
+
+it("keeps Import disabled when a stale preview for file A resolves after selecting file B", async () => {
+  let resolveA!: (job: DatasetImportJob) => void;
+  const deferredA = new Promise<DatasetImportJob>((resolve) => {
+    resolveA = resolve;
+  });
+  const upload = vi.spyOn(api, "uploadDataset").mockReturnValue(deferredA);
+  render(<DataHealthPage />);
+
+  const input = screen.getByLabelText("Workbook");
+  fireEvent.change(input, {
+    target: { files: [new File(["a"], "a.xlsx")] },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Validate" }));
+  expect(upload).toHaveBeenCalledTimes(1);
+
+  fireEvent.change(input, {
+    target: { files: [new File(["b"], "b.xlsx")] },
+  });
+  resolveA({
+    job_id: "j-a",
+    status: "COMPLETED",
+    result: { imported_rows: 10, rejected_rows: 0, duplicate_rows: 0 },
+  } as DatasetImportJob);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const importBtn = screen.getByRole("button", {
+    name: "Import",
+  }) as HTMLButtonElement;
+  expect(importBtn.disabled).toBe(true);
+});

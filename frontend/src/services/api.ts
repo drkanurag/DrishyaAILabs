@@ -483,6 +483,7 @@ export const api = {
     mode: "dry_run" | "apply",
     version: string,
     replace = false,
+    options: { signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<DatasetImportJob> => {
     const headers = new Headers({ "Content-Type": "application/octet-stream" });
     const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
@@ -492,6 +493,12 @@ export const api = {
       version,
       replace: String(replace),
     });
+    const controller = new AbortController();
+    const timeoutMs = options.timeoutMs ?? 60000;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+    if (options.signal?.aborted) controller.abort();
     try {
       const res = await fetch(scoped(`/api/v1/datasets/imports?${qs}`), {
         method: "POST",
@@ -499,6 +506,7 @@ export const api = {
         headers,
         credentials: "include",
         cache: "no-store",
+        signal: controller.signal,
       });
       const body = await res.json().catch(() => null);
       if (!res.ok)
@@ -511,7 +519,19 @@ export const api = {
       return body as DatasetImportJob;
     } catch (error) {
       if (error instanceof ApiError) throw error;
+      if (controller.signal.aborted) {
+        if (options.signal?.aborted) {
+          throw new DOMException("Upload cancelled", "AbortError");
+        }
+        throw new ApiError(
+          "Upload timed out. Check Import jobs before resubmitting.",
+          408,
+        );
+      }
       throw new ApiError("Upload failed", 0);
+    } finally {
+      clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onExternalAbort);
     }
   },
   getOverview: (

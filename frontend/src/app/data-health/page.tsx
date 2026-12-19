@@ -25,9 +25,22 @@ export default function DataHealthPage() {
   const [version, setVersion] = useState("v1");
   const [replace, setReplace] = useState(false);
   const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const pollRef = useRef<AbortController | null>(null);
+
+  const currentKey = JSON.stringify([
+    siteId,
+    file?.name ?? null,
+    file?.size ?? null,
+    file?.lastModified ?? null,
+    version,
+    replace,
+  ]);
+  const activeKeyRef = useRef(currentKey);
+  activeKeyRef.current = currentKey;
+  const previewMatches = Boolean(preview && previewKey === currentKey);
 
   const loadStatus = useCallback(
     (signal: AbortSignal): Promise<DatasetStatus> =>
@@ -87,6 +100,7 @@ export default function DataHealthPage() {
       setMessage("Choose an XLSX workbook first.");
       return;
     }
+    const runKey = currentKey;
     pollRef.current?.abort();
     const controller = new AbortController();
     pollRef.current = controller;
@@ -98,6 +112,7 @@ export default function DataHealthPage() {
         mode,
         version,
         replace,
+        { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
       setMessage(`Queued import ${job.job_id}.`);
@@ -162,9 +177,11 @@ export default function DataHealthPage() {
         );
         return;
       }
+      if (controller.signal.aborted || activeKeyRef.current !== runKey) return;
       const result = job.result;
       if (mode === "dry_run") {
         setPreview(result);
+        setPreviewKey(runKey);
         setMessage(
           `Validated ${formatNumber(result.imported_rows)} rows, ` +
             `${formatNumber(result.rejected_rows)} rejected, ` +
@@ -172,6 +189,7 @@ export default function DataHealthPage() {
         );
       } else {
         setPreview(result);
+        setPreviewKey(runKey);
         setMessage(
           `Import finished: ${formatNumber(result.stored_rows ?? result.imported_rows)} rows stored.`,
         );
@@ -342,11 +360,15 @@ export default function DataHealthPage() {
                 type="file"
                 accept=".xlsx"
                 className="field mt-1 w-full"
-                onChange={(event) => {
-                  setFile(event.target.files?.[0] || null);
-                  setPreview(null);
-                  setMessage("");
-                }}
+              onChange={(event) => {
+                pollRef.current?.abort();
+                pollRef.current = null;
+                setBusy("");
+                setFile(event.target.files?.[0] || null);
+                setPreview(null);
+                setPreviewKey(null);
+                setMessage("");
+              }}
               />
             </label>
             <label className="text-xs">
@@ -375,10 +397,10 @@ export default function DataHealthPage() {
                 {busy === "dry_run" ? "Validating…" : "Validate"}
               </button>
               <button
-                disabled={busy !== "" || !preview}
+                disabled={busy !== "" || !previewMatches}
                 onClick={() => run("apply")}
                 className="px-3 py-2 rounded-lg text-xs font-semibold bg-[rgba(24,215,203,0.16)] text-[var(--primary)] border border-[rgba(24,215,203,0.35)] disabled:opacity-50"
-                title={preview ? "" : "Validate the workbook first"}
+                title={previewMatches ? "" : "Validate the workbook first"}
               >
                 {busy === "apply" ? "Importing…" : "Import"}
               </button>
