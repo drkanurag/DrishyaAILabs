@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-13T16:46:41.188473+00:00",
+  "updated_at": "2026-12-19T18:43:01.725423+00:00",
   "models": [
     {
       "model_name": "sagd_chattering_classifier",
@@ -347,6 +347,58 @@
       "model_card": "docs/ML_MODEL_CARD.md",
       "last_evaluation_date": null,
       "training_environment": null
+    },
+    {
+      "model_name": "sagd_research_decision_tree",
+      "model_version": "research",
+      "algorithm": "decision_tree",
+      "artifact_path": "models/chattering_decision_tree.joblib",
+      "artifact_sha256": "b75aabcb9cc42783c16ad085ceadc2a06245f64db39addfe532a4583612a1caf",
+      "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
+      "feature_schema": [],
+      "deployment_status": "RESEARCH_ONLY",
+      "status": "RESEARCH_ONLY",
+      "operational": false,
+      "registered_at": "2026-12-19T18:43:01.706917+00:00"
+    },
+    {
+      "model_name": "sagd_research_logistic_regression",
+      "model_version": "research",
+      "algorithm": "logistic_regression",
+      "artifact_path": "models/chattering_logistic_regression.joblib",
+      "artifact_sha256": "d6f23f9a461a9b18865f9b055a3a56819cb678c88e4d0e420d5c60ab46dc5def",
+      "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
+      "feature_schema": [],
+      "deployment_status": "RESEARCH_ONLY",
+      "status": "RESEARCH_ONLY",
+      "operational": false,
+      "registered_at": "2026-12-19T18:43:01.708846+00:00"
+    },
+    {
+      "model_name": "sagd_research_random_forest",
+      "model_version": "research",
+      "algorithm": "random_forest",
+      "artifact_path": "models/chattering_random_forest.joblib",
+      "artifact_sha256": "41f6cf96908bf7962f5b1b9f3a8fa8798d9514fe93fb0d11c4221dc12ad6dc01",
+      "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
+      "feature_schema": [],
+      "deployment_status": "RESEARCH_ONLY",
+      "status": "RESEARCH_ONLY",
+      "operational": false,
+      "registered_at": "2026-12-19T18:43:01.723232+00:00"
+    },
+    {
+      "model_name": "sagd_research_xgboost",
+      "model_version": "research",
+      "algorithm": "xgboost",
+      "artifact_path": "models/chattering_xgboost.joblib",
+      "artifact_sha256": "d4d18acd4581d3f33fb9d809c5e8c000022e2da7198a3afa9ae8b98d79e1df92",
+      "training_dataset": "SAGD workbook (not committed; see dataset manifest)",
+      "feature_schema": [],
+      "deployment_status": "RESEARCH_ONLY",
+      "status": "RESEARCH_ONLY",
+      "operational": false,
+      "registered_at": "2026-12-19T18:43:01.725405+00:00"
     }
   ]
 }

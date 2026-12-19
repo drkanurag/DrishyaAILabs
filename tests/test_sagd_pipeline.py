@@ -7,14 +7,13 @@ import sys
 import unittest
 from pathlib import Path
 
-import joblib
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.model_loader import sha256_file
+from src.model_loader import ROOT as REPO_ROOT, load_verified_joblib
 from src.sagd_chattering import FEATURE_COLUMNS, _make_preprocessor
 from src.sagd_data import load_sagd_workbook, resolve_workbook_path
 from src.sagd_markov import STATES, _build_transition_matrices, _steady_state
@@ -70,10 +69,7 @@ class TestSAGDPipeline(unittest.TestCase):
         for name in ["logistic_regression", "decision_tree", "random_forest", "xgboost"]:
             model_path = ROOT / "models" / f"chattering_{name}.joblib"
             self.assertTrue(model_path.exists(), f"Missing model: {model_path}")
-            # Record digest check before deserialization; legacy research models live outside registry.
-            digest = sha256_file(model_path)
-            self.assertEqual(len(digest), 64)
-            model = joblib.load(model_path)
+            model = load_verified_joblib(model_path, allowed_dir=REPO_ROOT / "models")
             probs = model.predict_proba(sample)[:, 1]
             self.assertEqual(probs.shape, (5,))
             self.assertTrue(((probs >= 0.0) & (probs <= 1.0)).all())
