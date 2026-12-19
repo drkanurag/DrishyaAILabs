@@ -90,3 +90,38 @@ Local verification environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, scik
 | Frontend Vitest (`npm test -- --run`) | Node (local Windows), Vitest 4.1.12 | **11 files, 30 passed** (`LINT=0`, `TYPECHECK=0`) |
 | Ruff (`ruff format --check backend database` & `ruff check backend database src services app tests --select F,E9`) | Ruff 0.12.0 | **0 errors** (35 files formatted) |
 | Mypy (`--explicit-package-bases --ignore-missing-imports backend/core backend/services`) | mypy 1.17.1 | 24 pre-existing errors in 4/13 files |
+
+---
+
+## Round 4 Fixes (on top of `027d7a1`)
+
+Local environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, scikit-learn 1.7.2, argon2-cffi 21.3.0, Docker/PostgreSQL 16 daemon unavailable locally, no licensed `.xlsx` locally**.
+
+| # | Item | Commit | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| 1 | Docker build + live `openpyxl` import + prod-mode `migrate` | — | **blocked locally** | Docker Desktop Linux engine pipe unavailable locally (`DOCKER_EXIT=1`); **do not mark Findings 01 and 02 runtime-verified** until GitHub Actions CI passes on Linux/Docker. |
+| 2 | Frontend `lint` + `build` + PG16 lifecycle suite | — | **partial** | Frontend `eslint src` → `0`, `next build` → **`0` (24/24 static routes)**, `tsc --noEmit` → `0`. `test_alarm_lifecycle_postgres.py` requires running PostgreSQL 16 (covered in CI). |
+| 3 | 20-seed bursty simulation + bootstrap 95% CIs + lower-CI gate | `451653b` | **fixed** | `run_bursty_multiseed_evaluation()` across **20 seeds / 44,300 events / 8,867 test events / 618 test positives**: RF PR-AUC **`0.3177` [0.2733, 0.3598]** vs persistence `0.0935` [0.0819, 0.1042] / tag-freq `0.0698` [0.0597, 0.0799]. Added `bootstrap_ci()` and `assert_lower_ci_beats_baselines()`. `promotion_allowed: false`. |
+| 4 | Fix `equipment_holdout_roc_auc: null` & explain `persistence_rule` collapse | `451653b` | **fixed** | Changed lookup from `mean_roc_auc` to `oof_roc_auc`: 20-seed mean **`0.7227` [0.6997, 0.7437]**. Documented `persistence_rule` zero-TP prevalence collapse (`83 TP / 279 FP` across 20 seeds). |
+| 5 | Precision–recall & threshold trade-off table | `451653b` | **fixed** | Added 8-threshold table (`0.05`–`0.50`) in `docs/ML_MODEL_CARD.md`; **no threshold satisfies both ≥90% recall and ≥70% specificity**. |
+| 6 | Finding 05 (stale preview race) | `28a7594` | **fixed** | Bound preview to `(siteId, file.name, file.size, file.lastModified, version, replace)` in `data-health/page.tsx`. `data_health.test.tsx`: **2 passed** (including delayed A/B race). |
+| 7 | Finding 08 (Markov in-sample labeling) | — | **deferred** | `src/sagd_markov.py` chronological holdout/tie-policy refactor deferred. |
+| 8 | Finding 09 (SQLite ISO week-year parity) | `de769bb` | **fixed (SQLite verified)** | Implemented ISO 8601 Thursday-shift week calculation in `historical_analytics._bucket()`. `test_iso_week_bucket.py`: **9 passed** (including `2020-W53` & `2024-12-30` → `2025-W01`). PostgreSQL side uses `IYYY-"W"IW` (untested locally, daemon offline). |
+| 9 | Findings 11, 12, 13 | `28a7594` (13) | **13 fixed / 11, 12 deferred** | Finding 13: added bounded 60s timeout + `AbortSignal` propagation to `api.uploadDataset`. Findings 11 (`alarms` deep-link drawer) & 12 (Operator Queue contract alignment) deferred. |
+| 10 | Findings 14, 15 | `a49d78a` + `6256ab4` (14) | **14 fixed / 15 deferred** | Offloaded `_check_archive` and `Path(path).read_bytes` to `run_in_threadpool`. Finding 15 (queued import basename/sheet provenance) deferred. |
+| 11 | Findings 18, 19, 20, 21 | `a7c4a58`, `8e0e23f`, `fd88581` | **18, 19, 21 fixed / 20 deferred** | `verify_v52_*.sh` now use `set -euo pipefail`, unique container names, and non-empty parity assertions (`a7c4a58`). `select_operational_threshold()` explicitly marked research-only (`8e0e23f`). README upload role corrected to **administrator** (`fd88581`). Legacy Streamlit nav (`20`) deferred (layer retired). |
+| 12 | Delete unused root `.joblib` files | `342278e` | **fixed (partial)** | Removed unused `models/best_model.joblib` (32 MB). Kept `models/chattering_{decision_tree,logistic_regression,random_forest,xgboost}.joblib` because `tests/test_sagd_pipeline.py:71` and `src/sagd_chattering.py:487` actively reference them. |
+| 13 | Full integration suite on PostgreSQL in CI | — | **deferred** | Largest refactor (SQLite `tmp_path` fixtures → engine-agnostic). |
+| 14 | Fix 24 `mypy` errors in `backend/core`, `backend/services` | — | **deferred** | Baseline remains 24 pre-existing errors in 4/13 files (`mypy 1.17.1`). |
+| 15 | Bump `argon2-cffi` from `21.3.0` | — | **deferred** | Requires Python 3.12 CI test verification; current pin passes all Argon2id & PBKDF2 tests. |
+| 16 | Pull request `feat/pr10-e2e-upgrade` → `main` | — | **ready for owner** | `gh` CLI unavailable locally; branch pushed cleanly. |
+
+## Round 4 Final Local Counts
+
+| Suite | Environment | Result |
+| --- | --- | --- |
+| Round 3 unit + temporal + SAGD | Python 3.13.9, pandas 2.2.3, no local PG, no `.xlsx` | 79 passed, 8 skipped (6.37s) |
+| **Round 4 unit + temporal + SAGD** | Python 3.13.9, pandas 2.2.3, no local PG, no `.xlsx` | **89 passed, 8 skipped** (34.04s, +10 tests) |
+| Frontend `data_health.test.tsx` | Node, Vitest 4.1.12 | **2 passed** |
+| Frontend `lint` / `typecheck` / `build` | Node, Next.js 15.5.29 | **`0` / `0` / `0` (24/24 static routes)** |
+| Ruff (`format --check backend database`, `check backend database src services app tests --select F,E9`) | Ruff 0.12.0 | **`0` / `0`** (35 files formatted) |
