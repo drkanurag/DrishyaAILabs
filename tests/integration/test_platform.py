@@ -27,9 +27,12 @@ def login(c, name="admin", password=PASSWORD):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(db_urls, monkeypatch):
+    # Only pass a separate migration URL on PostgreSQL; SQLite keeps the old behaviour.
+    migration = db_urls.migration if db_urls.migration != db_urls.runtime else None
     for key, val in dict(
-        DATABASE_URL="sqlite:///" + str(tmp_path / "isolated.db"),
+        DATABASE_URL=db_urls.runtime,
+        MIGRATION_DATABASE_URL=migration,
         ENVIRONMENT="SIMULATION",
         ALLOW_EPHEMERAL_SECRET=True,
         SEED=True,
@@ -40,6 +43,20 @@ def client(tmp_path, monkeypatch):
     with TestClient(app) as c:
         yield c
     database_engine(settings.DATABASE_URL).dispose()
+    if migration:
+        database_engine(migration).dispose()
+
+
+def test_postgres_runtime_role_is_restricted(client, db_urls):
+    if not db_urls.runtime.startswith("postgresql"):
+        pytest.skip("PostgreSQL only")
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+            (),
+        ).fetchone()
+    assert row["rolsuper"] is False
+    assert row["rolbypassrls"] is False
 
 
 def test_session_lifecycle(client):
@@ -184,7 +201,7 @@ def test_knowledge_and_handover(client):
         c.get("/api/v1/investigations").json()["items"][0]["citations"]
         == r["citations"]
     )
-    with get_conn() as db:
+    with get_conn(site_id=SITE) as db:
         db.execute(
             "UPDATE investigations SET citations='[{}]' WHERE investigation_id=:p0",
             (r["investigation_id"],),
@@ -435,7 +452,7 @@ def test_recover_expired_claim_once(client):
     from backend.api.routes.workspace import recover_reports, run_report
 
     user = login(client).json()["user"]
-    with get_conn() as db:
+    with get_conn(site_id=SITE) as db:
         db.execute(
             "INSERT INTO refresh_jobs(job_id,site_id,status,hours,user_id,lease_until,claim,created_at) VALUES('abandoned',:p0,'RUNNING',8,:p1,1,'expired','2026-01-01')",
             (SITE, user["user_id"]),
