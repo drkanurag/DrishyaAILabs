@@ -119,8 +119,15 @@ def _bucket(expr: str, bucket: str, pg: bool) -> str:
     if bucket == "month":
         return f"to_char({expr}, 'YYYY-MM')" if pg else f"strftime('%Y-%m', {expr})"
     if bucket == "week":
+        if pg:
+            return f"to_char({expr}, 'IYYY-\"W\"IW')"
+        # Compute ISO 8601 week-year and week number in SQLite:
+        # shift date to Thursday of the same ISO week (Monday=0 .. Sunday=6),
+        # then take that Thursday's year and ordinal week.
+        thu = f"date({expr}, '-' || ((CAST(strftime('%w', {expr}) AS INTEGER) + 6) % 7) || ' days', '+3 days')"
         return (
-            f"to_char({expr}, 'IYYY-\"W\"IW')" if pg else f"strftime('%Y-%W', {expr})"
+            f"strftime('%Y', {thu}) || '-W' || "
+            f"printf('%02d', ((CAST(strftime('%j', {thu}) AS INTEGER) - 1) / 7) + 1)"
         )
     if bucket == "day":
         return (
