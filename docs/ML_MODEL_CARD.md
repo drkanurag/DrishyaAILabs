@@ -49,19 +49,35 @@ The diagnostic missed 630 of 798 positives. Brier score was 0.16135 and expected
 
 ## Forward-Looking Target Evaluation (SIMULATION ONLY)
 
-To exercise the forward-looking `>=3 ACTIVE activations within [t, t+30m]` target end to end without relying on the legacy random counter, `src/models/train_v2.py::run_bursty_simulation_evaluation()` trains candidates on `generate_bursty_synthetic_alarm_data(n_tags=16, hours=168, seed=42)` (`790` rows, `84` positives = `10.63%`, chronological split `513 / 119 / 158`) and explicitly invokes `assert_beats_baselines()`. Full output: [bursty_simulation_report.json](../reports/model_evaluation/bursty_simulation_report.json).
+To exercise the forward-looking `>=3 ACTIVE activations within [t, t+30m]` target end to end without relying on the legacy random counter, `src/models/train_v2.py::run_bursty_multiseed_evaluation()` evaluates **20 independent seeds** (`n_tags=24, hours=336, base_seed=100`: **44,300** simulated events, **8,867** held-out test events, **618** test positives = `6.97%` prevalence) with **1,000-resample percentile bootstrap 95% confidence intervals** and explicitly enforces `assert_lower_ci_beats_baselines()`. Full output: [bursty_simulation_report.json](../reports/model_evaluation/bursty_simulation_report.json).
 
-> **SIMULATION ONLY — NOT industrial validation.** Bursty arrivals are injected by a synthetic generator; these metrics do **not** satisfy the operational release gate (recall ≥90%, specificity ≥70% on prospective plant data). `promotion_allowed` remains **`false`**.
+> **SIMULATION ONLY — NOT industrial validation.** Bursty arrivals are injected by a synthetic generator. Even though the lower 95% CI for PR-AUC exceeds every trivial baseline, **no threshold satisfies both operational release gates (recall ≥90% and specificity ≥70%)**. `promotion_allowed` remains **`false`**.
 
-| Model / Baseline | PR-AUC | Balanced Accuracy |
-| --- | ---: | ---: |
-| Random forest (validation-selected, thr `0.21`) | **0.3812** | **0.7105** |
-| Tag-frequency rule | 0.1441 | 0.5000 |
-| Always positive | 0.1076 | 0.5000 |
-| Majority class | 0.1076 | 0.5000 |
-| Persistence rule (`repeat_30m >= 3`) | 0.1076 | 0.4681 |
+| Model / Baseline | PR-AUC Mean [95% CI] | ROC-AUC Mean [95% CI] | Recall Mean [95% CI] |
+| --- | ---: | ---: | ---: |
+| Random forest (`max_depth=6`, `thr=0.50`) | **0.3177** [0.2733, 0.3598] | **0.7477** [0.7276, 0.7645] | 0.5106 [0.4716, 0.5462] |
+| Persistence rule (`repeat_30m >= 3`) | 0.0935 [0.0819, 0.1042] | 0.5482 [0.5376, 0.5595] | 0.1306 [0.1078, 0.1526] |
+| Tag-frequency rule | 0.0698 [0.0597, 0.0799] | 0.4474 [0.4092, 0.4864] | 0.0000 [0.0000, 0.0000] |
+| Always positive | 0.0698 [0.0605, 0.0791] | 0.5000 [0.5000, 0.5000] | 1.0000 [1.0000, 1.0000] |
+| Majority class | 0.0698 [0.0605, 0.0791] | 0.5000 [0.5000, 0.5000] | 0.0000 [0.0000, 0.0000] |
 
-Holdout confusion matrix: `TN=134, FP=7, FN=9, TP=8` (ROC-AUC `0.7055`, macro F1 `0.7218`, binary F1 `0.5000`, recall `47.1%` — misses 9 of 17 positives, well below the 90% release recall gate). Operational forecasting stays **disabled**.
+- **Equipment holdout (grouped CV by `asset_id`, bug fixed):** Previously reported `null` because `train_v2.py` read `mean_roc_auc` instead of `oof_roc_auc` returned by `evaluate_grouped_cv()`. Fixed: 20-seed mean **`0.7227` [95% CI `0.6997`, `0.7437`]**.
+- **`persistence_rule` collapse diagnosis:** In the earlier single-seed run (`790` rows, `17` test positives), `persistence_rule` produced zero true positives, causing `average_precision_score` to collapse to exact class prevalence (identical to `always_positive`). Across the larger 20-seed run it produced `83` TP and `279` FP (`PR-AUC 0.0935` vs `0.0698` base rate).
+
+### Pooled Precision–Recall & Threshold Trade-Off (8,867 test events, 618 positives)
+
+| Threshold | Precision | Recall | Specificity | F1 | TN | FP | FN | TP | Meets ≥90% Recall & ≥70% Spec? |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0.05 | 0.0696 | 0.9903 | 0.0075 | 0.1300 | 62 | 8,187 | 6 | 612 | **No** (specificity) |
+| 0.10 | 0.0717 | 0.9612 | 0.0679 | 0.1335 | 560 | 7,689 | 24 | 594 | **No** (specificity) |
+| 0.15 | 0.0811 | 0.8948 | 0.2404 | 0.1487 | 1,983 | 6,266 | 65 | 553 | **No** (both) |
+| 0.20 | 0.1042 | 0.7848 | 0.4945 | 0.1840 | 4,079 | 4,170 | 133 | 485 | **No** (both) |
+| 0.25 | 0.1507 | 0.6667 | 0.7185 | 0.2458 | 5,927 | 2,322 | 206 | 412 | **No** (recall) |
+| 0.30 | 0.2315 | 0.6019 | 0.8503 | 0.3344 | 7,014 | 1,235 | 246 | 372 | **No** (recall) |
+| 0.40 | 0.3756 | 0.5518 | 0.9313 | 0.4469 | 7,682 | 567 | 277 | 341 | **No** (recall) |
+| 0.50 | 0.4140 | 0.5259 | 0.9442 | 0.4633 | 7,789 | 460 | 293 | 325 | **No** (recall) |
+
+**Conclusion:** Any recall below 90% fails the operational release gate. Operational forecasting stays **disabled**.
 
 ## Next alarm and artifact policy
 

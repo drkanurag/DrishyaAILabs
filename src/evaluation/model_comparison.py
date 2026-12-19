@@ -93,6 +93,50 @@ def assert_beats_baselines(
         )
 
 
+def bootstrap_ci(
+    values: list[float],
+    *,
+    n_bootstrap: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> dict[str, float | None]:
+    """Return mean and percentile bootstrap (1 - alpha) confidence interval."""
+    arr = np.asarray([v for v in values if v is not None and np.isfinite(v)], dtype=float)
+    if len(arr) == 0:
+        return {"mean": None, "ci_low": None, "ci_high": None, "n": 0}
+    if len(arr) == 1:
+        val = float(arr[0])
+        return {"mean": val, "ci_low": val, "ci_high": val, "n": 1}
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(arr), size=(n_bootstrap, len(arr)))
+    means = arr[idx].mean(axis=1)
+    lo = float(np.percentile(means, 100 * (alpha / 2)))
+    hi = float(np.percentile(means, 100 * (1 - alpha / 2)))
+    return {"mean": float(arr.mean()), "ci_low": lo, "ci_high": hi, "n": int(len(arr))}
+
+
+def assert_lower_ci_beats_baselines(
+    model_ci: dict[str, float | None],
+    baseline_cis: dict[str, dict[str, float | None]],
+    *,
+    metric: str = "pr_auc",
+) -> None:
+    """Require the model's lower 95% CI bound to strictly exceed every baseline mean."""
+    lo = model_ci.get("ci_low")
+    if lo is None:
+        raise ValueError(f"Promotion blocked: model {metric} lower CI is unavailable.")
+    failures = []
+    for name, bci in baseline_cis.items():
+        bmean = bci.get("mean")
+        if bmean is not None and lo <= bmean:
+            failures.append(f"{name}={bmean:.4f}")
+    if failures:
+        raise ValueError(
+            f"Promotion blocked: model {metric} lower 95% CI={lo:.4f} does not beat "
+            f"baseline mean(s): {', '.join(failures)}."
+        )
+
+
 def compare_and_select_model(
     events: pd.DataFrame,
     feature_cols: list[str],
