@@ -344,6 +344,9 @@ def run_markov_analysis(
         )
         holdout_chrono["evaluation_type"] = "CHRONOLOGICAL_HOLDOUT"
         holdout_chrono["tie_policy"] = "equal_timestamps_kept_together_on_train_side"
+        holdout_chrono["train_probabilities"] = holdout_train_probs.round(6).to_dict(
+            orient="index"
+        )
 
     charts = _plot_markov_charts(
         p_pub=workbook_probs.loc[STATES, STATES],

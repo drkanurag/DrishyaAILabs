@@ -79,4 +79,6 @@ def test_markov_analysis_labels_in_sample_and_keeps_holdout_isolated(
     assert holdout_a["tie_policy"] == "equal_timestamps_kept_together_on_train_side"
     assert holdout_a["transitions_evaluated"] == 4
     assert holdout_b["transitions_evaluated"] == 4
+    # Changing held-out outcomes must leave the training probabilities identical.
+    assert holdout_a["train_probabilities"] == holdout_b["train_probabilities"]
     assert list(probs_a.loc[STATES, STATES].columns) == STATES
