@@ -123,12 +123,22 @@ def select_operational_threshold(
     y_probability: np.ndarray,
     minimum_specificity: float = 0.70,
 ) -> dict[str, float]:
+    """RESEARCH ONLY: selects a threshold meeting specificity and TP > 0.
+
+    Does NOT enforce the operational release recall gate (>= 90%). Do not use
+    this helper to declare a model eligible for operational deployment.
+    """
     threshold, sweep = select_threshold_on_validation(
         y_true,
         y_probability,
         minimum_specificity=minimum_specificity,
     )
-    return next(candidate for candidate in sweep if candidate["threshold"] == threshold)
+    selected = dict(
+        next(candidate for candidate in sweep if candidate["threshold"] == threshold)
+    )
+    selected["research_only"] = True
+    selected["enforces_release_recall_gate"] = False
+    return selected
 
 
 def compute_operator_metrics(
