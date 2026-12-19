@@ -45,8 +45,8 @@ def test_real_model_paths_pass_registry_verification(label: str, path: Path) -> 
     assert meta["artifact_sha256"], f"{label} entry missing artifact_sha256"
 
 
-def test_retired_legacy_best_model_is_rejected_by_loader() -> None:
+def test_retired_legacy_best_model_is_removed_and_rejected_if_present() -> None:
     legacy_path = ROOT / "models" / "best_model.joblib"
-    assert legacy_path.is_file()
+    assert not legacy_path.exists()
     with pytest.raises(ValueError, match="outside"):
         verify_model_artifact(legacy_path)
