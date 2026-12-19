@@ -440,14 +440,17 @@ def floods(
             }
         )
     in_flood = sum((right - left).total_seconds() for left, right in clipped)
-    distinct_times, repeated_rows = duplicate_sensitivity(
-        zip(times, (row["duplicate_fingerprint"] for row in rows))
-    )
+    selected_pairs = [
+        (timestamp, row["duplicate_fingerprint"])
+        for timestamp, row in zip(times, rows)
+        if start <= timestamp < end
+    ]
+    distinct_times, repeated_rows = duplicate_sensitivity(selected_pairs)
     monthly: dict[str, int] = {}
     for episode in episodes:
         key = episode["started_at"][:7]
         monthly[key] = monthly.get(key, 0) + 1
-    selected_count = sum(start <= timestamp < end for timestamp in times)
+    selected_count = len(selected_pairs)
     return {
         "rule": {
             "window_minutes": window_minutes,
