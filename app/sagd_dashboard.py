@@ -93,8 +93,12 @@ st.sidebar.markdown(
 
 nav = st.sidebar.radio(
     "Navigation",
-    ["Overview", "Live Alarm Feed", "Alarm Floods", "Bad Actors", "Predictive Intelligence", "Incident Replay", "AI Copilot", "Shift Reports", "Settings"],
+    ["Operations overview"],
     label_visibility="collapsed",
+)
+st.sidebar.info(
+    "Legacy read-only Streamlit view. Use the Next.js web app (frontend/) for "
+    "Live Feed, Floods, Bad Actors, Historical, Copilot, Reports, and Settings."
 )
 
 st.sidebar.markdown('<div class="nav-label">Recent conversations</div>', unsafe_allow_html=True)
