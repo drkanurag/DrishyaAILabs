@@ -137,9 +137,11 @@ def select_threshold(
     y = np.asarray(y_validation)
     if set(np.unique(y)) != {0, 1}:
         return {"status": "INSUFFICIENT_CLASS_SUPPORT"}
+    probs = np.asarray(probabilities, dtype=float)
+    candidate_thresholds = np.unique(probs[np.isfinite(probs)])
     eligible = []
-    for threshold in np.linspace(0.01, 0.99, 99):
-        scores = metrics_for(y, probabilities, float(threshold))
+    for threshold in candidate_thresholds:
+        scores = metrics_for(y, probs, float(threshold))
         if (
             scores["recall"] >= minimum_recall
             and (scores["specificity"] or 0.0) >= minimum_specificity
