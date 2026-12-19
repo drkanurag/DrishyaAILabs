@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 # Verify the P0 fixes against a disposable PostgreSQL 16 instance.
-set -u
-cd "$(dirname "$0")/.." || exit 1
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-NAME=drishya_v52_check
-PORT=55433
+NAME="drishya_v52_check_$$_$(date +%s)"
+PORT="${DRISHYA_TEST_PG_PORT:-55433}"
 URL="postgresql+psycopg://postgres:test@127.0.0.1:${PORT}/drishya" # pragma: allowlist secret
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1; }
+cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-docker rm -f "$NAME" >/dev/null 2>&1
 docker run -d --name "$NAME" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=drishya \
-  -p "${PORT}:5432" postgres:16-alpine >/dev/null || exit 1
+  -p "${PORT}:5432" postgres:16-alpine >/dev/null
 
 for _ in $(seq 1 60); do
   if docker exec "$NAME" pg_isready -U postgres -d drishya >/dev/null 2>&1; then break; fi
