@@ -34,7 +34,8 @@ describe("Floods page", () => {
     vi.mocked(api.getOverview).mockReturnValue(new Promise(() => {}));
 
     render(<AlarmFloodsPage />);
-    expect(screen.getByText(/Loading flood windows/i)).toBeDefined();
+    expect(screen.getAllByText(/Loading flood windows/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No rolling 10-minute windows reached/i)).toBeNull();
   });
 
   it("shows empty message when no flood windows are detected", async () => {
@@ -54,7 +55,7 @@ describe("Floods page", () => {
     });
   });
 
-  it("shows error alert when API fails", async () => {
+  it("shows error alert and never claims zero floods when API fails", async () => {
     vi.mocked(api.getFloods).mockRejectedValue(new Error("Floods API unavailable"));
     vi.mocked(api.getOverview).mockResolvedValue({ console_workload: [] } as never);
 
@@ -62,5 +63,39 @@ describe("Floods page", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain("Floods API unavailable");
     });
+    expect(screen.queryByText(/No rolling 10-minute windows reached/i)).toBeNull();
+  });
+
+  it("keeps successful flood windows visible even when overview fails", async () => {
+    vi.mocked(api.getFloods).mockResolvedValue({
+      site_id: "plant-a",
+      total_floods: 1,
+      isa18_threshold_per_10m: 10,
+      flood_windows: [
+        {
+          active: true,
+          affected_assets: ["PUMP-1"],
+          affected_tags: ["PT-101"],
+          alarm_count: 12,
+          console_id: "C1",
+          duration_minutes: 10,
+          end_time: "2026-01-01T10:10:00Z",
+          entry: 10,
+          episode: 1,
+          peak_10m_rate: 12,
+          priorities: { HIGH: 12 },
+          repeated_alarm_contribution_pct: 50,
+          start_time: "2026-01-01T10:00:00Z",
+          window_start: "2026-01-01T10:00:00Z",
+        },
+      ],
+    });
+    vi.mocked(api.getOverview).mockRejectedValue(new Error("Overview down"));
+
+    render(<AlarmFloodsPage />);
+    await waitFor(() => {
+      expect(screen.getByText(/PUMP-1/)).toBeDefined();
+    });
+    expect(screen.getByRole("alert").textContent).toContain("Overview down");
   });
 });

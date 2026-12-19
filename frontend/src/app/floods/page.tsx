@@ -21,29 +21,43 @@ export default function AlarmFloodsPage() {
   const [floods, setFloods] = useState<FloodWindow[]>([]);
   const [threshold, setThreshold] = useState(10);
   const [overview, setOverview] = useState<OverviewMetrics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [floodsLoading, setFloodsLoading] = useState(true);
+  const [floodsError, setFloodsError] = useState<string | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      api.getFloods(site, hours),
-      api.getOverview(site, hours),
-    ])
-      .then(([f, o]) => {
+    setFloodsLoading(true);
+    setFloodsError(null);
+    setOverviewError(null);
+
+    api
+      .getFloods(site, hours)
+      .then((f) => {
         if (!active) return;
         setFloods(f.flood_windows);
         setThreshold(f.isa18_threshold_per_10m);
-        setOverview(o);
-        setLoading(false);
+        setFloodsLoading(false);
       })
       .catch((err) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : "Failed to load flood windows.");
-        setLoading(false);
+        setFloodsError(err instanceof Error ? err.message : "Failed to load flood windows.");
+        setFloodsLoading(false);
       });
+
+    api
+      .getOverview(site, hours)
+      .then((o) => {
+        if (!active) return;
+        setOverview(o);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setOverviewError(
+          err instanceof Error ? err.message : "Failed to load console workload.",
+        );
+      });
+
     return () => {
       active = false;
     };
@@ -62,14 +76,19 @@ export default function AlarmFloodsPage() {
         </p>
       </div>
 
-      {loading && (
+      {floodsLoading && (
         <p role="status" className="text-xs text-[var(--text-secondary)]">
           Loading flood windows…
         </p>
       )}
-      {error && (
+      {floodsError && (
         <div role="alert" className="panel text-xs text-[#F05D70]">
-          {error}
+          {floodsError}
+        </div>
+      )}
+      {overviewError && (
+        <div role="alert" className="panel text-xs text-[#FFB547]">
+          Console workload unavailable: {overviewError}
         </div>
       )}
 
@@ -139,9 +158,17 @@ export default function AlarmFloodsPage() {
       <AnimatedCard>
         <h2 className="text-sm font-semibold mb-3 flex items-center gap-2">
           <Flame className="w-4 h-4 text-[#F05D70]" /> Detected Flood Windows (
-          {floods.length})
+          {floodsError || floodsLoading ? "—" : floods.length})
         </h2>
-        {floods.length === 0 ? (
+        {floodsLoading ? (
+          <p className="text-xs text-[var(--text-secondary)]">
+            Loading flood windows…
+          </p>
+        ) : floodsError ? (
+          <p className="text-xs text-[#F05D70]">
+            Flood window status is unavailable; do not assume zero floods.
+          </p>
+        ) : floods.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)]">
             No rolling 10-minute windows reached the configured entry threshold
             of {threshold} alarms in the current {hours}h period. Simulate
