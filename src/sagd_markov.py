@@ -322,8 +322,28 @@ def run_markov_analysis(
     p3_chrono = _matrix_power_df(chrono_probs, 3)
 
     eval_sheet = _evaluate_markov_sequence(viz_df["Naming"], workbook_probs.loc[STATES, STATES])
+    eval_sheet["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
     eval_chrono = _evaluate_markov_sequence(viz_chrono["Naming"], chrono_probs)
+    eval_chrono["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
     eval_evap = _evaluate_markov_sequence(evap_chrono["Naming"], evap_probs)
+    eval_evap["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
+
+    # Strict chronological holdout (first 80% train, final 20% test; no tie leakage at boundary).
+    split_idx = max(2, int(len(viz_chrono) * 0.8))
+    cutoff_ts = viz_chrono["Date Timestamp"].iloc[split_idx - 1]
+    while split_idx < len(viz_chrono) and viz_chrono["Date Timestamp"].iloc[split_idx] == cutoff_ts:
+        split_idx += 1
+    holdout_chrono = None
+    if split_idx < len(viz_chrono) - 1:
+        _, holdout_train_probs = _build_transition_matrices(
+            viz_chrono["Naming"].iloc[:split_idx], wrap_around=False
+        )
+        holdout_chrono = _evaluate_markov_sequence(
+            viz_chrono["Naming"].iloc[split_idx:].reset_index(drop=True),
+            holdout_train_probs,
+        )
+        holdout_chrono["evaluation_type"] = "CHRONOLOGICAL_HOLDOUT"
+        holdout_chrono["tie_policy"] = "equal_timestamps_kept_together_on_train_side"
 
     charts = _plot_markov_charts(
         p_pub=workbook_probs.loc[STATES, STATES],
@@ -337,6 +357,7 @@ def run_markov_analysis(
     )
 
     return {
+        "holdout_chronological_evaluation": holdout_chrono,
         "reconciliation": {
             "viz_sheet_is_chronological": bool(viz_df["Date Timestamp"].is_monotonic_increasing),
             "published_matches_sheet_order_wraparound": matches_workbook_counts,
