@@ -38,6 +38,12 @@ def test_bootstrap_ci_and_lower_ci_gate() -> None:
             {"mean": 0.25, "ci_low": 0.08, "ci_high": 0.42},
             {"persistence_rule": {"mean": 0.09, "ci_low": 0.08, "ci_high": 0.10}},
         )
+    # Must also fail when model lower CI beats baseline mean (0.09) but NOT baseline upper CI (0.12).
+    with pytest.raises(ValueError, match="upper 95% CI"):
+        assert_lower_ci_beats_baselines(
+            {"mean": 0.20, "ci_low": 0.11, "ci_high": 0.29},
+            {"persistence_rule": {"mean": 0.09, "ci_low": 0.06, "ci_high": 0.12}},
+        )
     assert_lower_ci_beats_baselines(
         {"mean": 0.32, "ci_low": 0.27, "ci_high": 0.36},
         {"persistence_rule": {"mean": 0.09, "ci_low": 0.08, "ci_high": 0.10}},

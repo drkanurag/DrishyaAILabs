@@ -121,19 +121,20 @@ def assert_lower_ci_beats_baselines(
     *,
     metric: str = "pr_auc",
 ) -> None:
-    """Require the model's lower 95% CI bound to strictly exceed every baseline mean."""
+    """Require the model's lower 95% CI bound to strictly exceed every baseline upper 95% CI."""
     lo = model_ci.get("ci_low")
     if lo is None:
         raise ValueError(f"Promotion blocked: model {metric} lower CI is unavailable.")
     failures = []
     for name, bci in baseline_cis.items():
-        bmean = bci.get("mean")
-        if bmean is not None and lo <= bmean:
-            failures.append(f"{name}={bmean:.4f}")
+        b_upper = bci.get("ci_high")
+        ref = b_upper if b_upper is not None else bci.get("mean")
+        if ref is not None and lo <= ref:
+            failures.append(f"{name}={ref:.4f}")
     if failures:
         raise ValueError(
             f"Promotion blocked: model {metric} lower 95% CI={lo:.4f} does not beat "
-            f"baseline mean(s): {', '.join(failures)}."
+            f"baseline upper 95% CI(s): {', '.join(failures)}."
         )
 
 

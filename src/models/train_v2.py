@@ -429,7 +429,7 @@ def run_bursty_multiseed_evaluation(
     try:
         assert_lower_ci_beats_baselines(model_ci["pr_auc"], pr_baseline_cis, metric="pr_auc")
         ci_gate_passed = True
-        ci_gate_reason = "Lower 95% bootstrap CI for PR-AUC strictly exceeds every baseline mean."
+        ci_gate_reason = "Lower 95% bootstrap CI for PR-AUC strictly exceeds every baseline upper 95% CI."
     except ValueError as exc:
         ci_gate_passed = False
         ci_gate_reason = str(exc)
