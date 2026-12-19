@@ -383,7 +383,7 @@ def _save_markov(db: Database, site_id: str, import_id: str, bundle) -> dict[str
     )
     types = [str(value) for value in counts.index]
     normalized_types = {value.casefold(): value for value in types}
-    timestamp_groups = []
+    timestamp_groups: list[tuple[Any, str | None]] = []
     ambiguous_timestamp_groups = 0
     unknown_type_rows = 0
     for timestamp, group in bundle.viz_df.groupby("Date Timestamp", sort=True):
@@ -403,8 +403,8 @@ def _save_markov(db: Database, site_id: str, import_id: str, bundle) -> dict[str
     training_counts = {
         current: {next_type: 0 for next_type in types} for current in types
     }
-    train_edges = []
-    holdout_edges = []
+    train_edges: list[tuple[str, str]] = []
+    holdout_edges: list[tuple[str, str]] = []
     split_at = None
     if len(timestamp_groups) >= 5:
         split_at = timestamp_groups[max(1, int(len(timestamp_groups) * 0.8))][0]

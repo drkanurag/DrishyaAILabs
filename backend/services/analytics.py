@@ -528,7 +528,7 @@ def get_bad_actors(
                 r["tag_name"], r["asset_id"], r["console_id"], r["alarm_type"]
             )
             previous[key] = previous.get(key, 0) + int(r["n"])
-        changes = {}
+        changes: dict[str, pd.Timestamp] = {}
         import json
 
         for r in db.execute(
@@ -556,7 +556,8 @@ def get_bad_actors(
                 minutes += (r.occurred_at_dt - start).total_seconds() / 60
                 start = None
                 complete = True
-        observed[tuple(None if pd.isna(v) else v for v in identity)] = (
+        id_key = tuple(None if pd.isna(v) else str(v) for v in identity)
+        observed[(id_key[0], id_key[1], id_key[2], id_key[3])] = (
             round(minutes, 2) if complete else None
         )
 
@@ -571,9 +572,10 @@ def get_bad_actors(
     }
     flood_tags = {tag for f in floods for tag in f.get("affected_tags", [])}
 
-    actors = []
+    actors: list[dict[str, Any]] = []
     for identity, grp in act_df.groupby(norm_cols, dropna=False):
-        norm_key = tuple(None if pd.isna(v) else v for v in identity)
+        parts = tuple(None if pd.isna(v) else str(v) for v in identity)
+        norm_key = (parts[0], parts[1], parts[2], parts[3])
         tag, asset_id, console_id, alarm_type = norm_key
         g = grp.sort_values("occurred_at_dt", kind="stable")
         intervals = g["occurred_at_dt"].diff().dropna().dt.total_seconds().div(60.0)
@@ -689,7 +691,7 @@ def simulate_what_if(
     before_group = len(sim_df)
     if group_seconds:
         # Preserve priority boundaries and unassigned assets. Count the first annunciation of each group.
-        group_starts = {}
+        group_starts: dict[Any, Any] = {}
         keep = []
         for r in sim_df.itertuples():
             key = (r.console_id, r.asset_id, r.priority)

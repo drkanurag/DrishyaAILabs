@@ -417,7 +417,7 @@ def floods(
         start=start,
         end=end,
     )
-    episodes = []
+    episodes: list[dict[str, Any]] = []
     lo = 0
     for episode_start, episode_end in clipped:
         source_episode = next(
@@ -539,10 +539,10 @@ def chattering(
     ranked = sorted(
         identities,
         key=lambda item: (
-            -item["raw_record_count"],
-            item["tag_name"],
-            item["alarm_group"],
-            item["alarm_type"],
+            -int(str(item["raw_record_count"])),
+            str(item["tag_name"]),
+            str(item["alarm_group"]),
+            str(item["alarm_type"]),
         ),
     )
     active = db.execute(
