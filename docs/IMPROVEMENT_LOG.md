@@ -11,12 +11,12 @@ Latest verification environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, sci
 | --- | --- | --- |
 | **Task 1** — Real Docker Compose build, `openpyxl`, versions, restricted role, PG16 lifecycle + ISO week + prod-mode migration | **fixed** | `docker compose config --quiet` (`0`), `docker compose up -d --build --wait` (`0`, all services healthy), backend image: **`openpyxl 3.1.5 sheets ['Data for Visualization']`**, **`pandas 2.2.3 numpy 2.1.3`**, role: **`drishya_app\|f\|f`**. Disposable PG16: `test_alarm_lifecycle_postgres.py` + `test_pg_iso_week.py` → **`20 passed in 23.41s`** (`PG_SUITE_EXIT=0`), `PROD_MODE_MIGRATION_OK` (`PROD_MIG_EXIT=0`). |
 | **Task 2** — Import provenance (Finding 15) | **fixed** | Added `alembic/versions/0015_import_job_source_filename.py`, `backend/services/filenames.py::safe_source_name()`, `workbook_sheet_names` + `sheet_mapping` in `src/sagd_data.py::load_sagd_workbook()`, `source_filename` flow through `dataset_jobs.py` / `datasets.py` / `sagd_import.py` / `frontend/src/services/api.ts`, regenerated `frontend/openapi.json` & `frontend/src/types/generated-api.ts`. Tests: `test_filenames.py` (pass), `test_sagd_import.py` provenance tests (3/3 pass including uppercase variant sheet test), `data_health.test.tsx` (3/3 pass). |
-| **Task 3** — Main integration suite on PostgreSQL in CI | **partially fixed (infra wired)** | Added `tests/integration/conftest.py` (`db_urls` fixture running as `drishya_app` `NOSUPERUSER NOBYPASSRLS`) and wired `python -m pytest tests/integration -m postgres -v` into `.github/workflows/ci.yml`. Converting the remaining individual integration test files from inline SQLite URLs to `db_urls` remains deferred. |
+| **Task 3** — Main integration suite on PostgreSQL in CI | **fixed (`test_platform.py` live on PG16)** | `7c5fc21`: converted `tests/integration/test_platform.py::client` to `db_urls` (`conftest.py`), added `test_postgres_runtime_role_is_restricted`, passed `site_id=SITE` in two test-side `get_conn()` calls (`test_knowledge_and_handover`, `test_recover_expired_claim_once`), and added an empty-selection guard step in `.github/workflows/ci.yml`. PG16 `collect-only`: `COLLECTED_COUNT=18` (`108 items / 90 deselected / 18 selected`). PG16 run as `drishya_app` (`NOSUPERUSER`, `NOBYPASSRLS`): **`18 passed, 90 deselected, 1 warning in 74.22s`** (`PG_EXIT=0`). RLS-weakening proof on scratch PG16 (`alarm_events_site_scope`): intact `site1=32 other_site=0 no_site=0` → weakened `USING (true)`: `other_site=32 no_site=32` → restored: `other_site=0`. (Other smaller integration files outside `test_platform.py` remain SQLite-only unless converted later.) |
 | **Task 4a** — Runtime pins parity test | **fixed** | Added `tests/unit/test_runtime_pins.py`: **2/2 passed** (`requirements-runtime.txt` == `docker/runtime.txt`, all pinned with `==`). |
 | **Task 4b** — Bump `argon2-cffi` (`21.3.0`) | **unverified here, needs CI** | Deferred pending Python 3.12 CI test verification; current pin passes all Argon2id & legacy PBKDF2 tests. Retirement date (`2027-06-30`) retained. |
 | **Task 4c** — Coverage floor (`--cov=services`) | **unverified here, needs CI** | Not re-measured locally in this run; CI already runs `--cov=backend --cov=src`. |
 | **Task 4d** — Dependency audits | **frontend clean / python needs CI** | `npm audit --audit-level=high`: **`found 0 vulnerabilities`**. `pip-audit` and `bandit` are enforced in CI. |
-| **Task 4e** — Register 4 research `.joblib` models | **fixed** | Created `scripts/register_research_models.py`, registered all 4 `sagd_research_*` SHA-256 digests as `RESEARCH_ONLY` in `models/registry/registry.json`, and switched `tests/test_sagd_pipeline.py` to `load_verified_joblib(model_path, allowed_dir=REPO_ROOT / "models")`. |
+| **Task 4e** — Register 4 research `.joblib` models | **fixed** | Created `scripts/register_research_models.py`, registered all 4 `sagd_research_*` SHA-256 digests as `RESEARCH_ONLY` in `models/registry/registry.json`, and switched `tests/test_sagd_pipeline.py` to `load_verified_joblib(model_path, allowed_dir=REPO_ROOT / "models")`. Regression fixed in `54c1307`: `tests/unit/test_controls.py::test_registry_and_environment` now looks up entries by `model_name`, plus added `test_research_models_are_registered_verified_and_non_operational()` (**8 passed in 2.52s**). |
 | **Task 5** — Real-data ML evidence & reproduction instructions | **fixed (repro documented)** | Local `test_sagd_import.py` workbook tests ran and passed; `docs/ML_MODEL_CARD.md` keeps `promotion_allowed: false`, states recall < 90% is not an operational result and simulation never counts towards gates, and documents the exact reproduction commands. |
 | **Task 6a** — Model binaries in Git history | **blocked on owner** | Created `docs/MODEL_ARTIFACTS.md` with exact sizes (~24.90 MB total after removing `models/best_model.joblib`, 32.04 MB in `342278e`) and Git LFS commands under **"OWNER APPROVAL REQUIRED. Do not run"**. No history rewrite performed. |
 | **Task 6b/6c** — Consolidated log & docs | **fixed** | Single authoritative status table below. |
@@ -58,11 +58,23 @@ Latest verification environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, sci
 | Suite | Environment | Result |
 | --- | --- | --- |
 | Baseline on `46cdd46` (unit + temporal + integration + SAGD) | Python 3.13.9, pandas 2.2.3, SQLite | **154 passed, 25 skipped** |
+| Post-fix suite on `54c1307` + `7c5fc21` (unit + temporal + integration + SAGD) | Python 3.13.9, pandas 2.2.3, SQLite (`DRISHYA_TEST_POSTGRES_URL` unset) | **163 passed, 47 skipped, 0 failed** (`421.05s`, `SQLITE_SUITE_EXIT=0`) |
+| `tests/integration -m postgres` (`test_platform.py`) | PG 16-alpine, Python 3.13.9, `drishya_app` (`NOSUPERUSER`, `NOBYPASSRLS`) | **`COLLECTED_COUNT=18`**, **18 passed, 90 deselected** (`74.22s`, `PG_EXIT=0`) |
+| `tests/unit/test_controls.py` (`54c1307`) | Python 3.13.9, SQLite | **8 passed** (`2.52s`) |
 | Docker Compose + `openpyxl` + `drishya_app\|f\|f` | Docker 29.10.1, Python 3.12 image, PG 16-alpine | **All healthy**, `openpyxl 3.1.5`, `pandas 2.2.3`, `numpy 2.1.3`, `drishya_app\|f\|f` |
 | PostgreSQL 16 lifecycle + ISO week (`test_alarm_lifecycle_postgres.py` + `test_pg_iso_week.py`) | PG 16-alpine, Python 3.13.9 | **20 passed** (`23.41s`) + `PROD_MODE_MIGRATION_OK` |
 | Task 2/4 targeted suite (`test_filenames`, `test_runtime_pins`, `test_model_paths`, `test_migration_compatibility`, `test_sagd_import`) | Python 3.13.9, pandas 2.2.3, SQLite + local workbook | **24/24 passed** (23 passed + re-run uppercase variant passed in `2.41s`) |
 | Frontend (`data_health.test.tsx`, `typecheck`, `npm audit --audit-level=high`) | Node v24.22.1, Vitest 4.1.12 | **3/3 passed**, `typecheck=0`, **0 vulnerabilities** |
-| Static checks (`ruff check backend database src services app tests --select F,E9`, `ruff format --check backend database`, `mypy`) | Ruff 0.12.0, mypy 1.17.1 | **`0` / `0` / `0`** (`14` files checked by mypy) |
+| Static checks (`ruff check backend database src services app tests --select F,E9`, `ruff format --check backend database`, `mypy`) | Ruff 0.12.0, mypy 1.17.1 | **`0` / `0` / `0`** (`14` files checked by mypy; post-`7c5fc21` ruff re-check: `38 files already formatted`, `All checks passed!`) |
+
+### RLS Enforcement Proof Output (`7c5fc21`, scratch PostgreSQL 16-alpine)
+
+```text
+POLICIES_BEFORE: [('alarm_events_site_scope', 'ALL', "(site_id = NULLIF(current_setting('app.site_id'::text, true), ''::text))")]
+INTACT_RLS: site1=32 other_site=0 no_site=0
+WEAKENED_RLS: other_site=32 no_site=32
+RESTORED_RLS: other_site=0
+```
 
 ## ML Results Summary (`SIMULATION_ONLY`, `promotion_allowed: false`)
 
