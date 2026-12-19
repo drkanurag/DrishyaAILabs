@@ -47,6 +47,22 @@ For each candidate, choose a nonconstant validation decision with specificity at
 
 The diagnostic missed 630 of 798 positives. Brier score was 0.16135 and expected calibration error was 0.00150. Only two of ten probability bins were populated, so calibration near the base rate gives little discrimination. Three test rows came from one unseen tag. ROC-AUC and PR-AUC for this subset were unavailable. The estimated 0.0121 false alerts per operator-hour assumes two operators and sparse synthetic coverage. Lead time is unavailable. No operator workload reduction has been demonstrated.
 
+## Forward-Looking Target Evaluation (SIMULATION ONLY)
+
+To exercise the forward-looking `>=3 ACTIVE activations within [t, t+30m]` target end to end without relying on the legacy random counter, `src/models/train_v2.py::run_bursty_simulation_evaluation()` trains candidates on `generate_bursty_synthetic_alarm_data(n_tags=16, hours=168, seed=42)` (`790` rows, `84` positives = `10.63%`, chronological split `513 / 119 / 158`) and explicitly invokes `assert_beats_baselines()`. Full output: [bursty_simulation_report.json](../reports/model_evaluation/bursty_simulation_report.json).
+
+> **SIMULATION ONLY — NOT industrial validation.** Bursty arrivals are injected by a synthetic generator; these metrics do **not** satisfy the operational release gate (recall ≥90%, specificity ≥70% on prospective plant data). `promotion_allowed` remains **`false`**.
+
+| Model / Baseline | PR-AUC | Balanced Accuracy |
+| --- | ---: | ---: |
+| Random forest (validation-selected, thr `0.21`) | **0.3812** | **0.7105** |
+| Tag-frequency rule | 0.1441 | 0.5000 |
+| Always positive | 0.1076 | 0.5000 |
+| Majority class | 0.1076 | 0.5000 |
+| Persistence rule (`repeat_30m >= 3`) | 0.1076 | 0.4681 |
+
+Holdout confusion matrix: `TN=134, FP=7, FN=9, TP=8` (ROC-AUC `0.7055`, macro F1 `0.7218`, binary F1 `0.5000`, recall `47.1%` — misses 9 of 17 positives, well below the 90% release recall gate). Operational forecasting stays **disabled**.
+
 ## Next alarm and artifact policy
 
 The [sequence experiment](../reports/model_evaluation/markov_evaluation_report.json) fits the first 4,000 rows. It conditions the next plant event on current asset, UTC shift and plant context with support checks. The final 1,000 rows yield 999 adjacent transitions, excluding wraparound. Top-1 and persistence each achieved **144/999 (14.41%)**. Top-3 reached 40.74%. Switch-only accuracy was 17.31% over 855 changes. Top-1 Brier score was 0.15148.
