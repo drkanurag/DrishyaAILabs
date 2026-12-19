@@ -217,7 +217,7 @@ INTERNAL_API_URL=http://127.0.0.1:8000 npm run dev
 
 ### Option 4: Importing the Authorized SAGD Workbook
 
-Keep the authorized workbook outside Git, CI artifacts, and external services. Point `DRISHYA_SAGD_DATASET_PATH` to your local workbook copy when running import tests, or upload it as an authorized engineer/admin on the **Data Health** (`/data-health`) page:
+Keep the authorized workbook outside Git, CI artifacts, and external services. Point `DRISHYA_SAGD_DATASET_PATH` to your local workbook copy when running import tests, or upload it as an authorized **administrator** (`write:all` permission required) on the **Data Health** (`/data-health`) page:
 
 1. Choose **Dry run** first to validate rows, rejected entries, and repeated fields without creating a revision.
 2. Run **Apply** to enqueue a site-scoped, leased import job. Revision publication and `COMPLETED` job status commit **atomically** behind the active claim fence — a lost lease or crash rolls back cleanly without leaving an orphaned published revision.
