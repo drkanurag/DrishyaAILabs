@@ -77,7 +77,20 @@ To exercise the forward-looking `>=3 ACTIVE activations within [t, t+30m]` targe
 | 0.40 | 0.3756 | 0.5518 | 0.9313 | 0.4469 | 7,682 | 567 | 277 | 341 | **No** (recall) |
 | 0.50 | 0.4140 | 0.5259 | 0.9442 | 0.4633 | 7,789 | 460 | 293 | 325 | **No** (recall) |
 
-**Conclusion:** Any recall below 90% fails the operational release gate. Operational forecasting stays **disabled**.
+**Conclusion:** Any recall below 90% is **not** an operational result, and simulation results never count towards the operational release gates. Operational forecasting stays **disabled**.
+
+### How to reproduce on the licensed workbook
+
+The copyrighted IM009B Excel workbook is excluded from Git (`.gitignore`). If you hold an authorized copy, place it at `data/IM009B-XLS-ENG.xlsx` (or set `DRISHYA_SAGD_DATASET_PATH`):
+
+```bash
+python -m src.models.train_sagd_chattering --help
+python -m src.models.train_sagd_chattering
+PYTHONPATH=$PWD python -m pytest tests/test_sagd_pipeline.py -v
+python scripts/register_research_models.py   # refresh SHA-256 digests after retraining
+```
+
+Outputs are written to `reports/sagd_alarm_intelligence_summary.json`, `reports/sagd_charts/`, and `models/chattering_*.joblib` (registered as `RESEARCH_ONLY`).
 
 ## Next alarm and artifact policy
 
