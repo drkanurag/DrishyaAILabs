@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from bisect import bisect_left
+import heapq
 from math import sqrt
 import pandas as pd
 
@@ -72,6 +73,11 @@ def build_point_in_time_matrix(events):
     df["occurred_at"] = pd.to_datetime(
         df.occurred_at, utc=True, format="mixed", errors="coerce"
     )
+    has_received = "received_at" in df.columns
+    if has_received:
+        df["received_at"] = pd.to_datetime(
+            df["received_at"], utc=True, format="mixed", errors="coerce"
+        )
     for name, default in dict(
         site_id="", state="ACTIVE", asset_id="", console_id=""
     ).items():
@@ -79,15 +85,36 @@ def build_point_in_time_matrix(events):
     df = df.dropna(subset=["occurred_at"]).sort_values("occurred_at", kind="stable")
     histories = defaultdict(History)
     rows = []
+    # When received_at is present, hold events in a min-heap keyed by receipt
+    # time so late-arriving records never leak into earlier cutoffs.
+    delayed: list[tuple[float, int, float, list[History], str, str]] = []
     pending = []
     last = None
+    seq = 0
     for row in df.itertuples():
         ts = row.occurred_at.timestamp()
         if last != ts:
             for histories_row, tag, state in pending:
-                for h in histories_row:
-                    h.add(last, tag, state)
+                if has_received:
+                    recv_ts = histories_row[3]
+                    if recv_ts is None:
+                        continue
+                    if recv_ts <= ts:
+                        for h in histories_row[:3]:
+                            h.add(last, tag, state)
+                    else:
+                        seq += 1
+                        heapq.heappush(
+                            delayed, (recv_ts, seq, last, histories_row[:3], tag, state)
+                        )
+                else:
+                    for h in histories_row:
+                        h.add(last, tag, state)
             pending = []
+            while delayed and delayed[0][0] <= ts:
+                _, _, occ_ts, h_list, tag, state = heapq.heappop(delayed)
+                for h in h_list:
+                    h.add(occ_ts, tag, state)
             last = ts
         keys = [
             histories[row.site_id, 0, (row.asset_id, row.tag_name)],
@@ -95,7 +122,12 @@ def build_point_in_time_matrix(events):
             histories[row.site_id, 2, row.console_id],
         ]
         rows.append(features(*keys, ts))
-        pending.append((keys, row.tag_name, row.state))
+        if has_received:
+            recv_val = row.received_at
+            recv_ts = None if pd.isna(recv_val) else recv_val.timestamp()
+            pending.append(([*keys, recv_ts], row.tag_name, row.state))
+        else:
+            pending.append((keys, row.tag_name, row.state))
     return pd.DataFrame(rows)
 
 
