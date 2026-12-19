@@ -13,7 +13,7 @@ from src.alarm_type_pipeline import predict_alarm_type
 from src.model_loader import load_verified_joblib
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = ROOT / "models" / "alarm_type_model.joblib"
+MODEL_PATH = ROOT / "models" / "registry" / "alarm_type_model.joblib"
 app = FastAPI(title="Alarm Type Service (Deprecated)", version="1.0.0")
 
 

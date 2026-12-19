@@ -18,7 +18,7 @@ from src.external_alarm_pipeline import predict_external_severity
 from src.model_loader import load_verified_joblib
 
 EVENTS_PATH = ROOT / "data" / "external_alarm_events.csv"
-MODEL_PATH = ROOT / "models" / "external_severity_model.joblib"
+MODEL_PATH = ROOT / "models" / "registry" / "external_severity_model.joblib"
 SUMMARY_PATH = ROOT / "reports" / "external_model_summary.json"
 
 st.set_page_config(page_title="Alarm Intelligence | IM009B", page_icon="🚨", layout="wide")

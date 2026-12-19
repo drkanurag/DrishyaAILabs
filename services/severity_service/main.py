@@ -14,7 +14,7 @@ from src.external_alarm_pipeline import predict_external_severity
 from src.model_loader import load_verified_joblib
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = ROOT / "models" / "external_severity_model.joblib"
+MODEL_PATH = ROOT / "models" / "registry" / "external_severity_model.joblib"
 app = FastAPI(title="Severity Service (Deprecated)", version="1.0.0")
 
 

@@ -426,5 +426,5 @@ def resolve_project_paths() -> dict:
         "root": root,
         "data": root / "data" / "raw_alarm_data.csv",
         "report": root / "reports" / "model_summary.json",
-        "model": root / "models" / "best_model.joblib",
+        "model": root / "models" / "registry" / "chattering_pit_v2.joblib",
     }
