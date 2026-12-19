@@ -101,7 +101,72 @@ def job_history(db: Database, site_id: str, limit: int = 20) -> list[dict[str, A
     return items
 
 
+def sweep_expired_final_attempts(db: Database, site_id: str) -> int:
+    """Atomically fail expired RUNNING jobs that have exhausted MAX_ATTEMPTS.
+
+    Safe under concurrent sweeps: each transition is guarded by status='RUNNING',
+    the prior claim token, and lease_until <= now, and records exactly one error
+    row only when the conditional UPDATE wins.
+    """
+    now = datetime.now(timezone.utc)
+    now_ts = int(now.timestamp())
+    pg = db.conn.dialect.name == "postgresql"
+    lock_clause = " FOR UPDATE SKIP LOCKED" if pg else ""
+    safe_message = (
+        "Import job lease expired on its final attempt. Review the source and retry, "
+        "or contact the site administrator."
+    )
+    rows = db.execute(
+        f"""SELECT job_id, attempts, claim, error_history
+            FROM dataset_import_jobs
+            WHERE site_id=:p0 AND status='RUNNING' AND attempts >= :p1
+              AND lease_until IS NOT NULL AND lease_until <= :p2
+            ORDER BY lease_until, job_id{lock_clause}""",
+        (site_id, MAX_ATTEMPTS, now_ts),
+    ).fetchall()
+    swept = 0
+    for row in rows:
+        history = json.loads(row["error_history"] or "[]")
+        history.append({"attempt": int(row["attempts"]), "error_type": "LeaseExpired"})
+        updated = db.execute(
+            """UPDATE dataset_import_jobs
+               SET status='FAILED', progress=0, payload=NULL, claim=NULL,
+                   lease_until=NULL, last_error=:p0, error_history=:p1, updated_at=:p2
+               WHERE site_id=:p3 AND job_id=:p4 AND status='RUNNING'
+                 AND attempts >= :p5 AND claim=:p6 AND lease_until <= :p7""",
+            (
+                safe_message,
+                json.dumps(history),
+                now.isoformat(),
+                site_id,
+                row["job_id"],
+                MAX_ATTEMPTS,
+                row["claim"],
+                now_ts,
+            ),
+        )
+        if updated.rowcount != 1:
+            continue
+        db.execute(
+            """INSERT INTO dataset_import_errors
+               (error_id, site_id, import_id, job_id, source_sheet,
+                source_row_id, error_code, safe_message, created_at)
+               VALUES (:p0,:p1,NULL,:p2,NULL,NULL,:p3,:p4,:p5)""",
+            (
+                str(uuid.uuid4()),
+                site_id,
+                row["job_id"],
+                "WORKBOOK_IMPORT_LEASE_EXPIRED",
+                safe_message,
+                now.isoformat(),
+            ),
+        )
+        swept += 1
+    return swept
+
+
 def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
+    sweep_expired_final_attempts(db, site_id)
     now = int(datetime.now(timezone.utc).timestamp())
     claim = f"{worker_id}:{uuid.uuid4()}"
     pg = db.conn.dialect.name == "postgresql"
