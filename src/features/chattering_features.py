@@ -90,8 +90,9 @@ def build_point_in_time_matrix(events):
             pending = []
             last = ts
         keys = [
-            histories[row.site_id, i, key]
-            for i, key in enumerate((row.tag_name, row.asset_id, row.console_id))
+            histories[row.site_id, 0, (row.asset_id, row.tag_name)],
+            histories[row.site_id, 1, row.asset_id],
+            histories[row.site_id, 2, row.console_id],
         ]
         rows.append(features(*keys, ts))
         pending.append((keys, row.tag_name, row.state))
