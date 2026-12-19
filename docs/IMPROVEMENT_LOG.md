@@ -125,3 +125,19 @@ Local environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, scikit-learn 1.7.
 | Frontend `data_health.test.tsx` | Node, Vitest 4.1.12 | **2 passed** |
 | Frontend `lint` / `typecheck` / `build` | Node, Next.js 15.5.29 | **`0` / `0` / `0` (24/24 static routes)** |
 | Ruff (`format --check backend database`, `check backend database src services app tests --select F,E9`) | Ruff 0.12.0 | **`0` / `0`** (35 files formatted) |
+
+---
+
+## Round 5 Fixes (on top of `2be4e16`)
+
+Independent review on `2be4e16` confirmed **153 passed, 25 skipped** (Python 3.13, pandas 2.2.3, SQLite) and **0 mismatches** on SQLite ISO weeks across 5,475 consecutive days (2015–2029).
+
+| Item | Commit | Status | Evidence |
+| --- | --- | --- | --- |
+| Stricter lower-vs-upper 95% CI promotion gate | `b15579f` | **fixed** | `assert_lower_ci_beats_baselines()` now compares model `ci_low` against each baseline's `ci_high` (20-seed RF `0.2733` > best baseline upper CI `0.1042`; `promotion_allowed: false`). |
+| Finding 20 (legacy Streamlit nav) | `9cc0ea5` | **fixed** | Removed 8 inert radio destinations in `app/sagd_dashboard.py`, added deprecation notice pointing to `frontend/`. |
+| Finding 08 (Markov in-sample labeling) | `4a4ac6f` | **fixed** | Marked descriptive evaluations `IN_SAMPLE_DESCRIPTIVE_ONLY` and added `holdout_chronological_evaluation` with equal-timestamp tie boundary kept on train side. |
+| Findings 11 & 12 (Alarms deep-link & Queue controls) | committed below | **fixed** | Reads `?event_id=` / `?event=` and fetches `/api/v1/events/{id}` for drawer; hides unsupported feed-only filters when `viewMode === "queue"`. |
+| All 24 `mypy` errors in `backend/core` & `backend/services` | committed below | **fixed** | Added `FloodEpisode` `TypedDict` in `src/sagd_windows.py` and targeted annotations in `sagd_import.py`, `historical_analytics.py`, and `analytics.py`. `mypy --explicit-package-bases --ignore-missing-imports backend/core backend/services`: **Success: no issues found in 13 source files** (`MYPY_EXIT=0`). Enforced in CI (`ci.yml`). |
+
+**Still deferred / requires CI or owner:** Docker build + live `openpyxl` import + PostgreSQL 16 tests (Findings 01, 02, PG ISO week side — requires GitHub Actions CI run), Finding 15 (queued import provenance), full PostgreSQL integration suite fixture refactor, `argon2-cffi` bump, Git history LFS rewrite (needs owner approval), and opening the PR into `main`.
