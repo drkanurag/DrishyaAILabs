@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 
 from backend.app.config import settings
 from backend.core.database import get_conn, record_audit
