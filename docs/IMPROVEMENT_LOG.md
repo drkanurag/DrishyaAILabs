@@ -1,36 +1,92 @@
 # Engineering Improvement Log
 
-Status of all 19 review items executed on branch `feat/pr10-e2e-upgrade`.
-Pre-existing uncommitted local work was preserved throughout.
+Branch: `feat/pr10-e2e-upgrade`
+Local verification environment: **Python 3.13.9, pandas 2.2.3, numpy 2.1.3, scikit-learn 1.7.2, argon2-cffi 21.3.0, PostgreSQL/Docker daemon unavailable locally**.
+
+---
+
+## Round 2 Summary (commit `0ececf3`)
 
 | # | Issue | Status | Action & Evidence |
 | --- | --- | --- | --- |
-| 1 | Chattering classifier has no signal | **fixed** | Added forward-looking 3-in-30m event-order label builder `src/features/chattering_features.py::label_forward_chattering()`, bursty simulation-only generator `src/alarm_pipeline.py::generate_bursty_synthetic_alarm_data()`, `compute_chattering_baselines()`, and `assert_beats_baselines()` promotion gate in `src/evaluation/model_comparison.py`. Legacy classifier stays disabled / retired (`docs/ML_MODEL_CARD.md`). Covered by `tests/unit/test_engineering_improvements.py`. |
-| 2 | Fabricated hierarchy in `train_v2.py` | **fixed** | Added `HIERARCHY_PROVENANCE` constant, explicit `UserWarning` in `src/models/train_v2.py::load_canonical_training_frame()`, `"hierarchy_provenance"` in `label_audit.json`, and prominent disclosure in `docs/ML_MODEL_CARD.md`. |
-| 3 | Markov model ties persistence | **fixed** | Added exact two-sided McNemar sign test to `src/sequence/sequence_evaluator.py::evaluate_future_sequence()`. Verified on `models/registry/markov_2.1.0.json` test split: 144/999 vs 144/999, discordant 125 vs 125, **p = 1.0** (not significant). Updated `reports/model_evaluation/markov_evaluation_report.json` and `docs/ML_MODEL_CARD.md`. |
-| 4 | Cleaning step appears to do nothing | **fixed** | Added `clean_alarm_data_with_report()` in `src/alarm_pipeline.py` returning counts of duplicates dropped, invalid timestamps coerced, cells trimmed, missing categoricals mapped to `"Unknown"`, and numeric imputations. Wired `notebooks/01_data_cleaning.py` to write `reports/data_cleaning_report.json`. Verified committed `raw_alarm_data.csv` and `cleaned_alarm_data.csv` are byte-identical (`F9BCD424...`) because the legacy generator emits already-clean rows; test proves dirty rows are cleaned and logged. |
-| 5 | Reproducibility from a clean clone | **fixed** | Updated `tests/test_sagd_pipeline.py` to skip cleanly via `@unittest.skipUnless` using `resolve_workbook_path()` when copyrighted `.xlsx` files are absent, with placement guidance pointing to `DRISHYA_SAGD_DATASET_PATH` / `data/IM009B-XLS-ENG.xlsx`. |
-| 6 | Binary model files & unsafe `joblib.load` | **fixed (code) / deferred (LFS)** | Added `src/model_loader.py::load_verified_joblib()` enforcing path containment inside `models/registry/` and SHA-256 match against `models/registry/registry.json` prior to deserialization. Wired `src/alarm_pipeline.py`, `services/alarm_type_service/main.py`, `services/severity_service/main.py`, and `app/external_app.py`. Documented full ~56.3 MB inventory in `docs/ARCHITECTURE.md`. Moving committed binaries to LFS/releases requires history rewriting/force-push, which is forbidden by `AGENTS.md` without explicit authorization. |
-| 7 | Unauthenticated `services/` gateway | **fixed** | Added `services/auth.py::require_legacy_service_token()` and applied it to `services/gateway/main.py` and all three leaf services. Fail-closed: returns `503` when `DRISHYA_LEGACY_SERVICES_TOKEN` is unset and `401` on invalid/missing token. Marked deprecated in favor of `backend/services/prediction_service.py` (`docs/ARCHITECTURE.md`). |
-| 8 | `resolve_actor` per-site loop | **verified intentional + cleaned** | Under PostgreSQL `FORCE ROW LEVEL SECURITY` on `site_controls`, an unscoped `LEFT JOIN site_controls` returns NULL when `app.site_id` is unset. Removed the misleading dead `LEFT JOIN site_controls` from the first query in `backend/core/security.py`, kept the required per-site `with get_conn(site_id=...)` loop, and documented why inline. |
-| 9 | Random `AUTH_SECRET` fallback | **fixed** | `backend/app/config.py::Settings.validate()` now raises `RuntimeError` if `AUTH_SECRET` is missing unless `DRISHYA_ENV=TEST` or `DRISHYA_ALLOW_EPHEMERAL_SECRET=1`. Updated simulation test fixtures accordingly; unit test verifies fail-fast behavior. |
-| 10 | Legacy PBKDF2 password hashes | **already handled + counter** | `backend/api/routes/auth.py` already rehashes non-`$argon2id$` passwords to Argon2id on successful login. Added `LEGACY_PBKDF2_VERIFICATIONS` counter, warning log, and documented retirement date (`2027-06-30`) in `backend/core/security.py`. |
-| 11 | Dynamic SQL in `historical.py` / `events.py` | **verified safe + regression test** | Verified all interpolated column/sort/order/shift fragments come from fixed allow-lists (`EVENT_SORT_COLUMNS`, `Literal["asc","desc"]`, regex patterns) and all values use bound `:pN` parameters. Added `test_historical_filter_binds_sql_injection_payloads()`. |
-| 12 | Four overlapping layers | **fixed (decision documented)** | Added one-page Keep / Merge / Retire decision table in `docs/ARCHITECTURE.md` designating `frontend/` + `backend/` as the product, `src/` as research-only, and `services/` + legacy `app/` views as deprecated/retired. |
-| 13 | Three schema sources | **already handled** | Verified `backend/core/database.py::init_database()` runs `alembic.command.upgrade(config, "head")` as the single runtime source of truth (PostgreSQL advisory lock / SQLite `BEGIN IMMEDIATE`). `database/migrations/001_initial_schema.sql` and `database/schema_v1.py` serve only legacy upgrade rehearsal (`tests/check_legacy_postgres.py`). Documented in `docs/ARCHITECTURE.md`. |
-| 14 | Main integration suite on PostgreSQL in CI | **deferred** | `lifecycle-postgres` currently runs `tests/integration/test_alarm_lifecycle_postgres.py` against PostgreSQL 16 in CI; expanding all SQLite integration fixtures to run against PostgreSQL requires refactoring test fixtures that assume isolated SQLite file paths (`tmp_path`). |
-| 15 | Dependencies & Docker consistency | **fixed** | Split into pinned `requirements-runtime.txt` and `requirements-research.txt` (kept `requirements.txt` referencing both for backwards compatibility). Aligned root `Dockerfile` from `python:3.11-slim` (root) to `python:3.12-slim` running as non-root `USER drishya`, matching `docker/Dockerfile.backend` and CI. |
-| 16 | CI lint, security, coverage, typing scope | **partially fixed** | Fixed all 7 Ruff `F,E9` errors across `src/`, `services/`, `app/`, and `tests/`, and expanded `.github/workflows/ci.yml` `ruff check` to cover `backend database src services app tests`. Full `bandit` expansion and `mypy` CI enforcement remain deferred (`bandit` is not installed locally in this environment). |
-| 17 | Frontend page test coverage | **fixed** | Added safe `typeof window !== "undefined"` URLSearchParams initialization in `predictions/page.tsx`, added explicit loading/empty/error states to `floods/page.tsx` and `bad-actors/page.tsx`, and added Vitest tests: `predictions.test.tsx`, `models.test.tsx`, `floods.test.tsx`, `bad_actors.test.tsx`. |
-| 18 | Documentation sprawl | **fixed** | Moved 6 historical trackers/reports to `docs/archive/` via `git mv` with `docs/archive/README.md`. Kept `V5_2_IMPLEMENTATION_TRACKER.md` (currently active/open). |
-| 19 | `.gitignore` & `AGENTS.md` leftovers | **fixed** | Removed `MovieStars/` and `DrishyaAILabs/` from `.gitignore`. Replaced the 3 external repo links in `AGENTS.md` with internal project documentation pointers. |
+| 1 | Chattering classifier has no signal | **fixed** | `label_forward_chattering()`, `generate_bursty_synthetic_alarm_data()`, `compute_chattering_baselines()`, `assert_beats_baselines()`. Operational classifier stays disabled. |
+| 2 | Fabricated hierarchy in `train_v2.py` | **fixed** | `HIERARCHY_PROVENANCE` warning + audit field + `docs/ML_MODEL_CARD.md` disclosure. |
+| 3 | Markov model ties persistence | **fixed** | Exact two-sided McNemar sign test (`144/999` vs `144/999`, discordant `125` vs `125`, `p = 1.0`). |
+| 4 | Cleaning step appears to do nothing | **fixed** | `clean_alarm_data_with_report()` + `notebooks/01_data_cleaning.py` JSON report. |
+| 5 | Reproducibility from a clean clone | **fixed** | `tests/test_sagd_pipeline.py` skips cleanly via `resolve_workbook_path()` when licensed `.xlsx` is absent. |
+| 6 | Binary model files & `joblib.load` | **fixed (code) / deferred (LFS)** | `src/model_loader.py::load_verified_joblib()` enforces containment + SHA-256. Moving binaries to Git LFS/releases requires history rewriting/force-push (needs owner approval). |
+| 7 | Unauthenticated `services/` gateway | **fixed** | `services/auth.py::require_legacy_service_token()` (`503` unset / `401` invalid). |
+| 8 | `resolve_actor` per-site loop | **verified intentional + cleaned** | Required under PostgreSQL `FORCE ROW LEVEL SECURITY` on `site_controls`; removed dead unscoped `LEFT JOIN`. |
+| 9 | Random `AUTH_SECRET` fallback | **fixed** | `Settings.validate()` requires `AUTH_SECRET` unless `TEST` or `DRISHYA_ALLOW_EPHEMERAL_SECRET=1`. |
+| 10 | Legacy PBKDF2 password hashes | **already handled + counter** | Rehashes to Argon2id on login; added `LEGACY_PBKDF2_VERIFICATIONS` counter (`2027-06-30` target removal). |
+| 11 | Dynamic SQL in `historical.py` / `events.py` | **verified safe + test** | Allow-list validation + `:pN` binding; regression test added. |
+| 12 | Four overlapping layers | **fixed (decision documented)** | Keep/Merge/Retire table in `docs/ARCHITECTURE.md`. |
+| 13 | Three schema sources | **already handled** | `init_database()` runs `alembic.command.upgrade(config, "head")`; legacy SQL is upgrade-rehearsal only. |
+| 14 | Main integration suite on PostgreSQL in CI | **deferred** | Existing `tmp_path` SQLite fixtures require refactoring; production-mode migration check added to `lifecycle-postgres`. |
+| 15 | Dependencies & Docker consistency | **fixed** | Split pinned `requirements-runtime.txt` / `requirements-research.txt`; root `Dockerfile` uses `python:3.12-slim` non-root `USER drishya`. |
+| 16 | CI lint, security, coverage, typing scope | **partially fixed** | `ruff check` covers `backend database src services app tests` (0 errors); `bandit -r src services app -lll` added to CI (not installed locally). `mypy` baseline on `backend/core backend/services` found 24 pre-existing errors in 4/13 files (deferred until annotated). |
+| 17 | Frontend page test coverage | **fixed** | Loading/empty/error states + Vitest suites for Predictions, Models, Floods, Bad Actors. |
+| 18 | Documentation sprawl | **fixed** | 6 historical reports moved to `docs/archive/` with `README.md`. |
+| 19 | `.gitignore` & `AGENTS.md` leftovers | **fixed** | Removed `MovieStars/` / `DrishyaAILabs/`; trimmed external repo links. |
 
-## Verification Counts (Baseline vs New)
+---
 
-| Suite | Baseline | After Changes |
+## Round 3 Fixes (on top of `0ececf3`)
+
+| # | Item | Commit | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| 1 | Verified model loader rejected 3/4 committed models | `ca3fee7` | **fixed** | Moved `external_severity_model.joblib` & `alarm_type_model.joblib` into `models/registry/`, registered SHA-256 for `alarm_type_classifier` (`RETIRED`), retired `best_model.joblib` (rejected by loader), pointed `resolve_project_paths()["model"]` at `chattering_pit_v2.joblib`. `tests/unit/test_model_paths.py`: **5 passed**. |
+| 2 | `clean_alarm_data_with_report` pandas 3.x compatibility & backend pinning | `e793298` | **fixed** | Checked `.isna()` before `astype(str)` (handles nullable `StringDtype` / `pd.NA`). Pointed `docker/Dockerfile.backend` at pinned `requirements-runtime.txt` (includes `pandas==2.2.3`, `openpyxl==3.1.5`) and synced `docker/runtime.txt`. `test_engineering_improvements.py`: **3/3 passed**. |
+| 3 | Evaluate candidates on bursty forward 3-in-30m target | `61e9718` | **fixed** | Added `run_bursty_simulation_evaluation()` invoking `assert_beats_baselines()`. Measured result (`SIMULATION_ONLY`, 790 rows): `random_forest` PR-AUC `0.3812` vs `0.1441`/`0.1076`, recall `47.1%` (< 90% release gate); `promotion_allowed: false`. Written to `reports/model_evaluation/bursty_simulation_report.json` & `docs/ML_MODEL_CARD.md`. `test_bursty_evaluation.py`: **1 passed**. |
+| 4 | Backend pinning / `openpyxl` / `argon2-cffi` | `e793298` | **fixed (pinning) / noted (`argon2-cffi`)** | `docker/Dockerfile.backend` & `docker/runtime.txt` pinned with `openpyxl==3.1.5`. `argon2-cffi==21.3.0` retained and verified with existing Argon2id + PBKDF2 tests; version bump deferred until tested on CI Python 3.12. |
+| 5 | `docker-compose.yml` `migrate` omits `REDIS_URL` | `4580c3e` + CI commit | **fixed** | Added `REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}` to `migrate`; added `lifecycle-postgres` production-mode migration step in `.github/workflows/ci.yml`. `test_compose_production_config.py`: **2 passed**. |
+| 6 | Finding 03: tag history keyed without asset | `be6064c` | **fixed** | Keyed tag history by `(site_id, 0, (asset_id, tag_name))` in `src/features/chattering_features.py`. `test_reused_tag_isolation.py` + `test_temporal_features.py` + `test_receipt_time_leakage.py`: **6 passed**. |
+| 7 | Finding 06: expired final-attempt RUNNING import job | `d10dd34` | **fixed** | Added claim-fenced `sweep_expired_final_attempts()` invoked by `_claim()`. `test_dataset_jobs_sweep.py`: **1 passed**. |
+| 8 | Finding 17: 99 fixed thresholds in `train_sagd_chattering.py` | `fb43fb4` | **fixed** | Switched to distinct finite score boundaries (`np.unique(probs[np.isfinite(probs)])`). `test_sagd_threshold_selection.py`: **6 passed**. |
+| 9 | Remaining review findings (`01`–`22`) | see table below | **fixed / deferred** | Findings `01`, `02`, `03`, `04`, `06`, `07`, `10`, `16`, `17`, `22` fixed with targeted tests; remaining items documented honestly below. |
+| 10 | CI PostgreSQL / `bandit` / `mypy` / LFS decision | CI commit | **partially fixed** | Added `bandit -r src services app -lll` & production-mode PG migration check to CI. Full PG suite refactor (`#14`), `mypy` annotation cleanup (24 errors in 4/13 files), and Git LFS migration (`#6`, needs owner approval) remain deferred. |
+| 11 | Record environment next to every test count | this doc | **fixed** | Recorded Python/pandas/PG availability for every count below. |
+| 12 | Pull request from `feat/pr10-e2e-upgrade` → `main` | — | **ready for owner** | `gh` CLI is not installed locally; branch is pushed and ready for PR creation in GitHub UI. |
+
+---
+
+## `reports/PROJECT_REVIEW_2026-12-19.md` Findings Status
+
+| ID | Status | Evidence / Rationale |
 | --- | --- | --- |
-| Python (`tests/unit`, `tests/integration`, `tests/test_temporal_features.py`) | **114 passed, 15 skipped** | **125 passed, 15 skipped** (+11 new tests) |
-| Clean-clone SAGD tests (`tests/test_sagd_pipeline.py`) | Unskipped (failed without workbook) | **8 skipped cleanly** with placement instructions |
-| Frontend (`npm test -- --run`) | **7 files, 19 passed** | **11 files, 29 passed** (+10 new tests) |
-| Frontend (`lint` / `typecheck` / `build`) | `0` / `0` / `0` (24 routes) | **`0` / `0` / `0` (24/24 static routes)** |
-| Ruff (`backend database src services app tests --select F,E9`) | 7 errors | **0 errors** |
+| 01 | **fixed** | `docker/Dockerfile.backend` installs pinned `requirements-runtime.txt` including `openpyxl==3.1.5` (`e793298`). Live Docker image build not executed locally (daemon offline). |
+| 02 | **fixed** | `REDIS_URL` added to `docker-compose.yml` `migrate` (`4580c3e`) + CI production-mode `init_database()` check. |
+| 03 | **fixed** | Tag history keyed by `(site_id, asset_id, tag_name)` (`be6064c`). |
+| 04 | **fixed** | `floods/page.tsx` decouples `getFloods` and `getOverview`, never displays zero floods on error (`020344a`, `floods.test.tsx`: **4 passed**). |
+| 05 | **deferred** | Stale preview race in `data-health/page.tsx` requires preview-token wiring and dedicated async Vitest test. |
+| 06 | **fixed** | `sweep_expired_final_attempts()` atomically fails expired final-attempt `RUNNING` jobs (`d10dd34`). |
+| 07 | **fixed** | `build_point_in_time_matrix()` holds late `received_at` events in a min-heap (`823fd82`). |
+| 08 | **deferred** | Offline `src/sagd_markov.py` in-sample labeling & chronological holdout split deferred. |
+| 09 | **deferred** | SQLite vs PostgreSQL ISO week-year parity (`_bucket`) deferred until tested against both engines. |
+| 10 | **fixed** | `historical_analytics.floods()` scopes `duplicate_sensitivity` strictly to `[start, end)` (`464224e`). |
+| 11 | **deferred** | Deep-link `event_id` drawer loading on `alarms/page.tsx` deferred. |
+| 12 | **deferred** | Operator Queue UI controls/schema alignment deferred. |
+| 13 | **deferred** | Upload fetch timeout/abort propagation in `api.ts` deferred. |
+| 14 | **deferred** | Moving upload archive validation off the FastAPI event loop (`run_in_threadpool`) deferred. |
+| 15 | **deferred** | Queued import provenance basename & matched sheet names deferred. |
+| 16 | **fixed** | `validate_markov_matrices()` rejects non-finite, out-of-range probabilities, non-integer/negative counts, and duplicate labels in both `sagd_data.py` and `sequence_pipeline.py` (`818fce6`). |
+| 17 | **fixed** | `select_threshold()` evaluates distinct finite score boundaries (`fb43fb4`). |
+| 18 | **deferred** | Shell script `set -eo pipefail` / isolated container names in `scripts/verify_v52_*.sh` deferred. |
+| 19 | **deferred** | Naming clarification for V2 research-only `select_operational_threshold()` deferred. |
+| 20 | **deferred** | Legacy Streamlit `app/sagd_dashboard.py` radio navigation cleanup deferred (layer marked retired in `docs/ARCHITECTURE.md`). |
+| 21 | **deferred** | README engineer vs administrator upload wording update deferred. |
+| 22 | **fixed** | `ruff format --check backend database` passes (35 files formatted). |
+
+---
+
+## Test Counts with Environment Metadata
+
+| Suite | Environment | Result |
+| --- | --- | --- |
+| Round 2 baseline (`tests/unit`, `tests/integration`, `tests/test_temporal_features.py`) | Python 3.13.9, pandas 2.2.3, no local PostgreSQL | **114 passed, 15 skipped** (439.21s) |
+| Round 2 after (`tests/unit`, `tests/integration`, `tests/test_temporal_features.py`) | Python 3.13.9, pandas 2.2.3, no local PostgreSQL | **125 passed, 15 skipped** (369.04s) |
+| Round 3 unit + temporal + SAGD (`tests/unit`, `tests/test_temporal_features.py`, `tests/test_sagd_pipeline.py`) | Python 3.13.9, pandas 2.2.3, no local PostgreSQL, no licensed `.xlsx` | **79 passed, 8 skipped** (6.37s) |
+| Clean-clone SAGD (`tests/test_sagd_pipeline.py`) | Python 3.13.9, no licensed `.xlsx` | **8 skipped cleanly** |
+| Frontend Vitest (`npm test -- --run`) | Node (local Windows), Vitest 4.1.12 | **11 files, 30 passed** (`LINT=0`, `TYPECHECK=0`) |
+| Ruff (`ruff format --check backend database` & `ruff check backend database src services app tests --select F,E9`) | Ruff 0.12.0 | **0 errors** (35 files formatted) |
+| Mypy (`--explicit-package-bases --ignore-missing-imports backend/core backend/services`) | mypy 1.17.1 | 24 pre-existing errors in 4/13 files |

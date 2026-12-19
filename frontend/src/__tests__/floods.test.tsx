@@ -82,6 +82,7 @@ describe("Floods page", () => {
           end_time: "2026-01-01T10:10:00Z",
           entry: 10,
           episode: 1,
+          exit_count: 5,
           peak_10m_rate: 12,
           priorities: { HIGH: 12 },
           repeated_alarm_contribution_pct: 50,
