@@ -21,9 +21,28 @@ import type { BadActor } from "@/types/plant";
 export default function BadActorsPage() {
   const reduceMotion = useReducedMotion();
   const [actors, setActors] = useState<BadActor[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.getBadActors(site, hours).then((r) => setActors(r.bad_actors));
+    let active = true;
+    setLoading(true);
+    setError(null);
+    api
+      .getBadActors(site, hours)
+      .then((r) => {
+        if (!active) return;
+        setActors(r.bad_actors);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Failed to load bad actors.");
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -38,6 +57,22 @@ export default function BadActorsPage() {
           operator workload contribution
         </p>
       </div>
+
+      {loading && (
+        <p role="status" className="text-xs text-[var(--text-secondary)]">
+          Loading bad actors…
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="panel text-xs text-[#F05D70]">
+          {error}
+        </div>
+      )}
+      {!loading && !error && actors.length === 0 && (
+        <p className="text-xs text-[var(--text-secondary)]">
+          No bad actor tags found in the selected time range.
+        </p>
+      )}
 
       <AnimatedCard>
         <h2 className="text-sm font-semibold mb-3">

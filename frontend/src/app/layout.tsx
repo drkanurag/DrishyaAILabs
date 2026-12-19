@@ -14,7 +14,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              'try { if (localStorage.getItem("drishya-theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}',
+          }}
+        />
+      </head>
       <body>
         <AppShell>{children}</AppShell>
       </body>

@@ -131,3 +131,56 @@ def build_chattering_features(events, cutoff, tag_name, asset_id, console_id=Non
         .iloc[-1]
         .to_dict()
     )
+
+
+def label_forward_chattering(
+    events: pd.DataFrame,
+    *,
+    horizon_minutes: int = 30,
+    min_activations: int = 3,
+    time_col: str = "occurred_at",
+    group_cols: tuple[str, ...] = ("site_id", "tag_name"),
+    state_col: str | None = "state",
+) -> pd.Series:
+    """Label each ACTIVE event as 1 iff >= min_activations of the same tag occur
+    within [t, t + horizon_minutes] (i.e., >= min_activations - 1 subsequent
+    activations within the forward horizon).
+
+    Computed strictly from ordered event timestamps — never from a random counter.
+    Intended for offline training target construction ONLY, never inference.
+    """
+    if min_activations < 2:
+        raise ValueError("min_activations must be at least 2")
+    if horizon_minutes <= 0:
+        raise ValueError("horizon_minutes must be positive")
+    if events.empty:
+        return pd.Series(dtype=int, index=events.index)
+
+    df = events.copy()
+    df[time_col] = pd.to_datetime(df[time_col], utc=True, format="mixed", errors="coerce")
+    result = pd.Series(0, index=events.index, dtype=int)
+
+    active_mask = df[time_col].notna()
+    if state_col and state_col in df.columns:
+        active_mask &= df[state_col].astype(str).str.upper() == "ACTIVE"
+    active = df.loc[active_mask].sort_values(time_col, kind="stable")
+    if active.empty:
+        return result
+
+    present_groups = [c for c in group_cols if c in active.columns]
+    horizon = pd.Timedelta(minutes=horizon_minutes)
+    needed_following = min_activations - 1
+
+    if not present_groups:
+        target_ts = active[time_col].shift(-needed_following)
+        hits = (target_ts - active[time_col]) <= horizon
+        result.loc[active.index] = hits.fillna(False).astype(int)
+        return result
+
+    for _, group in active.groupby(present_groups, sort=False, dropna=False):
+        ordered = group.sort_values(time_col, kind="stable")
+        target_ts = ordered[time_col].shift(-needed_following)
+        hits = (target_ts - ordered[time_col]) <= horizon
+        result.loc[ordered.index] = hits.fillna(False).astype(int)
+    return result
+

@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+
 def as_utc(value) -> datetime:
     """Parse a stored or incoming timestamp as a timezone-aware UTC datetime."""
     parsed = (
@@ -61,12 +62,12 @@ def _event_identity(event: Any) -> str:
     )
 
 
-_PRIORITY_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+_PRIORITY_RANK = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
 def _norm_priority(value: str | None) -> str:
-    upper = str(value or "MEDIUM").strip().upper()
-    return upper if upper in _PRIORITY_RANK else "MEDIUM"
+    upper = str(value or "").strip().upper()
+    return upper if upper in _PRIORITY_RANK else "UNKNOWN"
 
 
 def _higher_priority(current: str | None, incoming: str | None) -> str:

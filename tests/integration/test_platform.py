@@ -31,6 +31,7 @@ def client(tmp_path, monkeypatch):
     for key, val in dict(
         DATABASE_URL="sqlite:///" + str(tmp_path / "isolated.db"),
         ENVIRONMENT="SIMULATION",
+        ALLOW_EPHEMERAL_SECRET=True,
         SEED=True,
         DEMO_PASSWORD=PASSWORD,
         REDIS_URL=None,

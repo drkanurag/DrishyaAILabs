@@ -15,9 +15,7 @@ env/
 .DS_Store
 Thumbs.db
 
-# Unrelated folders, nested clone, and local runtime logs
-MovieStars/
-DrishyaAILabs/
+# Local runtime logs
 runtime-logs/
 
 # Copyrighted IIM Bangalore case documents & derived event log (academic use only)

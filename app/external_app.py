@@ -10,12 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import joblib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from src.external_alarm_pipeline import predict_external_severity
+from src.model_loader import load_verified_joblib
 
 EVENTS_PATH = ROOT / "data" / "external_alarm_events.csv"
 MODEL_PATH = ROOT / "models" / "external_severity_model.joblib"
@@ -40,7 +40,7 @@ def load_events(path: str, modified: float) -> pd.DataFrame:
 @st.cache_resource(show_spinner=False)
 def load_model(path: str, modified: float):
     del modified
-    return joblib.load(path)
+    return load_verified_joblib(path)
 
 
 @st.cache_data(show_spinner=False)

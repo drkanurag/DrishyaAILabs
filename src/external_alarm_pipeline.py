@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import joblib
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier

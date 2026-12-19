@@ -32,83 +32,190 @@ import { staggerContainer } from "@/animations/variants";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
 import { AnimatedCounter } from "@/components/ui/AnimatedCounter";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
-import { api, site, hours, role, environment } from "@/services/api";
-import type { BadActor, OverviewMetrics } from "@/types/plant";
+import { useSession } from "@/components/layout/SessionGate";
+import { useScopedResource } from "@/lib/useScopedResource";
+import { api } from "@/services/api";
+import type { BadActorsResponse, OverviewMetrics } from "@/types/plant";
 
 const PRIORITY_COLORS: Record<string, string> = {
   CRITICAL: "#F05D70",
   HIGH: "#FF875F",
   MEDIUM: "#FFB547",
   LOW: "#18D7CB",
+  UNKNOWN: "#94A3B8",
 };
 
 export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
-  const [overview, setOverview] = useState<OverviewMetrics | null>(null);
-  const [badActors, setBadActors] = useState<BadActor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { siteId, hours, role, environment } = useSession();
   const [simulating, setSimulating] = useState(false);
+  const [badActorsTick, setBadActorsTick] = useState(0);
+  const scopeKey = JSON.stringify([siteId, hours]);
 
-  const pending = useRef<AbortController | null>(null);
-  const queued = useRef(false);
-  const mounted = useRef(true);
+  const [overviewRes, setOverviewRes] = useState<{
+    key: string;
+    data: OverviewMetrics | null;
+    pending: boolean;
+    error: string | null;
+  }>({
+    key: scopeKey,
+    data: null,
+    pending: Boolean(siteId),
+    error: null,
+  });
 
-  const loadData = useCallback(async (): Promise<void> => {
-    if (pending.current) {
-      queued.current = true;
+  // Single in-flight overview request + at most one trailing refresh per scope.
+  // Same-scope alarm events never abort a healthy in-flight overview request.
+  const inFlightRef = useRef<{
+    controller: AbortController;
+    scopeKey: string;
+  } | null>(null);
+  const trailingRef = useRef(false);
+  const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const activeScopeRef = useRef(scopeKey);
+  activeScopeRef.current = scopeKey;
+  const mountedRef = useRef(true);
+
+  const loadBadActors = useCallback(
+    (signal: AbortSignal): Promise<BadActorsResponse> =>
+      api.getBadActors(siteId, hours, signal, true),
+    [siteId, hours],
+  );
+  const badActorsRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadBadActors,
+    badActorsTick,
+  );
+
+  const runOverviewFetch = useCallback(() => {
+    if (!siteId || !mountedRef.current) return;
+    if (inFlightRef.current && inFlightRef.current.scopeKey === scopeKey) {
+      trailingRef.current = true;
       return;
     }
+    inFlightRef.current?.controller.abort();
     const controller = new AbortController();
-    pending.current = controller;
-    try {
-      const [ov, ba] = await Promise.allSettled([
-        api.getOverview(site, hours, controller.signal),
-        api.getBadActors(site, hours, controller.signal),
-      ]);
-      if (mounted.current && !controller.signal.aborted) {
-        if (ov.status === "fulfilled") setOverview(ov.value);
-        else console.error("Failed to load overview:", ov.reason);
-        if (ba.status === "fulfilled") setBadActors(ba.value.bad_actors);
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) console.error("Failed to load overview:", err);
-    } finally {
-      if (pending.current === controller) {
-        pending.current = null;
-        if (mounted.current) {
-          setLoading(false);
-          if (queued.current) {
-            queued.current = false;
-            void loadData();
+    const reqScope = scopeKey;
+    inFlightRef.current = { controller, scopeKey: reqScope };
+    trailingRef.current = false;
+    setOverviewRes((prev) => ({
+      key: reqScope,
+      data: prev.key === reqScope ? prev.data : null,
+      pending: true,
+      error: null,
+    }));
+    void api
+      .getOverview(siteId, hours, controller.signal, true)
+      .then((data) => {
+        if (
+          mountedRef.current &&
+          !controller.signal.aborted &&
+          activeScopeRef.current === reqScope
+        ) {
+          setOverviewRes({ key: reqScope, data, pending: false, error: null });
+        }
+      })
+      .catch((err: unknown) => {
+        if (
+          mountedRef.current &&
+          !controller.signal.aborted &&
+          activeScopeRef.current === reqScope &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          const message =
+            err instanceof Error ? err.message : "Unable to load overview";
+          setOverviewRes((prev) => ({
+            key: reqScope,
+            data: prev.key === reqScope ? prev.data : null,
+            pending: false,
+            error: message,
+          }));
+        }
+      })
+      .finally(() => {
+        if (inFlightRef.current?.controller === controller) {
+          inFlightRef.current = null;
+          if (
+            mountedRef.current &&
+            activeScopeRef.current === reqScope &&
+            trailingRef.current
+          ) {
+            trailingRef.current = false;
+            clearTimeout(trailingTimerRef.current);
+            trailingTimerRef.current = setTimeout(() => {
+              trailingTimerRef.current = undefined;
+              if (mountedRef.current && activeScopeRef.current === reqScope) {
+                runOverviewFetch();
+              }
+            }, 250);
           }
         }
-      }
-    }
-  }, []);
+      });
+  }, [siteId, hours, scopeKey]);
 
   useEffect(() => {
-    mounted.current = true;
-    void loadData();
-    const refresh = () => {
-      void loadData();
-    };
-    window.addEventListener("alarm-update", refresh);
-    const timer = setInterval(refresh, 60000);
+    mountedRef.current = true;
+    trailingRef.current = false;
+    clearTimeout(trailingTimerRef.current);
+    trailingTimerRef.current = undefined;
+    runOverviewFetch();
     return () => {
-      mounted.current = false;
-      queued.current = false;
-      pending.current?.abort();
-      pending.current = null;
-      clearInterval(timer);
-      window.removeEventListener("alarm-update", refresh);
+      mountedRef.current = false;
+      trailingRef.current = false;
+      clearTimeout(trailingTimerRef.current);
+      trailingTimerRef.current = undefined;
+      inFlightRef.current?.controller.abort();
+      inFlightRef.current = null;
     };
-  }, [loadData]);
+  }, [runOverviewFetch]);
+
+  const overview = overviewRes.key === scopeKey ? overviewRes.data : null;
+  const overviewError = overviewRes.key === scopeKey ? overviewRes.error : null;
+  const overviewPending =
+    overviewRes.key === scopeKey ? overviewRes.pending : Boolean(siteId);
+  const badActors = badActorsRes.data?.bad_actors ?? [];
+  const loading = overviewPending && !overview;
+
+  const refreshOverview = useCallback(() => {
+    runOverviewFetch();
+  }, [runOverviewFetch]);
+  const refreshAll = useCallback(() => {
+    runOverviewFetch();
+    setBadActorsTick((n) => n + 1);
+  }, [runOverviewFetch]);
+
+  useEffect(() => {
+    let burstTimer: ReturnType<typeof setTimeout> | undefined;
+    const onAlarmUpdate = () => {
+      if (inFlightRef.current && inFlightRef.current.scopeKey === scopeKey) {
+        trailingRef.current = true;
+        return;
+      }
+      if (burstTimer) return;
+      burstTimer = setTimeout(() => {
+        burstTimer = undefined;
+        refreshOverview();
+      }, 250);
+    };
+    window.addEventListener("alarm-update", onAlarmUpdate);
+    const fastTimer = setInterval(refreshOverview, 60000);
+    const slowTimer = setInterval(() => setBadActorsTick((n) => n + 1), 300000);
+    return () => {
+      clearTimeout(burstTimer);
+      clearInterval(fastTimer);
+      clearInterval(slowTimer);
+      window.removeEventListener("alarm-update", onAlarmUpdate);
+    };
+  }, [refreshOverview, scopeKey]);
 
   const handleSimulateBurst = async () => {
     setSimulating(true);
     try {
-      await api.simulateEvent(site, "PI-204A", 2);
-      await loadData();
+      await api.simulateEvent(siteId, "PI-204A", 2);
+      refreshAll();
     } finally {
       setSimulating(false);
     }
@@ -116,14 +223,22 @@ export default function OverviewPage() {
 
   const handleAcknowledge = async (id: string) => {
     await api.acknowledgeAlarm(id);
-    await loadData();
+    refreshOverview();
   };
 
   if (!loading && !overview)
     return (
-      <p role="alert">
-        Overview unavailable. <button onClick={loadData}>Retry</button>
-      </p>
+      <div role="alert" className="panel p-4 text-sm space-y-2">
+        <p className="text-[var(--danger)]">
+          Overview unavailable{overviewRes.error ? `: ${overviewRes.error}` : "."}
+        </p>
+        <button
+          onClick={refreshAll}
+          className="px-3 py-1.5 rounded border border-[var(--border)] text-xs"
+        >
+          Retry
+        </button>
+      </div>
     );
   if (loading || !overview) {
     return (
@@ -183,7 +298,7 @@ export default function OverviewPage() {
             {simulating ? "Simulating..." : "Simulate Alarm Events"}
           </button>
           <button
-            onClick={loadData}
+            onClick={refreshAll}
             aria-label="Refresh metrics"
             className="p-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--surface-elevated)] text-[var(--text-secondary)]"
           >
@@ -191,6 +306,25 @@ export default function OverviewPage() {
           </button>
         </div>
       </div>
+
+      {overviewError ? (
+        <div
+          role="alert"
+          className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-amber-400/40"
+        >
+          <span className="text-amber-300">
+            Showing last good overview data for {siteId} (stale — refresh failed:{" "}
+            {overviewError}).
+          </span>
+          <button
+            type="button"
+            onClick={refreshOverview}
+            className="px-2.5 py-1 rounded border border-[var(--border)] text-[var(--text-primary)]"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
 
       {/* KPI Cards */}
       <motion.div
@@ -202,25 +336,29 @@ export default function OverviewPage() {
         <AnimatedCard glow>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Bell className="w-4 h-4 text-[#F05D70]" /> Active Alarms
+              <Bell className="w-4 h-4 text-[var(--danger)]" /> Active Alarms
             </span>
-            <span className="text-[11px] text-[#F05D70]">Current state</span>
+            <span className="text-[11px] text-[var(--danger)]">Current state</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.active_alarms} />
           </div>
           <div className="text-xs text-[var(--text-secondary)] mt-1">
-            Uncleared tags · {overview.kpis.critical_alarms ?? 0} critical
+            Uncleared · {overview.kpis.critical_alarms ?? 0} critical ·{" "}
+            {overview.kpis.unacknowledged_alarms ??
+              overview.unresolved_unack_total ??
+              0}{" "}
+            unack
           </div>
         </AnimatedCard>
 
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-[#FFB547]" />{" "}
+              <Flame className="w-4 h-4 text-[var(--warning)]" />{" "}
               <Link href="/floods">Flood Windows</Link>
             </span>
-            <span className="text-[11px] text-[#FFB547]">{hours}h window</span>
+            <span className="text-[11px] text-[var(--warning)]">{hours}h window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.flood_windows} />
@@ -233,10 +371,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-[#18D7CB]" />{" "}
+              <Activity className="w-4 h-4 text-[var(--primary)]" />{" "}
               <Link href="/bad-actors">Chattering Tags</Link>
             </span>
-            <span className="text-[11px] text-[#18D7CB]">30m Window</span>
+            <span className="text-[11px] text-[var(--primary)]">30m Window</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.chattering_tags} />
@@ -249,10 +387,10 @@ export default function OverviewPage() {
         <AnimatedCard>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-[#36A9F5]" />{" "}
+              <ShieldAlert className="w-4 h-4 text-[var(--secondary)]" />{" "}
               <Link href="/incidents">Open Incidents</Link>
             </span>
-            <span className="text-[11px] text-[#36A9F5]">Workflow</span>
+            <span className="text-[11px] text-[var(--secondary)]">Workflow</span>
           </div>
           <div className="text-3xl font-bold mt-3">
             <AnimatedCounter value={overview.kpis.open_incidents} />
@@ -421,7 +559,7 @@ export default function OverviewPage() {
             <span className="text-[var(--text-secondary)] max-w-[65%]">
               {overview.risk_explanation || "No data"}
             </span>
-            <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[#FFB547] font-semibold">
+            <span className="px-2 py-0.5 rounded bg-[rgba(255,181,71,0.14)] text-[var(--warning)] font-semibold">
               {overview.plant_risk_level}{" "}
             </span>
           </div>
@@ -468,18 +606,23 @@ export default function OverviewPage() {
                       <span
                         className="px-2 py-0.5 rounded text-[11px] font-semibold"
                         style={{
-                          backgroundColor: `${PRIORITY_COLORS[(ev.priority || "MEDIUM").toUpperCase()] || "#36A9F5"}22`,
+                          backgroundColor: `${PRIORITY_COLORS[(ev.priority || "UNKNOWN").toUpperCase()] || "#94A3B8"}22`,
                           color:
                             PRIORITY_COLORS[
-                              (ev.priority || "MEDIUM").toUpperCase()
-                            ] || "#36A9F5",
+                              (ev.priority || "UNKNOWN").toUpperCase()
+                            ] || "#94A3B8",
                         }}
                       >
-                        {ev.priority || "MEDIUM"}
+                        {(ev.priority || "UNKNOWN").toUpperCase()}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 font-medium">
-                      {ev.tag_name}{" "}
+                      <Link
+                        href={`/alarms?event=${encodeURIComponent(ev.event_id)}`}
+                        className="hover:underline text-[var(--primary)]"
+                      >
+                        {ev.tag_name}
+                      </Link>{" "}
                       <span className="text-[var(--text-secondary)]">
                         ({ev.asset_id || "N/A"})
                       </span>
@@ -489,7 +632,7 @@ export default function OverviewPage() {
                     </td>
                     <td className="py-2.5 pr-3">
                       <span
-                        className="text-[#F05D70] font-medium"
+                        className="text-[var(--danger)] font-medium"
                       >
                         {ev.state}
                       </span>
@@ -528,15 +671,38 @@ export default function OverviewPage() {
                   Recurring alarm summary
                 </h2>
               </div>
-              <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[#36A9F5]">
+              <span className="px-2 py-0.5 rounded-full text-[11px] bg-[rgba(54,169,245,0.14)] text-[var(--secondary)]">
                 Evidence-Backed
               </span>
             </div>
             <p className="text-sm leading-relaxed text-[var(--text-primary)]">
-              {topActor
-                ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of the selected period volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
-                : "No repeated alarm clusters detected in the selected window."}
+              {badActorsRes.error && !badActorsRes.data
+                ? `Recurring alarm summary unavailable (${badActorsRes.error}).`
+                : badActorsRes.pending && !badActorsRes.data
+                  ? "Loading recurring alarm contributors…"
+                  : topActor
+                    ? `${topActor.tag_name} on ${topActor.asset_id || "plant asset"} is the #1 contributor (${topActor.occurrences} events, ${topActor.volume_pct}% of the selected period volume) with an average recurrence interval of ${topActor.avg_recurrence_interval_min} min.`
+                    : "No repeated alarm clusters detected in the selected window."}
             </p>
+            {badActorsRes.error ? (
+              <div
+                role="alert"
+                className="mt-2 flex items-center justify-between gap-2 text-xs text-amber-300"
+              >
+                <span>
+                  {badActorsRes.data
+                    ? `Stale bad-actor data (${badActorsRes.error})`
+                    : `Panel error: ${badActorsRes.error}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBadActorsTick((n) => n + 1)}
+                  className="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--text-primary)]"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-2.5 mt-4 text-xs">
               <div className="p-2.5 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
                 <div className="text-[var(--text-secondary)]">Console Load</div>

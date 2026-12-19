@@ -148,8 +148,15 @@ def create_rationalization_request(
             ),
         )
         from backend.services.ingestion import notify
+        from backend.services.notifications import notification_key
 
-        notify(conn, req.site_id, "APPROVAL", "Review requested · " + req.tag_name)
+        notify(
+            conn,
+            req.site_id,
+            "APPROVAL",
+            "Review requested · " + req.tag_name,
+            dedup_key=notification_key(req.site_id, "APPROVAL", req_id),
+        )
         record_audit(
             conn,
             actor=actor["username"],

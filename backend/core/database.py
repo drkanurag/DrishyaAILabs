@@ -395,9 +395,21 @@ def _seed_demo_data(conn: Database) -> None:
                 "SOP-UTIL-102: Check fuel gas regulator and steam vent relief setpoint.",
             ),
         ]
+        from backend.services.alarm_lifecycle import canonical_alarm_id
+
+        tags_with_cid = [
+            (
+                *row,
+                canonical_alarm_id(row[1], row[2], row[3], row[0], row[4]),
+            )
+            for row in tags
+        ]
         conn.executemany(
-            "INSERT INTO alarm_tags VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7)",
-            tags,
+            """INSERT INTO alarm_tags
+               (tag_name, site_id, asset_id, console_id, alarm_type,
+                default_priority, description, sop_reference, canonical_alarm_id)
+               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8)""",
+            tags_with_cid,
         )
 
     if conn.execute("SELECT COUNT(*) AS n FROM alarm_events").fetchone()["n"] == 0:

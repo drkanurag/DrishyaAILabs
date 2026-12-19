@@ -57,7 +57,7 @@ def enqueue(
             active["active_import_id"] if active else None,
             payload,
             int(now.timestamp()),
-            now,
+            now.isoformat(),
         ),
     )
     return {
@@ -129,7 +129,7 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
         (
             claim,
             now + LEASE_SECONDS,
-            datetime.now(timezone.utc),
+            datetime.now(timezone.utc).isoformat(),
             site_id,
             row["job_id"],
             row["attempts"],
@@ -161,17 +161,17 @@ def process_next(site_id: str, worker_id: str) -> bool:
             if user is None:
                 raise LookupError("Importing user is no longer available.")
 
-            def update_progress(percent: int) -> None:
+            def update_progress(percent: int, *, separate: bool = False) -> None:
                 updated_at = datetime.now(timezone.utc)
                 params = (
                     percent,
                     int(updated_at.timestamp()) + LEASE_SECONDS,
-                    updated_at,
+                    updated_at.isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
                 )
-                if db.conn.dialect.name == "postgresql":
+                if separate or db.conn.dialect.name == "postgresql":
                     with get_conn(site_id=site_id) as progress_db:
                         result = progress_db.execute(
                             """UPDATE dataset_import_jobs
@@ -202,18 +202,23 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 expected_active_revision=job["expected_active_revision"],
                 check_active_revision=job["mode"] == "apply",
                 progress_callback=update_progress,
+                parse_progress_callback=lambda percent: update_progress(
+                    percent, separate=True
+                ),
             )
-        with get_conn(site_id=site_id) as db:
+            # Commit revision publication and job completion atomically behind
+            # the active claim fence so a crash between them cannot leave an
+            # orphaned published revision with a retryable job.
             result = db.execute(
                 """UPDATE dataset_import_jobs
                    SET status='COMPLETED', progress=100, payload=NULL, claim=NULL,
                        lease_until=NULL, result=:p0, last_error=NULL, updated_at=:p1
-                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4""",
+                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4 AND status='RUNNING'""",
                 (
                     json.dumps(
                         summary, ensure_ascii=False, allow_nan=False, default=str
                     ),
-                    datetime.now(timezone.utc),
+                    datetime.now(timezone.utc).isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
@@ -264,7 +269,7 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                 int(now.timestamp()) + min(60 * job["attempts"], 300),
                 safe_message,
                 json.dumps(history),
-                now,
+                now.isoformat(),
                 site_id,
                 job["job_id"],
                 job["claim"],
@@ -282,6 +287,6 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                     job["job_id"],
                     "WORKBOOK_IMPORT_FAILED",
                     safe_message,
-                    now,
+                    now.isoformat(),
                 ),
             )

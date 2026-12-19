@@ -1579,6 +1579,11 @@ export interface components {
             flood_windows: number;
             /** Open Incidents */
             open_incidents: number;
+            /**
+             * Unacknowledged Alarms
+             * @default 0
+             */
+            unacknowledged_alarms: number;
         };
         /** OverviewResponse */
         OverviewResponse: {
@@ -3019,7 +3024,9 @@ export interface operations {
     };
     markov_api_v1_historical_markov_get: {
         parameters: {
-            query?: never;
+            query?: {
+                revision_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3033,6 +3040,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

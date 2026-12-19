@@ -1119,6 +1119,12 @@
             "minimum": 0.0,
             "title": "Open Incidents",
             "type": "integer"
+          },
+          "unacknowledged_alarms": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unacknowledged Alarms",
+            "type": "integer"
           }
         },
         "required": [
@@ -3878,6 +3884,25 @@
     "/api/v1/historical/markov": {
       "get": {
         "operationId": "markov_api_v1_historical_markov_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "revision_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3886,6 +3911,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Markov",

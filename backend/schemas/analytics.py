@@ -13,6 +13,7 @@ class PriorityMetric(BaseModel):
 class OverviewKPIs(BaseModel):
     active_alarms: int = Field(ge=0)
     critical_alarms: int = Field(ge=0)
+    unacknowledged_alarms: int = Field(default=0, ge=0)
     flood_windows: int = Field(ge=0)
     chattering_tags: int = Field(ge=0)
     open_incidents: int = Field(ge=0)

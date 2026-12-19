@@ -40,26 +40,31 @@ export function scoped(path: string) {
     url.searchParams.set("site_id", site);
   return url.pathname + url.search;
 }
+export type RequestOptions = RequestInit & {
+  suppressGlobalError?: boolean;
+};
+
 export async function request<T>(
   path: string,
-  init: RequestInit = {},
+  init: RequestOptions = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type"))
+  const { suppressGlobalError = false, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
+  if (fetchInit.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  if (init.method && init.method !== "GET") {
+  if (fetchInit.method && fetchInit.method !== "GET") {
     const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
   }
   const active = site;
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  if (init.signal?.aborted) cancel();
-  else init.signal?.addEventListener("abort", cancel, { once: true });
+  if (fetchInit.signal?.aborted) cancel();
+  else fetchInit.signal?.addEventListener("abort", cancel, { once: true });
   const timer = setTimeout(cancel, 15000);
   try {
     const res = await fetch(scoped(path), {
-      ...init,
+      ...fetchInit,
       credentials: "include",
       headers,
       signal: controller.signal,
@@ -77,21 +82,22 @@ export async function request<T>(
     if (body === null) throw new ApiError("Invalid server response", 502);
     return body as T;
   } catch (e) {
+    if (fetchInit.signal?.aborted) throw e;
     const err =
       e instanceof ApiError
         ? e
         : new ApiError("Server unavailable or request timed out", 0);
     if (
-      !init.signal?.aborted &&
       active === site &&
       !path.includes("/auth/login") &&
-      !path.includes("/auth/csrf")
+      !path.includes("/auth/csrf") &&
+      (!suppressGlobalError || err.status === 401)
     )
       window.dispatchEvent(new CustomEvent("api-failure", { detail: err }));
     throw err;
   } finally {
     clearTimeout(timer);
-    init.signal?.removeEventListener("abort", cancel);
+    fetchInit.signal?.removeEventListener("abort", cancel);
   }
 }
 export const post = <T = unknown>(path: string, body?: unknown) =>
@@ -122,10 +128,12 @@ export function csv(name: string, rows: object[]) {
 export type DatasetStatus = {
   site_id: string;
   historical: {
+    active_revision_id: string | null;
     records: number;
     unique_tags: number;
     coverage_start: string | null;
     coverage_end: string | null;
+    coverage_end_exclusive: string | null;
     source: string;
   };
   operational: {
@@ -376,30 +384,58 @@ export type HistoricalDataQuality = {
   }[];
 };
 
+function withSite(path: string, siteId?: string): string {
+  if (!siteId) return path;
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}site_id=${encodeURIComponent(siteId)}`;
+}
+
 export const api = {
-  datasetStatus: () => request<DatasetStatus>("/api/v1/datasets/status"),
-  datasetImports: (limit = 20) =>
+  datasetStatus: (siteId?: string, opts?: RequestOptions) =>
+    request<DatasetStatus>(withSite("/api/v1/datasets/status", siteId), opts),
+  datasetImports: (limit = 20, siteId?: string, opts?: RequestOptions) =>
     request<{
       items: Array<Record<string, unknown>>;
       jobs: Array<Record<string, unknown>>;
-    }>(
-      `/api/v1/datasets/imports?limit=${limit}`,
-    ),
-  datasetImportJob: (jobId: string) =>
+    }>(withSite(`/api/v1/datasets/imports?limit=${limit}`, siteId), opts),
+  datasetImportJob: (jobId: string, siteId?: string, opts?: RequestOptions) =>
     request<DatasetImportJob>(
-      `/api/v1/datasets/imports/${encodeURIComponent(jobId)}`,
+      withSite(`/api/v1/datasets/imports/${encodeURIComponent(jobId)}`, siteId),
+      opts,
     ),
-  historicalDataQuality: () =>
-    request<HistoricalDataQuality>("/api/v1/historical/data-quality"),
-  historicalOverview: (query = "") =>
-    request<HistoricalOverview>(`/api/v1/historical/overview?${query}`),
-  historicalTimeline: (query = "", bucket = "month") =>
+  historicalDataQuality: (siteId?: string, opts?: RequestOptions) =>
+    request<HistoricalDataQuality>(
+      withSite("/api/v1/historical/data-quality", siteId),
+      opts,
+    ),
+  historicalOverview: (query = "", siteId?: string, opts?: RequestOptions) =>
+    request<HistoricalOverview>(
+      withSite(`/api/v1/historical/overview?${query}`, siteId),
+      opts,
+    ),
+  historicalTimeline: (
+    query = "",
+    bucket = "month",
+    siteId?: string,
+    opts?: RequestOptions,
+  ) =>
     request<HistoricalTimeline>(
-      `/api/v1/historical/timeline?bucket=${bucket}&${query}`,
+      withSite(`/api/v1/historical/timeline?bucket=${bucket}&${query}`, siteId),
+      opts,
     ),
-  historicalTags: (query = "", limit = 10, order = "desc") =>
+  historicalTags: (
+    query = "",
+    limit = 10,
+    order = "desc",
+    siteId?: string,
+    opts?: RequestOptions,
+  ) =>
     request<HistoricalTags>(
-      `/api/v1/historical/tags?limit=${limit}&order=${order}&${query}`,
+      withSite(
+        `/api/v1/historical/tags?limit=${limit}&order=${order}&${query}`,
+        siteId,
+      ),
+      opts,
     ),
   historicalEvents: (
     query = "",
@@ -407,16 +443,40 @@ export const api = {
     offset = 0,
     sortBy = "occurred_at",
     order = "asc",
+    siteId?: string,
+    opts?: RequestOptions,
   ) =>
     request<HistoricalEvents>(
-      `/api/v1/historical/events?limit=${limit}&offset=${offset}&sort_by=${sortBy}&order=${order}&${query}`,
+      withSite(
+        `/api/v1/historical/events?limit=${limit}&offset=${offset}&sort_by=${sortBy}&order=${order}&${query}`,
+        siteId,
+      ),
+      opts,
     ),
-  historicalFloods: (query = "") =>
-    request<HistoricalFloods>(`/api/v1/historical/floods?${query}`),
-  historicalChattering: (query = "") =>
-    request<HistoricalChattering>(`/api/v1/historical/chattering?${query}`),
-  historicalMarkov: () =>
-    request<HistoricalMarkov>("/api/v1/historical/markov"),
+  historicalFloods: (query = "", siteId?: string, opts?: RequestOptions) =>
+    request<HistoricalFloods>(
+      withSite(`/api/v1/historical/floods?${query}`, siteId),
+      opts,
+    ),
+  historicalChattering: (query = "", siteId?: string, opts?: RequestOptions) =>
+    request<HistoricalChattering>(
+      withSite(`/api/v1/historical/chattering?${query}`, siteId),
+      opts,
+    ),
+  historicalMarkov: (
+    siteId?: string,
+    opts?: RequestOptions,
+    revisionId?: string | null,
+  ) =>
+    request<HistoricalMarkov>(
+      withSite(
+        revisionId
+          ? `/api/v1/historical/markov?revision_id=${encodeURIComponent(revisionId)}`
+          : "/api/v1/historical/markov",
+        siteId,
+      ),
+      opts,
+    ),
   caseStudy: () => request<CaseStudy>("/api/v1/historical/case-study"),
   uploadDataset: async (
     file: File,
@@ -454,10 +514,15 @@ export const api = {
       throw new ApiError("Upload failed", 0);
     }
   },
-  getOverview: (siteId = site, hours = 24, signal?: AbortSignal) =>
+  getOverview: (
+    siteId = site,
+    hours = 24,
+    signal?: AbortSignal,
+    suppressGlobalError = false,
+  ) =>
     request<import("@/types/plant").OverviewMetrics>(
       `/api/v1/metrics/overview?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
-      { signal },
+      { signal, suppressGlobalError },
     ),
   getEvents: (params: Record<string, string | number | undefined> = {}) => {
     const qs = new URLSearchParams();
@@ -488,10 +553,15 @@ export const api = {
     request<import("@/types/plant").FloodsResponse>(
       `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
     ),
-  getBadActors: (siteId = site, hours = 24, signal?: AbortSignal) =>
+  getBadActors: (
+    siteId = site,
+    hours = 24,
+    signal?: AbortSignal,
+    suppressGlobalError = false,
+  ) =>
     request<import("@/types/plant").BadActorsResponse>(
       `/api/v1/metrics/bad-actors?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
-      { signal },
+      { signal, suppressGlobalError },
     ),
   getChatteringTags: (siteId = site, hours = 24) =>
     request<import("@/types/plant").ChatteringResponse>(
