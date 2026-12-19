@@ -84,8 +84,8 @@ async def upload(
     try:
         if Path(path).stat().st_size > settings.MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Payload too large")
-        _check_archive(path)
-        payload = Path(path).read_bytes()
+        await run_in_threadpool(_check_archive, path)
+        payload = await run_in_threadpool(Path(path).read_bytes)
         with get_conn(site_id=actor["site_id"]) as db:
             job = enqueue(
                 db,
