@@ -11,9 +11,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.core.database import Database, get_conn
+from backend.core.database import Database, get_conn, record_audit
+from backend.core.security import ROLE_PERMISSIONS
 from backend.services.filenames import UNAVAILABLE
 from backend.services.sagd_import import import_workbook
+
+
+class _PermanentAuthorizationError(PermissionError):
+    """Raised when the importing user lost active status or site authorization."""
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
@@ -211,6 +216,26 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
     return result
 
 
+def _authorize_importing_user(db: Database, site_id: str, user_id: str) -> dict[str, Any]:
+    row = db.execute(
+        """SELECT u.user_id, u.username, u.is_active, m.role_name
+           FROM users AS u
+           JOIN memberships AS m ON m.user_id = u.user_id
+           WHERE u.user_id = :p0 AND m.site_id = :p1""",
+        (user_id, site_id),
+    ).fetchone()
+    if row is None or not bool(row["is_active"]):
+        raise _PermanentAuthorizationError(
+            "Importing user is no longer active or authorized for this site."
+        )
+    perms = ROLE_PERMISSIONS.get(row["role_name"], set())
+    if "write:all" not in perms:
+        raise _PermanentAuthorizationError(
+            "Importing user no longer holds administrator permission for this site."
+        )
+    return dict(row)
+
+
 def process_next(site_id: str, worker_id: str) -> bool:
     with get_conn(site_id=site_id) as db:
         job = _claim(db, site_id, worker_id)
@@ -222,12 +247,7 @@ def process_next(site_id: str, worker_id: str) -> bool:
         with os.fdopen(fd, "wb") as handle:
             handle.write(job["payload"])
         with get_conn(site_id=site_id) as db:
-            user = db.execute(
-                "SELECT username FROM users WHERE user_id=:p0",
-                (job["user_id"],),
-            ).fetchone()
-            if user is None:
-                raise LookupError("Importing user is no longer available.")
+            user = _authorize_importing_user(db, site_id, job["user_id"])
 
             def update_progress(percent: int, *, separate: bool = False) -> None:
                 updated_at = datetime.now(timezone.utc)
@@ -275,6 +295,8 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 ),
                 source_filename=job.get("source_filename") or UNAVAILABLE,
             )
+            # Re-check authorization right before committing revision publication.
+            _authorize_importing_user(db, site_id, job["user_id"])
             # Commit revision publication and job completion atomically behind
             # the active claim fence so a crash between them cannot leave an
             # orphaned published revision with a retryable job.
@@ -295,6 +317,27 @@ def process_next(site_id: str, worker_id: str) -> bool:
             )
             if result.rowcount != 1:
                 raise RuntimeError("Import job lease was lost before completion.")
+    except _PermanentAuthorizationError as exc:
+        logger.warning(
+            "dataset_import_job_unauthorized",
+            extra={
+                "job_id": job["job_id"],
+                "site_id": site_id,
+                "error_type": type(exc).__name__,
+            },
+        )
+        _fail_job(
+            site_id,
+            job,
+            type(exc).__name__,
+            permanent=True,
+            error_code="WORKBOOK_IMPORT_UNAUTHORIZED",
+            safe_message=(
+                "Import job rejected because the requester is no longer active "
+                "or authorized for this site."
+            ),
+            audit_action="REJECT_SAGD_DATASET_IMPORT_UNAUTHORIZED",
+        )
     except Exception as exc:
         logger.error(
             "dataset_import_job_failed",
@@ -310,13 +353,21 @@ def process_next(site_id: str, worker_id: str) -> bool:
     return True
 
 
-def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
-    safe_message = (
+def _fail_job(
+    site_id: str,
+    job: dict[str, Any],
+    error_type: str,
+    *,
+    permanent: bool = False,
+    error_code: str = "WORKBOOK_IMPORT_FAILED",
+    safe_message: str = (
         "Workbook validation or import failed. Review the source and retry, "
         "or contact the site administrator."
-    )
+    ),
+    audit_action: str | None = None,
+) -> None:
     now = datetime.now(timezone.utc)
-    status = "FAILED" if job["attempts"] >= MAX_ATTEMPTS else "PENDING"
+    status = "FAILED" if (permanent or job["attempts"] >= MAX_ATTEMPTS) else "PENDING"
     with get_conn(site_id=site_id) as db:
         current = db.execute(
             """SELECT error_history FROM dataset_import_jobs
@@ -354,8 +405,18 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                     str(uuid.uuid4()),
                     site_id,
                     job["job_id"],
-                    "WORKBOOK_IMPORT_FAILED",
+                    error_code,
                     safe_message,
                     now.isoformat(),
                 ),
             )
+            if audit_action:
+                record_audit(
+                    db,
+                    "system-worker",
+                    "system",
+                    audit_action,
+                    "dataset",
+                    job["job_id"],
+                    {"site_id": site_id, "error_code": error_code},
+                )

@@ -7,15 +7,21 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
 
 from backend.app.config import settings
 from backend.core.database import get_conn, record_audit
 from backend.core.security import get_current_actor, permission
 from backend.services.dataset_jobs import enqueue, job_history, job_status
 from backend.services.filenames import safe_source_name
-from backend.services.sagd_import import dataset_status, import_history
+from backend.services.sagd_import import activate_revision, dataset_status, import_history
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
+
+
+class ActivateRevisionRequest(BaseModel):
+    expected_active_revision: str | None = None
+    reason: str = Field(min_length=10, max_length=500)
 
 REQUIRED_ARCHIVE_FILES = {
     "[Content_Types].xml",
@@ -72,6 +78,77 @@ def _check_archive(path: str) -> None:
         raise HTTPException(422, "The file is not a valid XLSX workbook") from exc
 
 
+def queue_import(
+    actor: dict,
+    mode: str,
+    version: str,
+    replace: bool,
+    payload: bytes,
+    filename: str | None,
+) -> dict:
+    """Persist the queued import job and its audit row in one site-scoped transaction."""
+    with get_conn(site_id=actor["site_id"]) as db:
+        job = enqueue(
+            db,
+            site_id=actor["site_id"],
+            user_id=actor["user_id"],
+            mode=mode,
+            version=version,
+            replace_existing=replace,
+            payload=payload,
+            source_filename=safe_source_name(filename),
+        )
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "QUEUE_SAGD_DATASET_IMPORT",
+            "dataset",
+            job["job_id"],
+            {"mode": mode, "version": version},
+        )
+    return job
+
+
+@router.post("/revisions/{revision_id}/activate")
+def activate_dataset_revision(
+    revision_id: str,
+    body: ActivateRevisionRequest,
+    actor=Depends(permission("write:all")),
+):
+    """Explicit administrator compare-and-swap switch/rollback to a sealed revision."""
+    with get_conn(site_id=actor["site_id"]) as db:
+        try:
+            activate_revision(
+                db,
+                actor["site_id"],
+                revision_id,
+                expected_active_revision=body.expected_active_revision,
+            )
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        record_audit(
+            db,
+            actor["username"],
+            actor["role"],
+            "ACTIVATE_SAGD_DATASET_REVISION",
+            "dataset",
+            revision_id,
+            {
+                "previous_active_revision": body.expected_active_revision,
+                "new_active_revision": revision_id,
+                "reason": body.reason,
+            },
+        )
+    return {
+        "site_id": actor["site_id"],
+        "active_revision_id": revision_id,
+        "previous_active_revision": body.expected_active_revision,
+    }
+
+
 @router.post("/imports", status_code=202)
 async def upload(
     request: Request,
@@ -89,26 +166,9 @@ async def upload(
             raise HTTPException(413, "Payload too large")
         await run_in_threadpool(_check_archive, path)
         payload = await run_in_threadpool(Path(path).read_bytes)
-        with get_conn(site_id=actor["site_id"]) as db:
-            job = enqueue(
-                db,
-                site_id=actor["site_id"],
-                user_id=actor["user_id"],
-                mode=mode,
-                version=version,
-                replace_existing=replace,
-                payload=payload,
-                source_filename=safe_source_name(filename),
-            )
-            record_audit(
-                db,
-                actor["username"],
-                actor["role"],
-                "QUEUE_SAGD_DATASET_IMPORT",
-                "dataset",
-                job["job_id"],
-                {"mode": mode, "version": version},
-            )
+        job = await run_in_threadpool(
+            queue_import, actor, mode, version, replace, payload, filename
+        )
     finally:
         Path(path).unlink(missing_ok=True)
     return job
