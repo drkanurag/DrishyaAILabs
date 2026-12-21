@@ -37,3 +37,20 @@ def test_metrics_are_computed_from_the_confusion_matrix():
     }
     assert result["recall"] == 0.5
     assert result["specificity"] == 0.5
+
+
+def test_threshold_selection_finds_intermediate_distinct_score_boundary():
+    y = np.array([0, 1])
+    scores = np.array([0.501, 0.505])
+    result = select_threshold(y, scores)
+    assert result["status"] == "CANDIDATE_FOUND"
+    assert result["candidate"]["threshold"] == 0.505
+    assert result["candidate"]["recall"] == 1.0
+    assert result["candidate"]["specificity"] == 1.0
+
+
+def test_threshold_selection_handles_tied_unachievable_scores():
+    y = np.array([0, 1])
+    scores = np.array([0.5, 0.5])
+    result = select_threshold(y, scores)
+    assert result["status"] == "NO_ACCEPTABLE_THRESHOLD"

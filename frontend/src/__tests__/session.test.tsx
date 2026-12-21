@@ -45,6 +45,21 @@ it("renders sign-in when unauthorized and replaces it with the server profile", 
   fireEvent.click(button);
   await waitFor(() => expect(screen.getByText("tester")).toBeDefined());
 });
+it("uses the theme warning color for sign-in errors", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ detail: "Unavailable" }, { status: 500 }),
+      ),
+  );
+  render(<SessionGate>{(u) => <span>{u.username}</span>}</SessionGate>);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Unavailable");
+  expect(alert.getAttribute("style")).toContain("var(--warning)");
+  expect(screen.getByText("DRISHYA AI LABS").getAttribute("style")).toContain("var(--primary)");
+});
 it("sends CSRF on mutations and surfaces API errors", async () => {
   document.cookie = "drishya_csrf=testonly";
   const fetch = vi
@@ -102,7 +117,7 @@ it("terminates an unresponsive request and dispatches a retryable error", async 
       (_path, init) =>
         new Promise((_resolve, reject) => {
           init.signal.addEventListener("abort", () =>
-            reject(new Error("aborted")),
+            reject(new DOMException("aborted", "AbortError")),
           );
         }),
     ),
@@ -115,4 +130,27 @@ it("terminates an unresponsive request and dispatches a retryable error", async 
   await vi.advanceTimersByTimeAsync(15001);
   await pending;
   expect(listener).toHaveBeenCalledTimes(1);
+});
+it("preserves caller cancellation without a global error", async () => {
+  const controller = new AbortController();
+  const listener = vi.fn();
+  window.addEventListener("api-failure", listener);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_path, init) =>
+        new Promise((_resolve, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    ),
+  );
+  const pending = expect(
+    request("/api/v1/metrics/overview", { signal: controller.signal }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  controller.abort();
+  await pending;
+  expect(listener).not.toHaveBeenCalled();
+  window.removeEventListener("api-failure", listener);
 });

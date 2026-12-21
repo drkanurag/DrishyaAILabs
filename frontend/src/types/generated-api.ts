@@ -318,6 +318,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/datasets/revisions/{revision_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Dataset Revision
+         * @description Explicit administrator compare-and-swap switch/rollback to a sealed revision.
+         */
+        post: operations["activate_dataset_revision_api_v1_datasets_revisions__revision_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datasets/status": {
         parameters: {
             query?: never;
@@ -1262,6 +1282,13 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ActivateRevisionRequest */
+        ActivateRevisionRequest: {
+            /** Expected Active Revision */
+            expected_active_revision?: string | null;
+            /** Reason */
+            reason: string;
+        };
         /** AlarmEventResponse */
         AlarmEventResponse: {
             /** Acknowledged At */
@@ -1579,6 +1606,11 @@ export interface components {
             flood_windows: number;
             /** Open Incidents */
             open_incidents: number;
+            /**
+             * Unacknowledged Alarms
+             * @default 0
+             */
+            unacknowledged_alarms: number;
         };
         /** OverviewResponse */
         OverviewResponse: {
@@ -2284,6 +2316,7 @@ export interface operations {
                 mode?: string;
                 version?: string;
                 replace?: boolean;
+                filename?: string | null;
             };
             header?: never;
             path?: never;
@@ -2321,6 +2354,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_dataset_revision_api_v1_datasets_revisions__revision_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateRevisionRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3019,7 +3087,9 @@ export interface operations {
     };
     markov_api_v1_historical_markov_get: {
         parameters: {
-            query?: never;
+            query?: {
+                revision_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3033,6 +3103,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

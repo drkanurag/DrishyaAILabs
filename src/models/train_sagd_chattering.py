@@ -131,24 +131,110 @@ def metrics_for(y_true, probabilities, threshold: float) -> dict[str, Any]:
     }
 
 
-def select_threshold(
-    y_validation, probabilities, minimum_recall=MINIMUM_RECALL, minimum_specificity=MINIMUM_SPECIFICITY
+def feature_fingerprint(values: dict[str, Any] | list[Any]) -> str:
+    """Deterministic SHA-256 fingerprint for checking feature-vector overlap."""
+    canonical = json.dumps(
+        values,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def deployment_eligible(
+    metrics: dict[str, Any], metadata: dict[str, Any]
+) -> bool:
+    """Strict release gate: operational validation + verified artifact + recall/specificity."""
+    return bool(
+        metadata.get("independent_validation") is True
+        and metadata.get("operational_data") is True
+        and metadata.get("verified_artifact") is True
+        and metadata.get("beats_required_baselines") is True
+        and (metrics.get("recall") or 0.0) >= MINIMUM_RECALL
+        and (metrics.get("specificity") or 0.0) >= MINIMUM_SPECIFICITY
+    )
+
+
+def find_best_threshold(
+    y_true,
+    probabilities,
+    minimum_recall: float = MINIMUM_RECALL,
+    minimum_specificity: float = MINIMUM_SPECIFICITY,
 ) -> dict[str, Any]:
-    y = np.asarray(y_validation)
+    """O(N log N) sorted cumulative confusion-matrix sweep over distinct scores."""
+    y = np.asarray(y_true)
+    p = np.asarray(probabilities, dtype=float)
+    if y.ndim != 1 or p.ndim != 1 or len(y) != len(p):
+        raise ValueError("Invalid labels or probabilities")
     if set(np.unique(y)) != {0, 1}:
         return {"status": "INSUFFICIENT_CLASS_SUPPORT"}
-    eligible = []
-    for threshold in np.linspace(0.01, 0.99, 99):
-        scores = metrics_for(y, probabilities, float(threshold))
-        if (
-            scores["recall"] >= minimum_recall
-            and (scores["specificity"] or 0.0) >= minimum_specificity
-        ):
-            eligible.append(scores)
-    if not eligible:
+    if not np.isfinite(p).all():
+        raise ValueError("Probabilities must be finite")
+    if ((p < 0.0) | (p > 1.0)).any():
+        raise ValueError("Probabilities must be between 0 and 1")
+
+    order = np.argsort(-p, kind="stable")
+    scores = p[order]
+    labels = y[order]
+
+    total_positive = int(np.sum(labels == 1))
+    total_negative = int(np.sum(labels == 0))
+    tp = np.cumsum(labels == 1)
+    fp = np.cumsum(labels == 0)
+    boundaries = np.flatnonzero(np.r_[scores[:-1] != scores[1:], True])
+
+    best: tuple[tuple[float, float, float], dict[str, float]] | None = None
+    for index in boundaries:
+        true_positive = int(tp[index])
+        false_positive = int(fp[index])
+        true_negative = total_negative - false_positive
+        recall = true_positive / total_positive
+        specificity = true_negative / total_negative
+        if recall < minimum_recall or specificity < minimum_specificity:
+            continue
+        precision = true_positive / max(true_positive + false_positive, 1)
+        f1 = (
+            2.0 * precision * recall / (precision + recall)
+            if (precision + recall)
+            else 0.0
+        )
+        candidate = {
+            "threshold": float(scores[index]),
+            "recall": recall,
+            "specificity": specificity,
+            "precision": precision,
+            "f1": f1,
+        }
+        rank = (f1, specificity, -candidate["threshold"])
+        if best is None or rank > best[0]:
+            best = (rank, candidate)
+
+    if best is None:
         return {"status": "NO_ACCEPTABLE_THRESHOLD"}
-    best = max(eligible, key=lambda item: (item["f1"], item["specificity"]))
-    return {"status": "CANDIDATE_FOUND", "candidate": best}
+    return {"status": "CANDIDATE_FOUND", "candidate": best[1]}
+
+
+def select_threshold(
+    y_validation,
+    probabilities,
+    minimum_recall: float = MINIMUM_RECALL,
+    minimum_specificity: float = MINIMUM_SPECIFICITY,
+) -> dict[str, Any]:
+    """Select the highest-(F1, specificity) threshold meeting both gates in O(N log N)."""
+    result = find_best_threshold(
+        y_validation,
+        probabilities,
+        minimum_recall=minimum_recall,
+        minimum_specificity=minimum_specificity,
+    )
+    if result["status"] != "CANDIDATE_FOUND":
+        return result
+    chosen = result["candidate"]["threshold"]
+    y = np.asarray(y_validation)
+    probs = np.asarray(probabilities, dtype=float)
+    return {"status": "CANDIDATE_FOUND", "candidate": metrics_for(y, probs, chosen)}
 
 
 def prepare(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

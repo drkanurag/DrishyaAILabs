@@ -340,6 +340,10 @@ def _redact_error(raw: str) -> str:
 
 
 def validate_webhook_url(url: str) -> str:
+    import ipaddress
+
+    from backend.app.config import settings
+
     cleaned = (url or "").strip()
     if not cleaned:
         raise RuntimeError("No external notification dispatcher configured")
@@ -348,6 +352,29 @@ def validate_webhook_url(url: str) -> str:
         raise ValueError("Invalid notification webhook URL")
     if parsed.username or parsed.password:
         raise ValueError("Webhook URL must not embed credentials")
+    host = (parsed.hostname or "").strip().lower()
+    allowlist_raw = os.getenv("DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST", "")
+    allowlist = {h.strip().lower() for h in allowlist_raw.split(",") if h.strip()}
+    if allowlist and host not in allowlist:
+        raise ValueError(
+            "Webhook host is not in DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST"
+        )
+    if settings.ENVIRONMENT == "PRODUCTION":
+        if parsed.scheme != "https":
+            raise ValueError("Production notification webhooks must use HTTPS")
+        if host not in allowlist:
+            if host in {"localhost"}:
+                raise ValueError("Production webhook must not target loopback host")
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                ip = None
+            if ip is not None and (
+                ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+            ):
+                raise ValueError(
+                    "Production webhook must not target private or loopback addresses"
+                )
     return cleaned
 
 
@@ -376,6 +403,7 @@ def _send_external_item(
         json=payload,
         headers={"Idempotency-Key": delivery_id, "X-Delivery-Id": delivery_id},
         timeout=5.0,
+        follow_redirects=False,
     )
     resp.raise_for_status()
 

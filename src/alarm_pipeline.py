@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Iterable
 
 import joblib
 import numpy as np
@@ -121,27 +120,140 @@ def generate_synthetic_alarm_data(output_path: str | Path | None = None, n_rows:
     return df
 
 
-def clean_alarm_data(df: pd.DataFrame) -> pd.DataFrame:
+def clean_alarm_data_with_report(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Clean alarm records and return a structured report of every change made."""
     cleaned = df.copy()
+    rows_before = int(len(cleaned))
+    raw_timestamps = cleaned["Timestamp"].copy() if "Timestamp" in cleaned.columns else None
     cleaned["Timestamp"] = pd.to_datetime(cleaned["Timestamp"], errors="coerce")
-    cleaned = cleaned.drop_duplicates().reset_index(drop=True)
+    invalid_timestamps = int(cleaned["Timestamp"].isna().sum() - (raw_timestamps.isna().sum() if raw_timestamps is not None else 0))
+    invalid_timestamps = max(0, invalid_timestamps)
+
+    deduped = cleaned.drop_duplicates().reset_index(drop=True)
+    duplicates_dropped = int(rows_before - len(deduped))
+    cleaned = deduped
+
+    trimmed_cells = 0
+    replaced_unknowns = 0
     for col in ["Alarm_Type", "Location", "Device_ID", "Status", "Root_Cause", "Department", "Severity"]:
         if col in cleaned.columns:
-            cleaned[col] = cleaned[col].astype(str).str.strip()
-    cleaned["Severity"] = cleaned["Severity"].str.title().replace({"Critical": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"})
-    cleaned["Alarm_Type"] = cleaned["Alarm_Type"].replace({"nan": "Unknown"})
-    cleaned["Location"] = cleaned["Location"].replace({"nan": "Unknown"})
-    cleaned["Device_ID"] = cleaned["Device_ID"].replace({"nan": "Unknown"})
-    cleaned["Root_Cause"] = cleaned["Root_Cause"].replace({"nan": "Unknown"})
-    cleaned["Department"] = cleaned["Department"].replace({"nan": "Unknown"})
+            missing_orig = cleaned[col].isna()
+            orig_str = cleaned[col].where(~missing_orig, "").astype(str)
+            stripped = orig_str.str.strip()
+            trimmed_cells += int(((orig_str != stripped) & ~missing_orig).sum())
+            if col == "Severity":
+                cleaned[col] = stripped.mask(missing_orig, "Unknown").str.title().replace(
+                    {"Critical": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"}
+                )
+            else:
+                cleaned[col] = stripped.mask(missing_orig, np.nan)
+    for col in ["Alarm_Type", "Location", "Device_ID", "Root_Cause", "Department"]:
+        if col in cleaned.columns:
+            missing_mask = cleaned[col].isna() | cleaned[col].astype(str).isin(["nan", "None", ""])
+            replaced_unknowns += int(missing_mask.sum())
+            cleaned[col] = cleaned[col].where(~missing_mask, "Unknown")
+
+    imputed_numeric: dict[str, int] = {}
     for col in ["Duration_Minutes", "Response_Time_Minutes", "Frequency", "Previous_Alarm_Count"]:
         if col in cleaned.columns:
             cleaned[col] = pd.to_numeric(cleaned[col], errors="coerce")
-    cleaned["Duration_Minutes"] = cleaned["Duration_Minutes"].fillna(cleaned["Duration_Minutes"].median())
-    cleaned["Response_Time_Minutes"] = cleaned["Response_Time_Minutes"].fillna(cleaned["Response_Time_Minutes"].median())
-    cleaned["Frequency"] = cleaned["Frequency"].fillna(cleaned["Frequency"].median())
-    cleaned["Previous_Alarm_Count"] = cleaned["Previous_Alarm_Count"].fillna(0)
+            n_missing = int(cleaned[col].isna().sum())
+            if n_missing:
+                imputed_numeric[col] = n_missing
+            fill_value = 0 if col == "Previous_Alarm_Count" else cleaned[col].median()
+            cleaned[col] = cleaned[col].fillna(fill_value)
+
+    report = {
+        "rows_before": rows_before,
+        "rows_after": int(len(cleaned)),
+        "duplicates_dropped": duplicates_dropped,
+        "invalid_timestamps_coerced_to_nat": invalid_timestamps,
+        "whitespace_cells_trimmed": trimmed_cells,
+        "missing_categoricals_set_unknown": replaced_unknowns,
+        "numeric_values_imputed": imputed_numeric,
+        "changed": bool(
+            duplicates_dropped
+            or invalid_timestamps
+            or trimmed_cells
+            or replaced_unknowns
+            or imputed_numeric
+        ),
+    }
+    return cleaned, report
+
+
+def clean_alarm_data(df: pd.DataFrame) -> pd.DataFrame:
+    cleaned, _ = clean_alarm_data_with_report(df)
     return cleaned
+
+
+def generate_bursty_synthetic_alarm_data(
+    output_path: str | Path | None = None,
+    *,
+    n_tags: int = 12,
+    hours: int = 48,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """SIMULATION ONLY: generate synthetic alarms with real bursty tag dynamics.
+
+    Unlike the legacy random-counter generator, this injects genuine per-tag
+    burst arrivals (and shared asset root-cause episodes) so forward-looking
+    chattering labels (``>=3`` activations of the same tag within 30 minutes)
+    reflect actual event order rather than an independent random integer.
+    """
+    rng = np.random.default_rng(seed)
+    start = pd.Timestamp("2025-01-01T00:00:00Z")
+    total_minutes = hours * 60
+    assets = [f"UNIT-{(i % 3) + 1}" for i in range(n_tags)]
+    consoles = [f"CONSOLE-{(i % 2) + 1}" for i in range(n_tags)]
+    tags = [f"TAG-{i + 1:03d}" for i in range(n_tags)]
+    alarm_types = ["Pressure_Alarm", "Temperature_High", "Flow_Deviation", "Level_High"]
+    severities = ["Low", "Medium", "High", "Critical"]
+
+    rows = []
+    event_idx = 1
+    for i, tag in enumerate(tags):
+        # Background sparse arrivals (~1 per 4 hours)
+        t = float(rng.exponential(240))
+        while t < total_minutes:
+            rows.append((t, tag, assets[i], consoles[i], alarm_types[i % len(alarm_types)], str(rng.choice(severities, p=[0.25, 0.4, 0.25, 0.1])), "background"))
+            t += float(rng.exponential(240))
+        # Injected chattering bursts (3-6 arrivals spaced 2-8 minutes apart)
+        burst_count = 3 if i < n_tags // 2 else 1
+        for _ in range(burst_count):
+            bt = float(rng.uniform(30, total_minutes - 60))
+            n_in_burst = int(rng.integers(3, 7))
+            for _ in range(n_in_burst):
+                if bt >= total_minutes:
+                    break
+                rows.append((bt, tag, assets[i], consoles[i], alarm_types[i % len(alarm_types)], str(rng.choice(["High", "Critical"], p=[0.7, 0.3])), "injected_burst"))
+                bt += float(rng.uniform(2, 8))
+
+    rows.sort(key=lambda r: r[0])
+    records = []
+    for offset_min, tag, asset, console, atype, sev, regime in rows:
+        records.append(
+            {
+                "source_event_id": f"SIM-B-{event_idx:05d}",
+                "site_id": "simulation",
+                "asset_id": asset,
+                "console_id": console,
+                "tag_name": tag,
+                "alarm_type": atype,
+                "state": "ACTIVE",
+                "priority": sev,
+                "occurred_at": start + pd.Timedelta(minutes=float(offset_min)),
+                "simulation_regime": regime,
+            }
+        )
+        event_idx += 1
+
+    df = pd.DataFrame(records)
+    if output_path is not None:
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, index=False)
+    return df
 
 
 def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -242,7 +354,9 @@ def save_model(model, output_path: str | Path) -> None:
 
 
 def load_model(model_path: str | Path):
-    return joblib.load(model_path)
+    from src.model_loader import load_verified_joblib
+
+    return load_verified_joblib(model_path)
 
 
 def predict_alarm_severity(model, row: dict) -> dict:
@@ -314,5 +428,5 @@ def resolve_project_paths() -> dict:
         "root": root,
         "data": root / "data" / "raw_alarm_data.csv",
         "report": root / "reports" / "model_summary.json",
-        "model": root / "models" / "best_model.joblib",
+        "model": root / "models" / "registry" / "chattering_pit_v2.joblib",
     }

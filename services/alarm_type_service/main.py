@@ -5,15 +5,16 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-import joblib
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from services.auth import require_legacy_service_token
 from src.alarm_type_pipeline import predict_alarm_type
+from src.model_loader import load_verified_joblib
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = ROOT / "models" / "alarm_type_model.joblib"
-app = FastAPI(title="Alarm Type Service", version="1.0.0")
+MODEL_PATH = ROOT / "models" / "registry" / "alarm_type_model.joblib"
+app = FastAPI(title="Alarm Type Service (Deprecated)", version="1.0.0")
 
 
 class AlarmTypePredictionRequest(BaseModel):
@@ -27,17 +28,15 @@ class AlarmTypePredictionRequest(BaseModel):
 
 @lru_cache(maxsize=1)
 def get_model():
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError("Alarm-type artifact is missing. Run notebooks/08_supporting_model_training.py.")
-    return joblib.load(MODEL_PATH)
+    return load_verified_joblib(MODEL_PATH)
 
 
 @app.get("/healthz")
 def health() -> dict[str, str]:
-    return {"status": "ok", "service": "alarm-type"}
+    return {"status": "ok", "service": "alarm-type", "deprecated": "true"}
 
 
-@app.post("/v1/alarm-types/predictions")
+@app.post("/v1/alarm-types/predictions", dependencies=[Depends(require_legacy_service_token)])
 def predict(request: AlarmTypePredictionRequest) -> dict:
     try:
         return predict_alarm_type(get_model(), {

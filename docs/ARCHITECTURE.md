@@ -43,3 +43,24 @@ Retrieval is lexical over the site's registry, 250 recent incidents, 500 documen
 The web client scopes calls to one plant. Switching plant remounts the workspace. Redis supplies counters when configured. The database holds stream order and historical rows. A subscriber starts at the site tail or replays after the supplied cursor in batches of 100. It rechecks authorization and sends heartbeats during quiet periods. Treat delivery as at least once and deduplicate by event ID.
 
 Analytics and reports run on demand. The Handover screen submits a FastAPI background task. The database records its queued, running and terminal states. Each API process checks for abandoned work every ten seconds. A conditional claim grants a five-minute lease. Claims expire after interruption. Three attempts are allowed. A transaction checks ownership before publishing the report, notification and completion state. The report window ends at execution time. Event lists are paged, while window analytics still materialize data frames. The replay log needs retention planning. Request counters and subscriber counts are per worker. No independent scheduler, distributed analytical cache or historian service is running. The ML comparison command runs separately and writes research reports. It cannot activate a classifier.
+
+## Layer Ownership Decision (Keep / Merge / Retire)
+
+| Layer | Status | Rationale |
+| --- | --- | --- |
+| `frontend/` (Next.js) | **Keep (Primary UI)** | Active operator, historical, investigation, and admin web application with session auth, CSRF, site scoping, Vitest, and Playwright coverage. |
+| `backend/` (FastAPI) | **Keep (Primary API)** | Single supported HTTP API, RBAC, PostgreSQL RLS context, Alembic-managed schema, background worker, and `backend/services/prediction_service.py`. |
+| `src/` (Research library) | **Keep (Research only)** | Offline SAGD workbook parsing, feature engineering, calibration, sequence evaluation, and verified model loader (`src/model_loader.py`). Not exposed directly over HTTP. |
+| `services/` (Gateway + 3 services) | **Retire / Deprecated** | Duplicate prediction path not wired into `docker-compose.yml`. Replaced by `backend/services/prediction_service.py`. Now fail-closed behind `DRISHYA_LEGACY_SERVICES_TOKEN` (`503` when unset, `401` on invalid token) and `load_verified_joblib()`. |
+| `app/` (Streamlit scripts) | **Retire legacy views** | `app/app.py` (1,366 lines) and `app/external_app.py` duplicate features available in `frontend/`. Do not expose in production; `app/external_app.py` now uses `load_verified_joblib()`. |
+
+## Schema Source of Truth
+
+Alembic (`alembic/versions/0001`–head) is the single runtime schema source of truth. `backend/core/database.py::init_database()` executes `alembic.command.upgrade(config, "head")` under an advisory lock (PostgreSQL) or `BEGIN IMMEDIATE` (SQLite), then runs optional simulation seeding and runtime-role grants. `database/migrations/001_initial_schema.sql` and `database/schema_v1.py` exist strictly as legacy upgrade-rehearsal fixtures for CI (`tests/check_legacy_postgres.py`).
+
+## Model Artifact Inventory & Verification
+
+All `joblib` deserialization in `src/`, `services/`, and `app/` must go through `src/model_loader.py::load_verified_joblib()`, which enforces path containment under `models/registry/` and SHA-256 verification against `models/registry/registry.json` before loading.
+
+- **Registry artifacts (`models/registry/`, ~1.7 MB):** `chattering_pit_v2.joblib` (0.74 MB, `RETIRED`), `sagd_chattering_3.0.0.joblib` (0.03 MB, `EXPERIMENTAL`), `markov_2.1.0.json` (0.25 MB, `EXPERIMENTAL`), `markov_sequence_v2.json` (0.62 MB, `EXPERIMENTAL`), `registry.json` (0.01 MB).
+- **Legacy root artifacts (`models/`, ~54.6 MB):** `best_model.joblib` (30.55 MB), `alarm_type_model.joblib` (10.58 MB), `chattering_random_forest.joblib` (8.95 MB), `external_severity_model.joblib` (4.20 MB), `chattering_xgboost.joblib` (0.35 MB), `chattering_decision_tree.joblib` (0.05 MB), `chattering_logistic_regression.joblib` (<0.01 MB), `next_alarm_markov.json` (<0.01 MB). Only `external_severity_model.joblib` is recorded in `registry.json` (as `RETIRED`); the rest are offline research outputs. Moving binaries to Git LFS or release assets requires history rewriting (out of scope without explicit owner authorization).

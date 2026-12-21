@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -94,11 +94,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def load_bundle(path: str | Path):
+def load_bundle(
+    path: str | Path, progress_callback: Callable[[int], None] | None = None
+):
     """Parse and validate the workbook with the existing research parser."""
     from src.sagd_data import load_sagd_workbook
 
-    return load_sagd_workbook(str(path))
+    return load_sagd_workbook(str(path), progress_callback=progress_callback)
 
 
 def workbook_summary(bundle) -> dict[str, Any]:
@@ -381,7 +383,7 @@ def _save_markov(db: Database, site_id: str, import_id: str, bundle) -> dict[str
     )
     types = [str(value) for value in counts.index]
     normalized_types = {value.casefold(): value for value in types}
-    timestamp_groups = []
+    timestamp_groups: list[tuple[Any, str | None]] = []
     ambiguous_timestamp_groups = 0
     unknown_type_rows = 0
     for timestamp, group in bundle.viz_df.groupby("Date Timestamp", sort=True):
@@ -401,8 +403,8 @@ def _save_markov(db: Database, site_id: str, import_id: str, bundle) -> dict[str
     training_counts = {
         current: {next_type: 0 for next_type in types} for current in types
     }
-    train_edges = []
-    holdout_edges = []
+    train_edges: list[tuple[str, str]] = []
+    holdout_edges: list[tuple[str, str]] = []
     split_at = None
     if len(timestamp_groups) >= 5:
         split_at = timestamp_groups[max(1, int(len(timestamp_groups) * 0.8))][0]
@@ -600,6 +602,17 @@ def activate_revision(
         raise ValueError("Active dataset revision changed before publication.")
 
 
+def _already_imported_payload(existing: Any) -> dict[str, Any]:
+    return {
+        "status": "ALREADY_IMPORTED",
+        "import_id": existing["import_id"],
+        "imported_rows": int(existing["imported_rows"]),
+        "coverage_start": str(existing["coverage_start"]),
+        "coverage_end": str(existing["coverage_end"]),
+        "message": "This workbook is already imported for this site.",
+    }
+
+
 def import_workbook(
     db: Database,
     path: str | Path,
@@ -611,12 +624,38 @@ def import_workbook(
     expected_active_revision: str | None = None,
     check_active_revision: bool = False,
     progress_callback: Callable[[int], None] | None = None,
+    parse_progress_callback: Callable[[int], None] | None = None,
+    source_filename: str | None = None,
 ) -> dict[str, Any]:
     """Validate one workbook and optionally store it for one site."""
     resolved = Path(path)
     if not resolved.is_file():
         raise FileNotFoundError("Workbook not found")
     digest = file_sha256(resolved)
+    # Fast-path repeat uploads before spending CPU parsing the workbook.
+    # Still validate active revision expectations under the lock when required.
+    fast_existing = _completed_import(db, site_id, digest)
+    if fast_existing is not None:
+        if not dry_run:
+            _serialize_activation(db, site_id)
+        if check_active_revision:
+            fast_active = db.execute(
+                "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+                (site_id,),
+            ).fetchone()
+            if (
+                fast_active["active_import_id"] if fast_active else None
+            ) != expected_active_revision:
+                raise ValueError(
+                    "Active dataset revision changed while this import was queued."
+                )
+        return _already_imported_payload(fast_existing)
+    # Parse before acquiring the activation lock; keep revision checks below under it.
+    bundle = (
+        load_bundle(resolved, parse_progress_callback)
+        if parse_progress_callback
+        else load_bundle(resolved)
+    )
     if not dry_run:
         _serialize_activation(db, site_id)
     active = db.execute(
@@ -630,14 +669,7 @@ def import_workbook(
         )
     existing = _completed_import(db, site_id, digest)
     if existing is not None:
-        return {
-            "status": "ALREADY_IMPORTED",
-            "import_id": existing["import_id"],
-            "imported_rows": int(existing["imported_rows"]),
-            "coverage_start": str(existing["coverage_start"]),
-            "coverage_end": str(existing["coverage_end"]),
-            "message": "This workbook is already imported for this site.",
-        }
+        return _already_imported_payload(existing)
     clash = _version_conflict(db, site_id, version)
     if clash is not None and not replace:
         raise ValueError(
@@ -645,7 +677,6 @@ def import_workbook(
             "name or request a replacement."
         )
 
-    bundle = load_bundle(resolved)
     if progress_callback:
         progress_callback(15)
     summary = workbook_summary(bundle)
@@ -682,13 +713,14 @@ def import_workbook(
             DATASET_NAME,
             version,
             version,
-            resolved.name,
+            source_filename if source_filename is not None else resolved.name,
             digest,
             "sagd-workbook-v2",
             summary["sheets"]["historical_rows"],
             json.dumps(
                 {
-                    "sheet_names": bundle.raw_viz_df.attrs.get("sheet_names", []),
+                    "sheet_names": bundle.audit.get("workbook_sheet_names", []),
+                    "sheet_mapping": bundle.audit.get("sheet_mapping", {}),
                     "timezone": "unknown; source timestamps remain timezone-naive",
                 },
                 ensure_ascii=False,
@@ -697,7 +729,7 @@ def import_workbook(
             json.dumps(summary, ensure_ascii=False, allow_nan=False, default=str),
             actor,
             active_import_id,
-            _now(),
+            _now().isoformat(),
         ),
     )
     if not rows:
@@ -730,9 +762,9 @@ def import_workbook(
             stored,
             rejected,
             repeated,
-            bundle.viz_df["Date Timestamp"].min().to_pydatetime(),
-            bundle.viz_df["Date Timestamp"].max().to_pydatetime(),
-            _now(),
+            bundle.viz_df["Date Timestamp"].min().to_pydatetime().isoformat(),
+            bundle.viz_df["Date Timestamp"].max().to_pydatetime().isoformat(),
+            _now().isoformat(),
             site_id,
             import_id,
         ),
@@ -744,37 +776,63 @@ def import_workbook(
     return summary
 
 
+def _exclusive_upper_bound(value: Any) -> str | None:
+    """Return a half-open exclusive upper bound (+1 microsecond) for preset queries."""
+    if value is None:
+        return None
+    dt = (
+        value
+        if isinstance(value, datetime)
+        else datetime.fromisoformat(str(value).replace(" ", "T", 1))
+    )
+    if dt.tzinfo is not None and dt.utcoffset() is not None:
+        return None
+    return (dt + timedelta(microseconds=1)).isoformat(sep=" ")
+
+
 def dataset_status(db: Database, site_id: str) -> dict[str, Any]:
     """Return the data sources of one site without mixing them."""
+    active_row = db.execute(
+        "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+        (site_id,),
+    ).fetchone()
+    active_revision_id = (
+        str(active_row["active_import_id"])
+        if active_row is not None and active_row["active_import_id"] is not None
+        else None
+    )
     latest = db.execute(
         """SELECT * FROM dataset_revisions WHERE site_id=:p0
            ORDER BY created_at DESC LIMIT 1""",
         (site_id,),
     ).fetchone()
-    historical = db.execute(
-        """SELECT COUNT(*) AS n, COUNT(DISTINCT tag_name) AS tags,
-                  MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
-           FROM historical_alarm_observations WHERE site_id=:p0 AND import_id=(
-               SELECT active_import_id FROM dataset_active WHERE site_id=:p0
-           )""",
-        (site_id,),
-    ).fetchone()
+    if active_revision_id is not None:
+        historical = db.execute(
+            """SELECT COUNT(*) AS n, COUNT(DISTINCT tag_name) AS tags,
+                      MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at
+               FROM historical_alarm_observations
+               WHERE site_id=:p0 AND import_id=:p1""",
+            (site_id, active_revision_id),
+        ).fetchone()
+    else:
+        historical = {"n": 0, "tags": 0, "first_at": None, "last_at": None}
     operational = db.execute(
         """SELECT COUNT(*) AS n, MAX(occurred_at) AS last_at
            FROM alarm_events WHERE site_id=:p0""",
         (site_id,),
     ).fetchone()
+    last_at = historical["last_at"]
     return {
         "site_id": site_id,
         "historical": {
+            "active_revision_id": active_revision_id,
             "records": int(historical["n"] or 0),
             "unique_tags": int(historical["tags"] or 0),
             "coverage_start": str(historical["first_at"])
             if historical["first_at"]
             else None,
-            "coverage_end": str(historical["last_at"])
-            if historical["last_at"]
-            else None,
+            "coverage_end": str(last_at) if last_at else None,
+            "coverage_end_exclusive": _exclusive_upper_bound(last_at),
             "source": "HISTORICAL CASE DATA",
         },
         "operational": {

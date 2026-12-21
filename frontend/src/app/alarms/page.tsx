@@ -181,6 +181,25 @@ export default function LiveAlarmFeedPage() {
   }, [viewMode, search, priority, stateFilter, asset, order, offset]);
 
   useEffect(() => {
+    const deepId =
+      params.get("event_id") || params.get("event") || "";
+    if (!deepId) return;
+    let active = true;
+    request<AlarmEvent>(
+      `/api/v1/events/${encodeURIComponent(deepId)}?site_id=${encodeURIComponent(site)}`,
+    )
+      .then((ev) => {
+        if (active) setSelected(ev);
+      })
+      .catch(() => {
+        if (active) setNotice("Linked alarm event was not found or is inaccessible.");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     loadEvents().catch(() => {});
   }, [loadEvents]);
 
@@ -226,18 +245,22 @@ export default function LiveAlarmFeedPage() {
         >
           {viewMode === "queue" ? "Switch to Live Feed" : "Operator Queue"}
         </button>
-        <input
-          className="field"
-          placeholder="Asset ID"
-          value={asset}
-          onChange={(e) => {
-            setAsset(e.target.value);
-            setOffset(0);
-          }}
-        />
-        <button onClick={() => setOrder(order === "desc" ? "asc" : "desc")}>
-          {order === "desc" ? "Newest first" : "Oldest first"}
-        </button>
+        {viewMode === "feed" && (
+          <>
+            <input
+              className="field"
+              placeholder="Asset ID"
+              value={asset}
+              onChange={(e) => {
+                setAsset(e.target.value);
+                setOffset(0);
+              }}
+            />
+            <button onClick={() => setOrder(order === "desc" ? "asc" : "desc")}>
+              {order === "desc" ? "Newest first" : "Oldest first"}
+            </button>
+          </>
+        )}
         <button onClick={() => csv("alarms", events)}>Export page CSV</button>
         {offset > 0 && (
           <button onClick={() => setOffset(Math.max(0, offset - pageSize))}>
@@ -280,49 +303,51 @@ export default function LiveAlarmFeedPage() {
         {notice}
       </div>
 
-      <AnimatedCard className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="md:col-span-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
-            <Search className="w-4 h-4 text-[var(--text-secondary)]" />
-            <input
-              value={search}
+      {viewMode === "feed" && (
+        <AnimatedCard className="p-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="md:col-span-2 flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)]">
+              <Search className="w-4 h-4 text-[var(--text-secondary)]" />
+              <input
+                value={search}
+                onChange={(e) => {
+                  setOffset(0);
+                  setSearch(e.target.value);
+                }}
+                placeholder="Search tag, asset, or alarm message..."
+                className="w-full bg-transparent text-xs focus:outline-none"
+              />
+            </div>
+            <select
+              value={priority}
               onChange={(e) => {
                 setOffset(0);
-                setSearch(e.target.value);
+                setPriority(e.target.value);
               }}
-              placeholder="Search tag, asset, or alarm message..."
-              className="w-full bg-transparent text-xs focus:outline-none"
-            />
+              className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+            >
+              <option value="">All Priorities</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+            </select>
+            <select
+              value={stateFilter}
+              onChange={(e) => {
+                setOffset(0);
+                setStateFilter(e.target.value);
+              }}
+              className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
+            >
+              <option value="">All States</option>
+              <option value="ACTIVE">ACTIVE</option>
+              <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
+              <option value="CLEARED">CLEARED</option>
+            </select>
           </div>
-          <select
-            value={priority}
-            onChange={(e) => {
-              setOffset(0);
-              setPriority(e.target.value);
-            }}
-            className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
-          >
-            <option value="">All Priorities</option>
-            <option value="CRITICAL">CRITICAL</option>
-            <option value="HIGH">HIGH</option>
-            <option value="MEDIUM">MEDIUM</option>
-            <option value="LOW">LOW</option>
-          </select>
-          <select
-            value={stateFilter}
-            onChange={(e) => {
-              setOffset(0);
-              setStateFilter(e.target.value);
-            }}
-            className="px-3 py-2 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs"
-          >
-            <option value="">All States</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="ACKNOWLEDGED">ACKNOWLEDGED</option>
-            <option value="CLEARED">CLEARED</option>
-          </select>
-        </div>
-      </AnimatedCard>
+        </AnimatedCard>
+      )}
 
       {/* Feed Table */}
       <AnimatedCard className="overflow-hidden">

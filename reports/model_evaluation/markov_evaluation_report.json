@@ -4,10 +4,15 @@
   "top1_accuracy": 0.14414414414414414,
   "top3_accuracy": 0.4074074074074074,
   "persistence_baseline_accuracy": 0.14414414414414414,
+  "difference_vs_persistence": 0.0,
   "beats_persistence_baseline": false,
+  "discordant_markov_only": 125,
+  "discordant_persistence_only": 125,
+  "mcnemar_exact_p_value": 1.0,
+  "statistically_significant_at_05": false,
   "switch_only_count": 855,
   "switch_only_accuracy": 0.17309941520467836,
   "mean_top1_confidence": 0.30178177976481707,
   "top1_calibration_brier": 0.15148398527725904,
-  "interpretive_note": "Top-1 accuracy does not exceed self-persistence; use top-3 distribution and switch-only predictions for operator context."
+  "interpretive_note": "Top-1 accuracy ties self-persistence exactly (144/999, difference=+0.0000, exact McNemar p=1). No statistically significant gain over persistence."
 }

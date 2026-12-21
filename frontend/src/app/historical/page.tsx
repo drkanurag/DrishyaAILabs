@@ -2,7 +2,7 @@
 
 import { History } from "lucide-react";
 import { useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -15,10 +15,10 @@ import {
   YAxis,
 } from "recharts";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useSession } from "@/components/layout/SessionGate";
+import { useScopedResource } from "@/lib/useScopedResource";
 import {
   api,
-  ApiError,
-  scoped,
   type HistoricalChattering,
   type HistoricalEvents,
   type HistoricalFloods,
@@ -57,99 +57,267 @@ function formatNumber(value: number) {
 
 export default function HistoricalAlarmAnalyticsPage() {
   const reduceMotion = useReducedMotion();
+  const { siteId } = useSession();
   const [preset, setPreset] = useState(0);
   const [alarmGroup, setAlarmGroup] = useState("");
   const [alarmType, setAlarmType] = useState("");
   const [severity, setSeverity] = useState("");
   const [tag, setTag] = useState("");
   const [order, setOrder] = useState<"desc" | "asc">("desc");
-  const [coverageEnd, setCoverageEnd] = useState<string | null>(null);
-  const [overview, setOverview] = useState<HistoricalOverview | null>(null);
-  const [timeline, setTimeline] = useState<HistoricalTimeline | null>(null);
-  const [hours, setHours] = useState<HistoricalTimeline | null>(null);
-  const [tags, setTags] = useState<HistoricalTags | null>(null);
-  const [floods, setFloods] = useState<HistoricalFloods | null>(null);
-  const [chattering, setChattering] = useState<HistoricalChattering | null>(null);
-  const [markov, setMarkov] = useState<HistoricalMarkov | null>(null);
-  const [events, setEvents] = useState<HistoricalEvents | null>(null);
   const [eventOffset, setEventOffset] = useState(0);
   const [eventSort, setEventSort] = useState("occurred_at");
   const [eventOrder, setEventOrder] = useState<"asc" | "desc">("asc");
-  const [eventError, setEventError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const [selectedRevision, setSelectedRevision] = useState<{
+    siteId: string;
+    id: string;
+    coverageEnd: string | null;
+    coverageEndExclusive: string | null;
+  } | null>(null);
+  const [statusTick, setStatusTick] = useState(0);
+  const [overviewTick, setOverviewTick] = useState(0);
+  const [timelineTick, setTimelineTick] = useState(0);
+  const [hoursTick, setHoursTick] = useState(0);
+  const [tagsTick, setTagsTick] = useState(0);
+  const [floodsTick, setFloodsTick] = useState(0);
+  const [chatteringTick, setChatteringTick] = useState(0);
+  const [markovTick, setMarkovTick] = useState(0);
+  const [eventTick, setEventTick] = useState(0);
+  const [floodsOpen, setFloodsOpen] = useState(false);
+  const [chatteringOpen, setChatteringOpen] = useState(false);
+  const [markovOpen, setMarkovOpen] = useState(false);
+
+  const loadStatus = useCallback(
+    (signal: AbortSignal) =>
+      api.datasetStatus(siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+  const statusRes = useScopedResource(
+    JSON.stringify(["dataset-status", siteId]),
+    Boolean(siteId),
+    loadStatus,
+    statusTick,
+  );
+
+  const observedRevision = useMemo(() => {
+    const id = statusRes.data?.historical.active_revision_id ?? null;
+    if (!id || !siteId) return null;
+    return {
+      siteId,
+      id,
+      coverageEnd: statusRes.data?.historical.coverage_end ?? null,
+      coverageEndExclusive:
+        statusRes.data?.historical.coverage_end_exclusive ?? null,
+    };
+  }, [statusRes.data, siteId]);
+
+  // Reset selected revision when switching sites; initialize once when observed
+  // without silently switching an already-displayed revision.
+  useEffect(() => {
+    setSelectedRevision((prev) => {
+      if (prev && prev.siteId === siteId) return prev;
+      return null;
+    });
+    setEventOffset(0);
+  }, [siteId]);
 
   useEffect(() => {
-    api
-      .datasetStatus()
-      .then((status) => setCoverageEnd(status.historical.coverage_end))
-      .catch(() => setCoverageEnd(null));
-    api.historicalMarkov().then(setMarkov).catch(() => setMarkov(null));
-  }, []);
+    if (!observedRevision) return;
+    setSelectedRevision((prev) => {
+      if (prev && prev.siteId === observedRevision.siteId) return prev;
+      return observedRevision;
+    });
+  }, [observedRevision]);
+
+  // Refresh revision metadata on tab focus, visibility return, and bounded 60s
+  // interval while visible so operators discover new active revisions safely.
+  useEffect(() => {
+    if (!siteId) return;
+    const poll = () => {
+      if (document.visibilityState === "visible") {
+        setStatusTick((n) => n + 1);
+      }
+    };
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+    const timer = setInterval(poll, 60000);
+    return () => {
+      window.removeEventListener("focus", poll);
+      document.removeEventListener("visibilitychange", poll);
+      clearInterval(timer);
+    };
+  }, [siteId]);
+
+  const activeSelection =
+    selectedRevision && selectedRevision.siteId === siteId
+      ? selectedRevision
+      : null;
+  const revisionId = activeSelection?.id ?? null;
+  const coverageEnd = activeSelection?.coverageEnd ?? null;
+  const coverageEndExclusive = activeSelection?.coverageEndExclusive ?? null;
+  const newRevisionAvailable =
+    activeSelection !== null &&
+    observedRevision !== null &&
+    observedRevision.siteId === siteId &&
+    activeSelection.id !== observedRevision.id;
+  const latestImportId = statusRes.data?.latest_import?.import_id ?? null;
+  const hasNewerImport =
+    Boolean(latestImportId) &&
+    Boolean(revisionId) &&
+    latestImportId !== revisionId &&
+    !newRevisionAvailable;
+
+  const switchRevision = useCallback(() => {
+    if (!newRevisionAvailable || !observedRevision) return;
+    setSelectedRevision(observedRevision);
+    setEventOffset(0);
+  }, [newRevisionAvailable, observedRevision]);
+
+  const presetNeedsCoverage = PRESETS[preset].days > 0;
+  const coverageReady =
+    !presetNeedsCoverage ||
+    (Boolean(coverageEnd) && Boolean(coverageEndExclusive));
+  const revisionReady =
+    Boolean(siteId) && Boolean(revisionId) && coverageReady;
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
+    if (revisionId) params.set("revision_id", revisionId);
     const days = PRESETS[preset].days;
-    if (days > 0 && coverageEnd) {
+    if (days > 0 && coverageEnd && coverageEndExclusive) {
       const end = coverageEnd.replace("T", " ");
       params.set("start", subtractDaysFromNaive(end, days));
-      params.set("end", coverageEnd);
+      params.set("end", coverageEndExclusive);
     }
     if (alarmGroup) params.set("alarm_group", alarmGroup);
     if (alarmType) params.set("alarm_type", alarmType);
     if (severity) params.set("severity", severity);
     if (tag.trim()) params.set("tag", tag.trim());
     return params.toString();
-  }, [preset, coverageEnd, alarmGroup, alarmType, severity, tag]);
+  }, [
+    revisionId,
+    preset,
+    coverageEnd,
+    coverageEndExclusive,
+    alarmGroup,
+    alarmType,
+    severity,
+    tag,
+  ]);
 
-  useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setError("");
-    Promise.all([
-      api.historicalOverview(query),
-      api.historicalTimeline(query, "month"),
-      api.historicalTimeline(query, "hour"),
-      api.historicalTags(query, 10, order),
-      api.historicalFloods(query),
-      api.historicalChattering(query),
-    ])
-      .then(([o, t, h, g, f, c]) => {
-        if (!live) return;
-        setOverview(o);
-        setTimeline(t);
-        setHours(h);
-        setTags(g);
-        setFloods(f);
-        setChattering(c);
-      })
-      .catch((err: ApiError) => {
-        if (live) setError(err.message || "Historical data is unavailable");
-      })
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-  }, [query, order, retry]);
+  const baseKey = JSON.stringify([siteId, revisionId, query]);
+  const loadOverview = useCallback(
+    (signal: AbortSignal): Promise<HistoricalOverview> =>
+      api.historicalOverview(query, siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, siteId],
+  );
+  const loadTimeline = useCallback(
+    (signal: AbortSignal): Promise<HistoricalTimeline> =>
+      api.historicalTimeline(query, "month", siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, siteId],
+  );
+  const loadHours = useCallback(
+    (signal: AbortSignal): Promise<HistoricalTimeline> =>
+      api.historicalTimeline(query, "hour", siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, siteId],
+  );
+  const loadTags = useCallback(
+    (signal: AbortSignal): Promise<HistoricalTags> =>
+      api.historicalTags(query, 10, order, siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, order, siteId],
+  );
+  const loadFloods = useCallback(
+    (signal: AbortSignal): Promise<HistoricalFloods> =>
+      api.historicalFloods(query, siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, siteId],
+  );
+  const loadChattering = useCallback(
+    (signal: AbortSignal): Promise<HistoricalChattering> =>
+      api.historicalChattering(query, siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, siteId],
+  );
+  const loadMarkov = useCallback(
+    (signal: AbortSignal): Promise<HistoricalMarkov> =>
+      api.historicalMarkov(
+        siteId,
+        { signal, suppressGlobalError: true },
+        revisionId,
+      ),
+    [siteId, revisionId],
+  );
+  const loadEvents = useCallback(
+    (signal: AbortSignal): Promise<HistoricalEvents> =>
+      api.historicalEvents(query, 50, eventOffset, eventSort, eventOrder, siteId, {
+        signal,
+        suppressGlobalError: true,
+      }),
+    [query, eventOffset, eventSort, eventOrder, siteId],
+  );
 
-  useEffect(() => {
+  const overviewRes = useScopedResource(baseKey, revisionReady, loadOverview, overviewTick);
+  const timelineRes = useScopedResource(baseKey, revisionReady, loadTimeline, timelineTick);
+  const hoursRes = useScopedResource(baseKey, revisionReady, loadHours, hoursTick);
+  const tagsRes = useScopedResource(JSON.stringify([baseKey, order]), revisionReady, loadTags, tagsTick);
+  const floodsRes = useScopedResource(baseKey, revisionReady && floodsOpen, loadFloods, floodsTick);
+  const chatteringRes = useScopedResource(baseKey, revisionReady && chatteringOpen, loadChattering, chatteringTick);
+  const markovRes = useScopedResource(
+    JSON.stringify([siteId, revisionId]),
+    Boolean(siteId) && Boolean(revisionId) && markovOpen,
+    loadMarkov,
+    markovTick,
+  );
+  const eventsRes = useScopedResource(
+    JSON.stringify([baseKey, eventOffset, eventSort, eventOrder]),
+    revisionReady,
+    loadEvents,
+    eventTick,
+  );
+
+  const overview = overviewRes.data;
+  const timeline = timelineRes.data;
+  const hours = hoursRes.data;
+  const tags = tagsRes.data;
+  const floods = floodsRes.data;
+  const chattering = chatteringRes.data;
+  const markov = markovRes.data;
+  const events = eventsRes.data;
+  const loading = overviewRes.pending && !overview;
+  const error = overviewRes.error || (!revisionId ? statusRes.error : null) || "";
+  const eventError = eventsRes.error || "";
+  const setRetry = (fn: (n: number) => number) => {
+    setStatusTick(fn);
+    setOverviewTick(fn);
+    setTimelineTick(fn);
+    setHoursTick(fn);
+    setTagsTick(fn);
+    if (floodsOpen) setFloodsTick(fn);
+    if (chatteringOpen) setChatteringTick(fn);
+    if (markovOpen) setMarkovTick(fn);
+    setEventTick(fn);
+  };
+  const setEventRetry = setEventTick;
+
+  const resetFilter = (apply: () => void) => {
     setEventOffset(0);
-  }, [query, eventSort, eventOrder]);
-
-  useEffect(() => {
-    let live = true;
-    setEventError("");
-    api
-      .historicalEvents(query, 50, eventOffset, eventSort, eventOrder)
-      .then((result) => live && setEvents(result))
-      .catch((err: ApiError) => {
-        if (live) setEventError(err.message || "Event records are unavailable");
-      });
-    return () => {
-      live = false;
-    };
-  }, [query, eventOffset, eventSort, eventOrder, retry]);
+    apply();
+  };
 
   const monthly = (timeline?.points || []).map((p) => ({
     bucket: String(p.bucket),
@@ -175,9 +343,45 @@ export default function HistoricalAlarmAnalyticsPage() {
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
             {overview
-              ? `HISTORICAL CASE DATA · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
+              ? `HISTORICAL CASE DATA · revision ${revisionId || "—"} · ${formatNumber(overview.totals.records)} records · ${formatNumber(overview.totals.unique_tags)} tags · ${overview.range.first_at || "—"} to ${overview.range.last_at || "—"}`
               : "Imported SAGD workbook records, separate from live alarms"}
           </p>
+          {newRevisionAvailable && observedRevision ? (
+            <div
+              role="status"
+              className="mt-2 px-3 py-2 rounded border border-[var(--primary)]/50 bg-[rgba(24,215,203,0.08)] text-xs flex flex-wrap items-center gap-3"
+            >
+              <span>
+                New dataset revision available ({observedRevision.id}). Still
+                showing pinned revision {revisionId}.
+              </span>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded border border-[var(--primary)] text-[var(--primary)] font-medium"
+                onClick={switchRevision}
+              >
+                Switch revision
+              </button>
+            </div>
+          ) : hasNewerImport ? (
+            <p className="text-[11px] text-amber-300 mt-1">
+              A newer import ({latestImportId}) exists than the pinned active
+              revision ({revisionId}).{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => setStatusTick((n) => n + 1)}
+              >
+                Check status
+              </button>
+            </p>
+          ) : null}
+          {statusRes.error && revisionId ? (
+            <p role="alert" className="text-[11px] text-amber-300 mt-1">
+              Revision metadata check failed ({statusRes.error}). Keeping pinned
+              revision {revisionId}.
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5">
@@ -186,7 +390,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               aria-label="Historical range"
               className="field"
               value={preset}
-              onChange={(e) => setPreset(Number(e.target.value))}
+              onChange={(e) => resetFilter(() => setPreset(Number(e.target.value)))}
             >
               {PRESETS.map((p, index) => (
                 <option key={p.label} value={index}>
@@ -199,7 +403,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             aria-label="Alarm group"
             className="field"
             value={alarmGroup}
-            onChange={(e) => setAlarmGroup(e.target.value)}
+            onChange={(e) => resetFilter(() => setAlarmGroup(e.target.value))}
           >
             <option value="">All groups</option>
             {(tags?.groups || []).map((g) => (
@@ -212,7 +416,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             aria-label="Alarm type"
             className="field"
             value={alarmType}
-            onChange={(e) => setAlarmType(e.target.value)}
+            onChange={(e) => resetFilter(() => setAlarmType(e.target.value))}
           >
             <option value="">All types</option>
             {(overview?.alarm_types || []).map((t) => (
@@ -225,7 +429,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             aria-label="Severity"
             className="field"
             value={severity}
-            onChange={(e) => setSeverity(e.target.value)}
+            onChange={(e) => resetFilter(() => setSeverity(e.target.value))}
           >
             <option value="">All severities</option>
             {[1, 2, 3, 4].map((s) => (
@@ -239,7 +443,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             className="field"
             placeholder="Tag"
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => resetFilter(() => setTag(e.target.value))}
           />
         </div>
       </div>
@@ -377,15 +581,41 @@ export default function HistoricalAlarmAnalyticsPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <h2 className="text-sm font-semibold mb-3">Alarm floods (plant-wide)</h2>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-sm font-semibold">Alarm floods (plant-wide)</h2>
+            {!floodsOpen ? (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setFloodsOpen(true)}
+              >
+                Load floods
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setFloodsTick((n) => n + 1)}
+              >
+                Retry floods
+              </button>
+            )}
+          </div>
           <p className="text-xs text-[var(--text-secondary)]">
-            {floods?.rule.definition || "Flood rule unavailable"} The source
-            has no console ids, so this view is not per console.
+            {floods?.rule.definition ||
+              (floodsOpen
+                ? floodsRes.pending
+                  ? "Loading flood episodes…"
+                  : "Flood rule unavailable."
+                : "On-demand panel. Click Load floods to scan the pinned active revision.")}{" "}
+            The source has no console ids, so this view is not per console.
           </p>
           <div className="mt-3 text-2xl font-bold tabular-nums">
-            {floods?.records === 0
-              ? "No observations"
-              : `${floods?.episode_count ?? "—"} episodes`}
+            {!floodsOpen
+              ? "—"
+              : floods?.records === 0
+                ? "No observations"
+                : `${floods?.episode_count ?? "—"} episodes`}
           </div>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
             {floods?.time_in_flood_percent === null ||
@@ -393,6 +623,11 @@ export default function HistoricalAlarmAnalyticsPage() {
               ? "Flood-time percentage unavailable: monitoring coverage is unknown."
               : `${floods.time_in_flood_percent.toFixed(2)} % of monitored time.`}
           </p>
+          {floodsRes.error ? (
+            <p role="alert" className="text-xs text-amber-300 mt-1">
+              {floodsRes.data ? `Stale flood stats: ${floodsRes.error}` : `Flood stats unavailable: ${floodsRes.error}`}
+            </p>
+          ) : null}
         </AnimatedCard>
       </div>
 
@@ -409,6 +644,11 @@ export default function HistoricalAlarmAnalyticsPage() {
               Show {order === "desc" ? "least" : "most"} frequent
             </button>
           </div>
+          {tagsRes.error ? (
+            <p role="alert" className="text-xs text-amber-300 mb-2">
+              {tagsRes.data ? `Stale tag stats: ${tagsRes.error}` : `Tag stats unavailable: ${tagsRes.error}`}
+            </p>
+          ) : null}
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
@@ -447,13 +687,43 @@ export default function HistoricalAlarmAnalyticsPage() {
         </AnimatedCard>
 
         <AnimatedCard>
-          <h2 className="text-sm font-semibold mb-1">
-            Repetition and recurrence proxies
-          </h2>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <h2 className="text-sm font-semibold">
+              Repetition and recurrence proxies
+            </h2>
+            {!chatteringOpen ? (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setChatteringOpen(true)}
+              >
+                Load repetition
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+                onClick={() => setChatteringTick((n) => n + 1)}
+              >
+                Retry repetition
+              </button>
+            )}
+          </div>
           <p className="text-[11px] text-[var(--text-secondary)] mb-3">
-            {chattering?.rule.case_definition} Neither is confirmed lifecycle
-            chattering; CHB labels have no linked event timestamps.
+            {chattering?.rule.case_definition ||
+              (chatteringOpen
+                ? chatteringRes.pending
+                  ? "Loading repetition proxies…"
+                  : "Case rule unavailable."
+                : "On-demand panel. Click Load repetition to analyze the pinned active revision.")}{" "}
+            Neither is confirmed lifecycle chattering; CHB labels have no linked
+            event timestamps.
           </p>
+          {chatteringRes.error ? (
+            <p role="alert" className="text-xs text-amber-300 mb-2">
+              {chatteringRes.data ? `Stale repetition stats: ${chatteringRes.error}` : `Repetition stats unavailable: ${chatteringRes.error}`}
+            </p>
+          ) : null}
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
@@ -501,7 +771,7 @@ export default function HistoricalAlarmAnalyticsPage() {
                 aria-label="Event sort"
                 className="field ml-2"
                 value={eventSort}
-                onChange={(e) => setEventSort(e.target.value)}
+                onChange={(e) => resetFilter(() => setEventSort(e.target.value))}
               >
                 <option value="occurred_at">Timestamp</option>
                 <option value="tag_name">Tag</option>
@@ -513,14 +783,16 @@ export default function HistoricalAlarmAnalyticsPage() {
             <button
               className="px-2 py-1 rounded border border-[var(--border)]"
               onClick={() =>
-                setEventOrder((value) => (value === "asc" ? "desc" : "asc"))
+                resetFilter(() =>
+                  setEventOrder((value) => (value === "asc" ? "desc" : "asc")),
+                )
               }
             >
               {eventOrder === "asc" ? "Oldest first" : "Newest first"}
             </button>
             <a
               className="px-2 py-1 rounded border border-[var(--border)]"
-              href={scoped(`/api/v1/historical/events/export?${query}`)}
+              href={`/api/v1/historical/events/export?site_id=${encodeURIComponent(siteId)}${query ? "&" + query : ""}`}
               download="historical-events.csv"
             >
               Export CSV
@@ -528,9 +800,19 @@ export default function HistoricalAlarmAnalyticsPage() {
           </div>
         </div>
         {eventError ? (
-          <p role="alert" className="text-xs text-[#F05D70] mt-3">
-            {eventError}
-          </p>
+          <div
+            role="alert"
+            className="text-xs text-[#F05D70] mt-3 flex items-center justify-between gap-2"
+          >
+            <span>{eventError}</span>
+            <button
+              type="button"
+              onClick={() => setEventRetry((n) => n + 1)}
+              className="px-2 py-0.5 rounded border border-[var(--border)] text-[var(--text-primary)]"
+            >
+              Retry
+            </button>
+          </div>
         ) : null}
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-xs text-left">
@@ -591,13 +873,41 @@ export default function HistoricalAlarmAnalyticsPage() {
       </AnimatedCard>
 
       <AnimatedCard>
-        <h2 className="text-sm font-semibold mb-1">
-          Type-transition analysis (Markov)
-        </h2>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <h2 className="text-sm font-semibold">
+            Type-transition analysis (Markov)
+          </h2>
+          {!markovOpen ? (
+            <button
+              type="button"
+              className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+              onClick={() => setMarkovOpen(true)}
+            >
+              Load Markov
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="text-xs px-2 py-1 rounded border border-[var(--border)]"
+              onClick={() => setMarkovTick((n) => n + 1)}
+            >
+              Retry Markov
+            </button>
+          )}
+        </div>
         <p className="text-[11px] text-[var(--text-secondary)] mb-3">
           {markov?.meaning ||
-            "Workbook matrix is descriptive; operational predictions are disabled."}
+            (markovOpen
+              ? markovRes.pending
+                ? "Loading Markov matrix…"
+                : "Workbook matrix is descriptive; operational predictions are disabled."
+              : "On-demand panel pinned to the active revision; operational predictions are disabled.")}
         </p>
+        {markovRes.error ? (
+          <p role="alert" className="text-xs text-amber-300 mb-2">
+            {markovRes.data ? `Stale Markov matrix: ${markovRes.error}` : `Markov matrix unavailable: ${markovRes.error}`}
+          </p>
+        ) : null}
         {markov?.available && markov.types && markov.probabilities ? (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">

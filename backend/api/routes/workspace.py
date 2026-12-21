@@ -328,7 +328,15 @@ def persist_report(actor, hours, uid, claim=None):
                 report["period_end"],
             ),
         )
-        notify(db, site, "HANDOVER", "Handover awaiting review · " + actor["username"])
+        from backend.services.notifications import notification_key
+
+        notify(
+            db,
+            site,
+            "HANDOVER",
+            "Handover awaiting review · " + actor["username"],
+            dedup_key=notification_key(site, "HANDOVER", uid),
+        )
         audit(db, actor, "SAVE_HANDOVER", uid)
     return {"report_id": uid}
 

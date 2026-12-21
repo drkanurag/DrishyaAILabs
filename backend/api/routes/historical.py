@@ -411,9 +411,12 @@ def chattering(
 
 
 @router.get("/markov")
-def markov(actor=Depends(get_current_actor)):
+def markov(
+    revision_id: str | None = Query(None, max_length=64),
+    actor=Depends(get_current_actor),
+):
     with get_conn() as db:
-        return analytics.markov(db, actor["site_id"])
+        return analytics.markov(db, actor["site_id"], revision_id=revision_id)
 
 
 @router.get("/case-study")

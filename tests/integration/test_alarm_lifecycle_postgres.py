@@ -57,12 +57,14 @@ def postgres_database():
     saved = {
         "DATABASE_URL": settings.DATABASE_URL,
         "ENVIRONMENT": settings.ENVIRONMENT,
+        "ALLOW_EPHEMERAL_SECRET": settings.ALLOW_EPHEMERAL_SECRET,
         "SEED": settings.SEED,
         "DEMO_PASSWORD": settings.DEMO_PASSWORD,
     }
     _clear_schema()
     settings.DATABASE_URL = URL
     settings.ENVIRONMENT = "SIMULATION"
+    settings.ALLOW_EPHEMERAL_SECRET = True
     settings.SEED = True
     settings.DEMO_PASSWORD = PASSWORD
     # The lifespan runs Alembic to head and seeds the demo site.
@@ -1071,3 +1073,57 @@ def test_resolve_actor_loads_per_site_engineer_review_for_multi_site_account(
     by_site = {s["site_id"]: s["engineer_review"] for s in actor_a["sites"]}
     assert by_site[SITE] is True
     assert by_site["west-rls"] is False
+
+
+def test_0014_postgres_downgrade_and_schema_parity():
+    from alembic import command
+    from alembic.config import Config
+    from backend.app.config import ROOT_DIR
+    from backend.core.models import Base
+    from backend.services.alarm_lifecycle import canonical_alarm_id
+
+    config = Config()
+    config.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(URL)
+
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        conn.execute(sa.text("SELECT set_config('app.site_id', :s, true)"), {"s": SITE})
+        cid_a = canonical_alarm_id(SITE, None, None, "PG-0014-TAG", "Pressure")
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_tags(canonical_alarm_id, tag_name, site_id, alarm_type, default_priority) "
+                "VALUES (:cid, 'PG-0014-TAG', :s, 'Pressure', 'HIGH') ON CONFLICT DO NOTHING"
+            ),
+            {"cid": cid_a, "s": SITE},
+        )
+        conn.execute(sa.text("SELECT set_config('app.site_id', 'west-rls', true)"))
+        cid_b = canonical_alarm_id("west-rls", None, None, "PG-0014-TAG", "Pressure")
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_tags(canonical_alarm_id, tag_name, site_id, alarm_type, default_priority) "
+                "VALUES (:cid, 'PG-0014-TAG', 'west-rls', 'Pressure', 'HIGH') ON CONFLICT DO NOTHING"
+            ),
+            {"cid": cid_b},
+        )
+
+        # Downgrade to 0013 succeeds with same tag_name across two sites and restores composite PK
+        command.downgrade(config, "0013_alarm_identity_v2")
+        insp_down = sa.inspect(conn)
+        assert set(
+            insp_down.get_pk_constraint("alarm_tags")["constrained_columns"]
+        ) == {
+            "site_id",
+            "tag_name",
+        }
+
+        # Upgrade back to 0014 and verify schema parity with ORM AlarmTag
+        command.upgrade(config, "head")
+        insp_up = sa.inspect(conn)
+        assert insp_up.get_pk_constraint("alarm_tags")["constrained_columns"] == [
+            "canonical_alarm_id"
+        ]
+        cols_up = {c["name"]: c for c in insp_up.get_columns("alarm_tags")}
+        orm_cols = {c.name: c for c in Base.metadata.tables["alarm_tags"].columns}
+        assert set(cols_up.keys()) == set(orm_cols.keys())
+        assert getattr(cols_up["canonical_alarm_id"]["type"], "length", None) == 512

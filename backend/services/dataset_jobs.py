@@ -11,8 +11,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.core.database import Database, get_conn
+from backend.core.database import Database, get_conn, record_audit
+from backend.core.security import ROLE_PERMISSIONS
+from backend.services.filenames import UNAVAILABLE
 from backend.services.sagd_import import import_workbook
+
+
+class _PermanentAuthorizationError(PermissionError):
+    """Raised when the importing user lost active status or site authorization."""
+
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
@@ -28,6 +35,7 @@ def enqueue(
     version: str,
     replace_existing: bool,
     payload: bytes,
+    source_filename: str | None = None,
 ) -> dict[str, Any]:
     if mode not in {"dry_run", "apply"}:
         raise ValueError("Unsupported import job mode.")
@@ -42,11 +50,11 @@ def enqueue(
     db.execute(
         """INSERT INTO dataset_import_jobs
            (job_id, site_id, user_id, mode, version, replace_existing,
-            expected_active_revision, payload, status, attempts, progress,
+            expected_active_revision, payload, source_filename, status, attempts, progress,
             available_at, lease_until, claim, result, last_error, error_history,
             created_at, updated_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,'PENDING',0,0,
-                   :p8,NULL,NULL,NULL,NULL,'[]',:p9,:p9)""",
+           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,'PENDING',0,0,
+                   :p9,NULL,NULL,NULL,NULL,'[]',:p10,:p10)""",
         (
             job_id,
             site_id,
@@ -56,8 +64,9 @@ def enqueue(
             replace_existing,
             active["active_import_id"] if active else None,
             payload,
+            source_filename,
             int(now.timestamp()),
-            now,
+            now.isoformat(),
         ),
     )
     return {
@@ -101,14 +110,79 @@ def job_history(db: Database, site_id: str, limit: int = 20) -> list[dict[str, A
     return items
 
 
+def sweep_expired_final_attempts(db: Database, site_id: str) -> int:
+    """Atomically fail expired RUNNING jobs that have exhausted MAX_ATTEMPTS.
+
+    Safe under concurrent sweeps: each transition is guarded by status='RUNNING',
+    the prior claim token, and lease_until <= now, and records exactly one error
+    row only when the conditional UPDATE wins.
+    """
+    now = datetime.now(timezone.utc)
+    now_ts = int(now.timestamp())
+    pg = db.conn.dialect.name == "postgresql"
+    lock_clause = " FOR UPDATE SKIP LOCKED" if pg else ""
+    safe_message = (
+        "Import job lease expired on its final attempt. Review the source and retry, "
+        "or contact the site administrator."
+    )
+    rows = db.execute(
+        f"""SELECT job_id, attempts, claim, error_history
+            FROM dataset_import_jobs
+            WHERE site_id=:p0 AND status='RUNNING' AND attempts >= :p1
+              AND lease_until IS NOT NULL AND lease_until <= :p2
+            ORDER BY lease_until, job_id{lock_clause}""",
+        (site_id, MAX_ATTEMPTS, now_ts),
+    ).fetchall()
+    swept = 0
+    for row in rows:
+        history = json.loads(row["error_history"] or "[]")
+        history.append({"attempt": int(row["attempts"]), "error_type": "LeaseExpired"})
+        updated = db.execute(
+            """UPDATE dataset_import_jobs
+               SET status='FAILED', progress=0, payload=NULL, claim=NULL,
+                   lease_until=NULL, last_error=:p0, error_history=:p1, updated_at=:p2
+               WHERE site_id=:p3 AND job_id=:p4 AND status='RUNNING'
+                 AND attempts >= :p5 AND claim=:p6 AND lease_until <= :p7""",
+            (
+                safe_message,
+                json.dumps(history),
+                now.isoformat(),
+                site_id,
+                row["job_id"],
+                MAX_ATTEMPTS,
+                row["claim"],
+                now_ts,
+            ),
+        )
+        if updated.rowcount != 1:
+            continue
+        db.execute(
+            """INSERT INTO dataset_import_errors
+               (error_id, site_id, import_id, job_id, source_sheet,
+                source_row_id, error_code, safe_message, created_at)
+               VALUES (:p0,:p1,NULL,:p2,NULL,NULL,:p3,:p4,:p5)""",
+            (
+                str(uuid.uuid4()),
+                site_id,
+                row["job_id"],
+                "WORKBOOK_IMPORT_LEASE_EXPIRED",
+                safe_message,
+                now.isoformat(),
+            ),
+        )
+        swept += 1
+    return swept
+
+
 def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
+    sweep_expired_final_attempts(db, site_id)
     now = int(datetime.now(timezone.utc).timestamp())
     claim = f"{worker_id}:{uuid.uuid4()}"
     pg = db.conn.dialect.name == "postgresql"
     lock_clause = " FOR UPDATE SKIP LOCKED" if pg else ""
     row = db.execute(
         f"""SELECT job_id, user_id, mode, version, replace_existing,
-                   expected_active_revision, payload, attempts
+                   expected_active_revision, payload, source_filename, attempts
             FROM dataset_import_jobs
             WHERE site_id=:p0 AND attempts < :p1 AND
                   ((status='PENDING' AND available_at <= :p2)
@@ -129,7 +203,7 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
         (
             claim,
             now + LEASE_SECONDS,
-            datetime.now(timezone.utc),
+            datetime.now(timezone.utc).isoformat(),
             site_id,
             row["job_id"],
             row["attempts"],
@@ -143,6 +217,28 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
     return result
 
 
+def _authorize_importing_user(
+    db: Database, site_id: str, user_id: str
+) -> dict[str, Any]:
+    row = db.execute(
+        """SELECT u.user_id, u.username, u.is_active, m.role_name
+           FROM users AS u
+           JOIN memberships AS m ON m.user_id = u.user_id
+           WHERE u.user_id = :p0 AND m.site_id = :p1""",
+        (user_id, site_id),
+    ).fetchone()
+    if row is None or not bool(row["is_active"]):
+        raise _PermanentAuthorizationError(
+            "Importing user is no longer active or authorized for this site."
+        )
+    perms = ROLE_PERMISSIONS.get(row["role_name"], set())
+    if "write:all" not in perms:
+        raise _PermanentAuthorizationError(
+            "Importing user no longer holds administrator permission for this site."
+        )
+    return dict(row)
+
+
 def process_next(site_id: str, worker_id: str) -> bool:
     with get_conn(site_id=site_id) as db:
         job = _claim(db, site_id, worker_id)
@@ -154,24 +250,19 @@ def process_next(site_id: str, worker_id: str) -> bool:
         with os.fdopen(fd, "wb") as handle:
             handle.write(job["payload"])
         with get_conn(site_id=site_id) as db:
-            user = db.execute(
-                "SELECT username FROM users WHERE user_id=:p0",
-                (job["user_id"],),
-            ).fetchone()
-            if user is None:
-                raise LookupError("Importing user is no longer available.")
+            user = _authorize_importing_user(db, site_id, job["user_id"])
 
-            def update_progress(percent: int) -> None:
+            def update_progress(percent: int, *, separate: bool = False) -> None:
                 updated_at = datetime.now(timezone.utc)
                 params = (
                     percent,
                     int(updated_at.timestamp()) + LEASE_SECONDS,
-                    updated_at,
+                    updated_at.isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
                 )
-                if db.conn.dialect.name == "postgresql":
+                if separate or db.conn.dialect.name == "postgresql":
                     with get_conn(site_id=site_id) as progress_db:
                         result = progress_db.execute(
                             """UPDATE dataset_import_jobs
@@ -202,18 +293,26 @@ def process_next(site_id: str, worker_id: str) -> bool:
                 expected_active_revision=job["expected_active_revision"],
                 check_active_revision=job["mode"] == "apply",
                 progress_callback=update_progress,
+                parse_progress_callback=lambda percent: update_progress(
+                    percent, separate=True
+                ),
+                source_filename=job.get("source_filename") or UNAVAILABLE,
             )
-        with get_conn(site_id=site_id) as db:
+            # Re-check authorization right before committing revision publication.
+            _authorize_importing_user(db, site_id, job["user_id"])
+            # Commit revision publication and job completion atomically behind
+            # the active claim fence so a crash between them cannot leave an
+            # orphaned published revision with a retryable job.
             result = db.execute(
                 """UPDATE dataset_import_jobs
                    SET status='COMPLETED', progress=100, payload=NULL, claim=NULL,
                        lease_until=NULL, result=:p0, last_error=NULL, updated_at=:p1
-                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4""",
+                   WHERE site_id=:p2 AND job_id=:p3 AND claim=:p4 AND status='RUNNING'""",
                 (
                     json.dumps(
                         summary, ensure_ascii=False, allow_nan=False, default=str
                     ),
-                    datetime.now(timezone.utc),
+                    datetime.now(timezone.utc).isoformat(),
                     site_id,
                     job["job_id"],
                     job["claim"],
@@ -221,6 +320,27 @@ def process_next(site_id: str, worker_id: str) -> bool:
             )
             if result.rowcount != 1:
                 raise RuntimeError("Import job lease was lost before completion.")
+    except _PermanentAuthorizationError as exc:
+        logger.warning(
+            "dataset_import_job_unauthorized",
+            extra={
+                "job_id": job["job_id"],
+                "site_id": site_id,
+                "error_type": type(exc).__name__,
+            },
+        )
+        _fail_job(
+            site_id,
+            job,
+            type(exc).__name__,
+            permanent=True,
+            error_code="WORKBOOK_IMPORT_UNAUTHORIZED",
+            safe_message=(
+                "Import job rejected because the requester is no longer active "
+                "or authorized for this site."
+            ),
+            audit_action="REJECT_SAGD_DATASET_IMPORT_UNAUTHORIZED",
+        )
     except Exception as exc:
         logger.error(
             "dataset_import_job_failed",
@@ -236,13 +356,21 @@ def process_next(site_id: str, worker_id: str) -> bool:
     return True
 
 
-def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
-    safe_message = (
+def _fail_job(
+    site_id: str,
+    job: dict[str, Any],
+    error_type: str,
+    *,
+    permanent: bool = False,
+    error_code: str = "WORKBOOK_IMPORT_FAILED",
+    safe_message: str = (
         "Workbook validation or import failed. Review the source and retry, "
         "or contact the site administrator."
-    )
+    ),
+    audit_action: str | None = None,
+) -> None:
     now = datetime.now(timezone.utc)
-    status = "FAILED" if job["attempts"] >= MAX_ATTEMPTS else "PENDING"
+    status = "FAILED" if (permanent or job["attempts"] >= MAX_ATTEMPTS) else "PENDING"
     with get_conn(site_id=site_id) as db:
         current = db.execute(
             """SELECT error_history FROM dataset_import_jobs
@@ -264,7 +392,7 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                 int(now.timestamp()) + min(60 * job["attempts"], 300),
                 safe_message,
                 json.dumps(history),
-                now,
+                now.isoformat(),
                 site_id,
                 job["job_id"],
                 job["claim"],
@@ -280,8 +408,18 @@ def _fail_job(site_id: str, job: dict[str, Any], error_type: str) -> None:
                     str(uuid.uuid4()),
                     site_id,
                     job["job_id"],
-                    "WORKBOOK_IMPORT_FAILED",
+                    error_code,
                     safe_message,
-                    now,
+                    now.isoformat(),
                 ),
             )
+            if audit_action:
+                record_audit(
+                    db,
+                    "system-worker",
+                    "system",
+                    audit_action,
+                    "dataset",
+                    job["job_id"],
+                    {"site_id": site_id, "error_code": error_code},
+                )

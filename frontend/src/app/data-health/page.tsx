@@ -1,12 +1,13 @@
 "use client";
 
 import { Database, Upload } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
+import { useSession } from "@/components/layout/SessionGate";
+import { useScopedResource } from "@/lib/useScopedResource";
 import {
   api,
   ApiError,
-  role,
   type DatasetImportJob,
   type DatasetStatus,
   type HistoricalDataQuality,
@@ -18,41 +19,91 @@ function formatNumber(value: number | null | undefined) {
 }
 
 export default function DataHealthPage() {
-  const [status, setStatus] = useState<DatasetStatus | null>(null);
-  const [quality, setQuality] = useState<HistoricalDataQuality | null>(null);
-  const [imports, setImports] = useState<Array<Record<string, unknown>>>([]);
-  const [jobs, setJobs] = useState<Array<Record<string, unknown>>>([]);
-  const [error, setError] = useState("");
+  const { siteId, role } = useSession();
+  const [refreshTick, setRefreshTick] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [version, setVersion] = useState("v1");
   const [replace, setReplace] = useState(false);
   const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const pollRef = useRef<AbortController | null>(null);
+
+  const currentKey = JSON.stringify([
+    siteId,
+    file?.name ?? null,
+    file?.size ?? null,
+    file?.lastModified ?? null,
+    version,
+    replace,
+  ]);
+  const activeKeyRef = useRef(currentKey);
+  activeKeyRef.current = currentKey;
+  const previewMatches = Boolean(preview && previewKey === currentKey);
+
+  const loadStatus = useCallback(
+    (signal: AbortSignal): Promise<DatasetStatus> =>
+      api.datasetStatus(siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+  const loadImports = useCallback(
+    (signal: AbortSignal) =>
+      api.datasetImports(20, siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+  const loadQuality = useCallback(
+    (signal: AbortSignal): Promise<HistoricalDataQuality> =>
+      api.historicalDataQuality(siteId, { signal, suppressGlobalError: true }),
+    [siteId],
+  );
+
+  const scopeKey = JSON.stringify([siteId]);
+  const statusRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadStatus,
+    refreshTick,
+  );
+  const importsRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadImports,
+    refreshTick,
+  );
+  const qualityRes = useScopedResource(
+    scopeKey,
+    Boolean(siteId),
+    loadQuality,
+    refreshTick,
+  );
+
+  const status = statusRes.data;
+  const quality = qualityRes.data;
+  const imports = importsRes.data?.items ?? [];
+  const jobs = importsRes.data?.jobs ?? [];
+  const error = statusRes.error || importsRes.error || qualityRes.error || "";
 
   const load = useCallback(() => {
-    setError("");
-    Promise.all([
-      api.datasetStatus(),
-      api.datasetImports(),
-      api.historicalDataQuality(),
-    ])
-      .then(([s, h, q]) => {
-        setStatus(s);
-        setImports(h.items);
-        setJobs(h.jobs);
-        setQuality(q);
-      })
-      .catch((err: ApiError) => setError(err.message || "Status unavailable"));
+    setRefreshTick((n) => n + 1);
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    return () => {
+      pollRef.current?.abort();
+      pollRef.current = null;
+    };
+  }, [siteId]);
 
   const run = async (mode: "dry_run" | "apply") => {
     if (!file) {
       setMessage("Choose an XLSX workbook first.");
       return;
     }
+    const runKey = currentKey;
+    pollRef.current?.abort();
+    const controller = new AbortController();
+    pollRef.current = controller;
     setBusy(mode);
     setMessage("");
     try {
@@ -61,28 +112,76 @@ export default function DataHealthPage() {
         mode,
         version,
         replace,
+        { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       setMessage(`Queued import ${job.job_id}.`);
-      for (let elapsed = 0; elapsed < 300000; elapsed += 1500) {
+      for (const deadline = Date.now() + 300000; Date.now() < deadline; ) {
+        if (controller.signal.aborted) return;
         if (job.status === "COMPLETED" || job.status === "FAILED") break;
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        job = await api.datasetImportJob(job.job_id);
+        const waitMs = Math.min(1500, Math.max(0, deadline - Date.now()));
+        if (waitMs <= 0) break;
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timer);
+            controller.signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, waitMs);
+          controller.signal.addEventListener("abort", finish, { once: true });
+        });
+        const remainingMs = deadline - Date.now();
+        if (controller.signal.aborted || remainingMs <= 0) break;
+        const pollController = new AbortController();
+        const abortPoll = () => pollController.abort();
+        controller.signal.addEventListener("abort", abortPoll, { once: true });
+        const deadlineTimer = setTimeout(abortPoll, remainingMs);
+        try {
+          job = await api.datasetImportJob(job.job_id, siteId, {
+            signal: pollController.signal,
+            suppressGlobalError: true,
+          });
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          if (pollController.signal.aborted) break;
+          if (
+            err instanceof ApiError &&
+            (err.status === 0 || err.status >= 500)
+          ) {
+            setMessage(
+              `Status temporarily unavailable for import ${job.job_id}. Retrying...`,
+            );
+            continue;
+          }
+          throw new ApiError(
+            `Could not check import ${job.job_id}. Check Import jobs before starting another import.`,
+            err instanceof ApiError ? err.status : 0,
+          );
+        } finally {
+          clearTimeout(deadlineTimer);
+          controller.signal.removeEventListener("abort", abortPoll);
+        }
         setMessage(
-          `${job.status === "RUNNING" ? "Processing" : "Waiting"} · ${job.progress ?? 0}%`,
+          `${job.status === "RUNNING" ? "Processing" : "Waiting"} · ${job.progress ?? 0}%. Progress can pause while the workbook is parsed or saved.`,
         );
       }
+      if (controller.signal.aborted) return;
       if (job.status === "FAILED")
         throw new ApiError(job.last_error || "Workbook import failed", 422);
       if (job.status !== "COMPLETED" || !job.result) {
         load();
         setMessage(
-          `Import ${job.job_id} is still running. Its status is saved in Import jobs.`,
+          "Import " +
+            job.job_id +
+            " has no confirmed result yet. Check Import jobs before starting another import.",
         );
         return;
       }
+      if (controller.signal.aborted || activeKeyRef.current !== runKey) return;
       const result = job.result;
       if (mode === "dry_run") {
         setPreview(result);
+        setPreviewKey(runKey);
         setMessage(
           `Validated ${formatNumber(result.imported_rows)} rows, ` +
             `${formatNumber(result.rejected_rows)} rejected, ` +
@@ -90,6 +189,7 @@ export default function DataHealthPage() {
         );
       } else {
         setPreview(result);
+        setPreviewKey(runKey);
         setMessage(
           `Import finished: ${formatNumber(result.stored_rows ?? result.imported_rows)} rows stored.`,
         );
@@ -97,9 +197,17 @@ export default function DataHealthPage() {
       }
       load();
     } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : "Upload failed");
+      if (
+        !controller.signal.aborted &&
+        !(err instanceof DOMException && err.name === "AbortError")
+      ) {
+        setMessage(err instanceof ApiError ? err.message : "Upload failed");
+      }
     } finally {
-      setBusy("");
+      if (pollRef.current === controller) {
+        pollRef.current = null;
+        setBusy("");
+      }
     }
   };
 
@@ -169,7 +277,9 @@ export default function DataHealthPage() {
       </div>
 
       <AnimatedCard>
-        <h2 className="text-sm font-semibold mb-3">Source quality and provenance</h2>
+        <h2 className="text-sm font-semibold mb-3">
+          Source quality and provenance
+        </h2>
         {quality?.available && quality.revision ? (
           <>
             <div className="grid grid-cols-2 gap-3 text-xs md:grid-cols-4">
@@ -180,10 +290,16 @@ export default function DataHealthPage() {
                 ["Imported rows", quality.revision.imported_rows],
                 ["Rejected rows", quality.revision.rejected_rows],
                 ["Repeated rows retained", quality.revision.duplicate_rows],
-                ["Coverage start", quality.revision.coverage_start || "Unknown"],
+                [
+                  "Coverage start",
+                  quality.revision.coverage_start || "Unknown",
+                ],
                 ["Coverage end", quality.revision.coverage_end || "Unknown"],
               ].map(([label, value]) => (
-                <div key={String(label)} className="rounded border border-[var(--border)] p-2">
+                <div
+                  key={String(label)}
+                  className="rounded border border-[var(--border)] p-2"
+                >
                   <div className="text-[var(--text-secondary)]">{label}</div>
                   <div className="mt-1 break-words">{String(value)}</div>
                 </div>
@@ -193,9 +309,15 @@ export default function DataHealthPage() {
               Timezone:{" "}
               {String(quality.revision.source_metadata.timezone || "Unknown")} ·
               Timestamp order:{" "}
-              {String(quality.revision.quality_report.audit?.viz_is_chronological ?? "Not measured")} ·
-              Precision:{" "}
-              {String(quality.revision.quality_report.audit?.viz_timestamp_precision || "Not measured")}
+              {String(
+                quality.revision.quality_report.audit?.viz_is_chronological ??
+                  "Not measured",
+              )}{" "}
+              · Precision:{" "}
+              {String(
+                quality.revision.quality_report.audit
+                  ?.viz_timestamp_precision || "Not measured",
+              )}
             </p>
             <ul className="text-xs text-[var(--text-secondary)] mt-3 space-y-1">
               {(quality.limitations || []).map((limitation) => (
@@ -238,11 +360,15 @@ export default function DataHealthPage() {
                 type="file"
                 accept=".xlsx"
                 className="field mt-1 w-full"
-                onChange={(event) => {
-                  setFile(event.target.files?.[0] || null);
-                  setPreview(null);
-                  setMessage("");
-                }}
+              onChange={(event) => {
+                pollRef.current?.abort();
+                pollRef.current = null;
+                setBusy("");
+                setFile(event.target.files?.[0] || null);
+                setPreview(null);
+                setPreviewKey(null);
+                setMessage("");
+              }}
               />
             </label>
             <label className="text-xs">
@@ -271,18 +397,23 @@ export default function DataHealthPage() {
                 {busy === "dry_run" ? "Validating…" : "Validate"}
               </button>
               <button
-                disabled={busy !== "" || !preview}
+                disabled={busy !== "" || !previewMatches}
                 onClick={() => run("apply")}
                 className="px-3 py-2 rounded-lg text-xs font-semibold bg-[rgba(24,215,203,0.16)] text-[var(--primary)] border border-[rgba(24,215,203,0.35)] disabled:opacity-50"
-                title={preview ? "" : "Validate the workbook first"}
+                title={previewMatches ? "" : "Validate the workbook first"}
               >
                 {busy === "apply" ? "Importing…" : "Import"}
               </button>
             </div>
           </div>
-          {message ? (
-            <p className="text-xs mt-3 text-[var(--text-secondary)]">{message}</p>
-          ) : null}
+          <p
+            role="status"
+            className={
+              message ? "text-xs mt-3 text-[var(--text-secondary)]" : "sr-only"
+            }
+          >
+            {message}
+          </p>
           {preview?.preview ? (
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -299,7 +430,9 @@ export default function DataHealthPage() {
                 <tbody className="divide-y divide-[var(--border)]">
                   {preview.preview.map((row) => (
                     <tr key={row.source_order}>
-                      <td className="py-2 pr-3 tabular-nums">{row.source_order}</td>
+                      <td className="py-2 pr-3 tabular-nums">
+                        {row.source_order}
+                      </td>
                       <td className="py-2 pr-3">{row.occurred_at}</td>
                       <td className="py-2 pr-3 font-medium">{row.tag_name}</td>
                       <td className="py-2 pr-3">{row.severity}</td>
@@ -400,7 +533,9 @@ export default function DataHealthPage() {
             the live dashboard is empty, but the historical data still loads.
           </li>
           <li>
-            <strong className="text-[var(--text-primary)]">Import failed:</strong>{" "}
+            <strong className="text-[var(--text-primary)]">
+              Import failed:
+            </strong>{" "}
             the history table shows FAILED with the reason in the audit log.
           </li>
           <li>

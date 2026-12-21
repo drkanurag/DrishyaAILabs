@@ -37,12 +37,36 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-cov ruff==0.12.0 bandit pip-audit detect-secrets
+          pip install pytest pytest-cov ruff==0.12.0 bandit mypy==1.17.1 pip-audit detect-secrets
+
+      - name: Scan for secrets
+        run: |
           detect-secrets scan --exclude-files "node_modules|[.]git/|[.]ipynb|[.]csv|[.]json|[.]joblib" > /tmp/secrets.json
-          python -c "import json; results=json.load(open('/tmp/secrets.json'))['results']; print(list(results)); assert not results"
+          python - <<'PY'
+          import json
+          results = json.load(open("/tmp/secrets.json"))["results"]
+          summary = {
+              path: [(f["type"], f["line_number"]) for f in findings]
+              for path, findings in results.items()
+          }
+          if summary:
+              print("Secret scan findings (values redacted):", summary)
+              raise SystemExit(1)
+          print("No secrets detected.")
+          PY
+
+      - name: Run Ruff format and lint
+        run: |
           ruff format --check backend database
-          ruff check backend database --select F,E9
+          ruff check backend database src services app tests --select F,E9
+
+      - name: Run mypy on backend core and services
+        run: mypy --explicit-package-bases --ignore-missing-imports backend/core backend/services
+
+      - name: Run Bandit security scan
+        run: |
           bandit -r backend -lll
+          bandit -r src services app -lll
 
       - name: Verify generated OpenAPI schema
         run: |
@@ -200,7 +224,28 @@ jobs:
 
       - name: Run PostgreSQL lifecycle tests
         run: |
-          python -m pytest tests/integration/test_alarm_lifecycle_postgres.py -v
+          python -m pytest tests/integration/test_alarm_lifecycle_postgres.py tests/integration/test_pg_iso_week.py -v
+
+      - name: Confirm the PostgreSQL marker selects tests
+        run: |
+          count=$(python -m pytest tests/integration -m postgres --collect-only -q | grep -c "::")
+          echo "PostgreSQL-marked tests: $count"
+          test "$count" -gt 0
+
+      - name: Run integration suite on PostgreSQL
+        run: |
+          python -m pytest tests/integration -m postgres -v
+
+      - name: Verify production-mode migrations on disposable PostgreSQL
+        env:
+          DRISHYA_ENV: PRODUCTION
+          DRISHYA_SEED_DEMO: "0"
+          DATABASE_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/drishya_test # pragma: allowlist secret
+          MIGRATION_DATABASE_URL: postgresql+psycopg://postgres:test@127.0.0.1:5432/drishya_test # pragma: allowlist secret
+          REDIS_URL: redis://127.0.0.1:6379/0
+          DRISHYA_CORS_ORIGINS: https://ci.example.com
+        run: |
+          AUTH_SECRET="$(openssl rand -hex 32)" python -c "from backend.core.database import init_database; init_database(); print('Production-mode migration OK')"
 
   # ==========================================
   # FRONTEND TESTS AND BUILD

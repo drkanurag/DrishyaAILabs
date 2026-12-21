@@ -14,6 +14,8 @@ class Settings:
         "DATABASE_URL", "sqlite:///" + str(ROOT_DIR / "database" / "drishya_local.db")
     )
     MIGRATION_DATABASE_URL = os.getenv("MIGRATION_DATABASE_URL")
+    AUTH_SECRET_EXPLICIT = bool(os.getenv("AUTH_SECRET"))
+    ALLOW_EPHEMERAL_SECRET = os.getenv("DRISHYA_ALLOW_EPHEMERAL_SECRET") == "1"
     AUTH_SECRET = os.getenv("AUTH_SECRET") or secrets.token_urlsafe(48)
     REDIS_URL = os.getenv("REDIS_URL")
     SEED = os.getenv("DRISHYA_SEED_DEMO") == "1"
@@ -46,6 +48,14 @@ class Settings:
             or not 0 < self.TOKEN_TTL_SECONDS <= 3600
         ):
             raise RuntimeError("Invalid environment or session lifetime")
+        if (
+            self.ENVIRONMENT != "TEST"
+            and not self.ALLOW_EPHEMERAL_SECRET
+            and not (os.getenv("AUTH_SECRET") or self.AUTH_SECRET_EXPLICIT)
+        ):
+            raise RuntimeError(
+                "AUTH_SECRET must be set unless DRISHYA_ENV=TEST or DRISHYA_ALLOW_EPHEMERAL_SECRET=1"
+            )
         if self.SEED and (self.ENVIRONMENT != "SIMULATION" or not self.DEMO_PASSWORD):
             raise RuntimeError("Explicit simulation and demo password required")
         if not self.CORS_ORIGINS or any(

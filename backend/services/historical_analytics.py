@@ -10,6 +10,7 @@ repetition proxy, and floods are plant-wide.
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -118,8 +119,15 @@ def _bucket(expr: str, bucket: str, pg: bool) -> str:
     if bucket == "month":
         return f"to_char({expr}, 'YYYY-MM')" if pg else f"strftime('%Y-%m', {expr})"
     if bucket == "week":
+        if pg:
+            return f"to_char({expr}, 'IYYY-\"W\"IW')"
+        # Compute ISO 8601 week-year and week number in SQLite:
+        # shift date to Thursday of the same ISO week (Monday=0 .. Sunday=6),
+        # then take that Thursday's year and ordinal week.
+        thu = f"date({expr}, '-' || ((CAST(strftime('%w', {expr}) AS INTEGER) + 6) % 7) || ' days', '+3 days')"
         return (
-            f"to_char({expr}, 'IYYY-\"W\"IW')" if pg else f"strftime('%Y-%W', {expr})"
+            f"strftime('%Y', {thu}) || '-W' || "
+            f"printf('%02d', ((CAST(strftime('%j', {thu}) AS INTEGER) - 1) / 7) + 1)"
         )
     if bucket == "day":
         return (
@@ -409,18 +417,17 @@ def floods(
         start=start,
         end=end,
     )
-    episodes = []
+    episodes: list[dict[str, Any]] = []
+    lo = 0
     for episode_start, episode_end in clipped:
         source_episode = next(
             item
             for item in intervals
             if item["started_at"] <= episode_start < item["ended_at"]
         )
-        contributing = [
-            row
-            for row, timestamp in zip(rows, times)
-            if episode_start <= timestamp < episode_end
-        ]
+        lo = bisect_left(times, episode_start, lo=lo)
+        hi = bisect_left(times, episode_end, lo=lo)
+        contributing = rows[lo:hi]
         severity_counts: dict[str, int] = {}
         for row in contributing:
             severity = str(int(row["severity"]))
@@ -440,14 +447,17 @@ def floods(
             }
         )
     in_flood = sum((right - left).total_seconds() for left, right in clipped)
-    distinct_times, repeated_rows = duplicate_sensitivity(
-        zip(times, (row["duplicate_fingerprint"] for row in rows))
-    )
+    selected_pairs = [
+        (timestamp, row["duplicate_fingerprint"])
+        for timestamp, row in zip(times, rows)
+        if start <= timestamp < end
+    ]
+    distinct_times, repeated_rows = duplicate_sensitivity(selected_pairs)
     monthly: dict[str, int] = {}
     for episode in episodes:
         key = episode["started_at"][:7]
         monthly[key] = monthly.get(key, 0) + 1
-    selected_count = sum(start <= timestamp < end for timestamp in times)
+    selected_count = len(selected_pairs)
     return {
         "rule": {
             "window_minutes": window_minutes,
@@ -529,10 +539,10 @@ def chattering(
     ranked = sorted(
         identities,
         key=lambda item: (
-            -item["raw_record_count"],
-            item["tag_name"],
-            item["alarm_group"],
-            item["alarm_type"],
+            -int(str(item["raw_record_count"])),
+            str(item["tag_name"]),
+            str(item["alarm_group"]),
+            str(item["alarm_type"]),
         ),
     )
     active = db.execute(
@@ -588,14 +598,24 @@ def chattering(
     }
 
 
-def markov(db: Database, site_id: str) -> dict[str, Any]:
-    latest = db.execute(
-        """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
-           WHERE site_id=:p0 AND status='COMPLETED'
-             AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
-           ORDER BY created_at DESC LIMIT 1""",
-        (site_id,),
-    ).fetchone()
+def markov(
+    db: Database, site_id: str, revision_id: str | None = None
+) -> dict[str, Any]:
+    if revision_id is not None:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED' AND import_id=:p1
+               LIMIT 1""",
+            (site_id, revision_id),
+        ).fetchone()
+    else:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED'
+                 AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
+               ORDER BY created_at DESC LIMIT 1""",
+            (site_id,),
+        ).fetchone()
     if latest is None:
         return {
             "available": False,

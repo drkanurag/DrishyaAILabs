@@ -18,6 +18,7 @@ def _make_client(tmp_path: Path) -> TestClient:
     settings.DATABASE_URL = f"sqlite:///{tmp_path / 'test_drishya.db'}"
     settings.REDIS_URL = None
     settings.ENVIRONMENT = "SIMULATION"
+    settings.ALLOW_EPHEMERAL_SECRET = True
     settings.SEED = True
     settings.DEMO_PASSWORD = TEST_PASSWORD
     from backend.app.main import app

@@ -1,0 +1,227 @@
+{
+  "provenance": "SIMULATION_ONLY",
+  "disclaimer": "Multi-seed synthetic simulation (NOT industrial validation). Operational promotion stays blocked until prospective plant data meets recall >= 90% and specificity >= 70%.",
+  "n_seeds": 20,
+  "generator": {
+    "n_tags": 24,
+    "hours": 336,
+    "base_seed": 100
+  },
+  "total_simulated_events": 44300,
+  "total_test_events": 8867,
+  "total_test_positives": 618,
+  "test_positive_rate": 0.06969662794631781,
+  "model": "random_forest (class_weight=balanced, max_depth=6, threshold=0.50)",
+  "model_metrics_ci95": {
+    "pr_auc": {
+      "mean": 0.31767272473570307,
+      "ci_low": 0.2733314606315243,
+      "ci_high": 0.35982686962462446,
+      "n": 20
+    },
+    "roc_auc": {
+      "mean": 0.747713285707144,
+      "ci_low": 0.7276028465431553,
+      "ci_high": 0.7644760602554028,
+      "n": 20
+    },
+    "recall": {
+      "mean": 0.5105864758804751,
+      "ci_low": 0.47164402677805756,
+      "ci_high": 0.5461699002675207,
+      "n": 20
+    },
+    "specificity": {
+      "mean": 0.9441393214300302,
+      "ci_low": 0.9394630588026516,
+      "ci_high": 0.9493088048391626,
+      "n": 20
+    }
+  },
+  "baselines_ci95": {
+    "always_positive": {
+      "pr_auc": {
+        "mean": 0.06978094312185232,
+        "ci_low": 0.060472757693541476,
+        "ci_high": 0.07907996051254335,
+        "n": 20
+      },
+      "roc_auc": {
+        "mean": 0.5,
+        "ci_low": 0.5,
+        "ci_high": 0.5,
+        "n": 20
+      },
+      "recall": {
+        "mean": 1.0,
+        "ci_low": 1.0,
+        "ci_high": 1.0,
+        "n": 20
+      }
+    },
+    "majority_class": {
+      "pr_auc": {
+        "mean": 0.06978094312185232,
+        "ci_low": 0.060472757693541476,
+        "ci_high": 0.07907996051254335,
+        "n": 20
+      },
+      "roc_auc": {
+        "mean": 0.5,
+        "ci_low": 0.5,
+        "ci_high": 0.5,
+        "n": 20
+      },
+      "recall": {
+        "mean": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n": 20
+      }
+    },
+    "persistence_rule": {
+      "pr_auc": {
+        "mean": 0.09350642176946204,
+        "ci_low": 0.08194957761223738,
+        "ci_high": 0.1042217627186764,
+        "n": 20
+      },
+      "roc_auc": {
+        "mean": 0.5482414320923965,
+        "ci_low": 0.5376128376343432,
+        "ci_high": 0.5595472719781065,
+        "n": 20
+      },
+      "recall": {
+        "mean": 0.1306498516573754,
+        "ci_low": 0.10777897329675941,
+        "ci_high": 0.15256304414494937,
+        "n": 20
+      }
+    },
+    "tag_frequency_rule": {
+      "pr_auc": {
+        "mean": 0.0698193547286306,
+        "ci_low": 0.05971257049168369,
+        "ci_high": 0.07985197096431992,
+        "n": 20
+      },
+      "roc_auc": {
+        "mean": 0.44742384427228965,
+        "ci_low": 0.4092350867677934,
+        "ci_high": 0.48642635109656973,
+        "n": 20
+      },
+      "recall": {
+        "mean": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "n": 20
+      }
+    }
+  },
+  "equipment_holdout_oof_roc_auc_ci95": {
+    "mean": 0.7226680974136188,
+    "ci_low": 0.6996997784247888,
+    "ci_high": 0.7436992632804703,
+    "n": 20
+  },
+  "persistence_rule_diagnostics": {
+    "total_tp_across_seeds": 83,
+    "total_fp_across_seeds": 279,
+    "note": "Binary persistence_rule yields constant-0 or low-recall scores on sparse bursts; when TP is 0 or few, average_precision_score collapses near class prevalence."
+  },
+  "pooled_threshold_tradeoff": [
+    {
+      "threshold": 0.05,
+      "precision": 0.0696,
+      "recall": 0.9903,
+      "specificity": 0.0075,
+      "f1": 0.13,
+      "tn": 62,
+      "fp": 8187,
+      "fn": 6,
+      "tp": 612
+    },
+    {
+      "threshold": 0.1,
+      "precision": 0.0717,
+      "recall": 0.9612,
+      "specificity": 0.0679,
+      "f1": 0.1335,
+      "tn": 560,
+      "fp": 7689,
+      "fn": 24,
+      "tp": 594
+    },
+    {
+      "threshold": 0.15,
+      "precision": 0.0811,
+      "recall": 0.8948,
+      "specificity": 0.2404,
+      "f1": 0.1487,
+      "tn": 1983,
+      "fp": 6266,
+      "fn": 65,
+      "tp": 553
+    },
+    {
+      "threshold": 0.2,
+      "precision": 0.1042,
+      "recall": 0.7848,
+      "specificity": 0.4945,
+      "f1": 0.184,
+      "tn": 4079,
+      "fp": 4170,
+      "fn": 133,
+      "tp": 485
+    },
+    {
+      "threshold": 0.25,
+      "precision": 0.1507,
+      "recall": 0.6667,
+      "specificity": 0.7185,
+      "f1": 0.2458,
+      "tn": 5927,
+      "fp": 2322,
+      "fn": 206,
+      "tp": 412
+    },
+    {
+      "threshold": 0.3,
+      "precision": 0.2315,
+      "recall": 0.6019,
+      "specificity": 0.8503,
+      "f1": 0.3344,
+      "tn": 7014,
+      "fp": 1235,
+      "fn": 246,
+      "tp": 372
+    },
+    {
+      "threshold": 0.4,
+      "precision": 0.3756,
+      "recall": 0.5518,
+      "specificity": 0.9313,
+      "f1": 0.4469,
+      "tn": 7682,
+      "fp": 567,
+      "fn": 277,
+      "tp": 341
+    },
+    {
+      "threshold": 0.5,
+      "precision": 0.414,
+      "recall": 0.5259,
+      "specificity": 0.9442,
+      "f1": 0.4633,
+      "tn": 7789,
+      "fp": 460,
+      "fn": 293,
+      "tp": 325
+    }
+  ],
+  "lower_ci_gate_passed": true,
+  "lower_ci_gate_reason": "Lower 95% bootstrap CI for PR-AUC strictly exceeds every baseline mean.",
+  "promotion_allowed": false
+}

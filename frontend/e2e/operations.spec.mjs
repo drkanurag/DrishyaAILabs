@@ -6,6 +6,15 @@ test.use({
 });
 test("simulation operations and review", async ({ page }) => {
   const base = "http://127.0.0.1:" + (process.env.DRISHYA_PORT || "3000");
+  const screenDir = process.env.DRISHYA_E2E_SCREEN_DIR || "screens";
+  const layout = async () =>
+    page.evaluate(() => {
+      const root = document.documentElement;
+      return {
+        viewport: root.clientWidth,
+        documentWidth: Math.max(root.scrollWidth, document.body.scrollWidth),
+      };
+    });
   page.on("pageerror", (error) =>
     console.error("Browser rendering error", error.message),
   );
@@ -29,7 +38,7 @@ test("simulation operations and review", async ({ page }) => {
         ).toBeVisible();
     }
     await page.screenshot({
-      path: "screens/" + name + ".png",
+      path: screenDir + "/" + name + ".png",
       animations: "disabled",
       fullPage: true,
     });
@@ -100,7 +109,7 @@ test("simulation operations and review", async ({ page }) => {
   ).toBeVisible();
   for (const [path, ready] of [
     ["historical", "Monthly alarm volume"],
-    ["case-study", "Exhibit 1"],
+    ["case-study", "The business problem"],
     ["data-health", "Historical case data"],
     ["floods", "CONSOLE-EVAP"],
     ["bad-actors", "PI-204A"],

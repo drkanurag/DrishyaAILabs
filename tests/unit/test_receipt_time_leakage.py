@@ -117,3 +117,42 @@ def test_cutoff_after_arrival_includes_event(isolated_db):
 
     # The three arrived events are observable; the still-late one is not.
     assert result["historical_evidence"]["repeat_30m"] == 3
+
+
+def test_batch_matrix_excludes_late_arrivals_at_cutoff():
+    from src.features.chattering_features import build_point_in_time_matrix
+
+    events = pd.DataFrame(
+        [
+            {
+                "occurred_at": "2025-01-01 10:05:00+00:00",
+                "received_at": "2025-01-01 10:20:00+00:00",
+                "tag_name": "T-1",
+                "asset_id": "A-1",
+                "console_id": "C-1",
+                "site_id": SITE,
+                "state": "ACTIVE",
+            },
+            {
+                "occurred_at": "2025-01-01 10:10:00+00:00",
+                "received_at": "2025-01-01 10:10:00+00:00",
+                "tag_name": "T-1",
+                "asset_id": "A-1",
+                "console_id": "C-1",
+                "site_id": SITE,
+                "state": "ACTIVE",
+            },
+            {
+                "occurred_at": "2025-01-01 10:25:00+00:00",
+                "received_at": "2025-01-01 10:25:00+00:00",
+                "tag_name": "T-1",
+                "asset_id": "A-1",
+                "console_id": "C-1",
+                "site_id": SITE,
+                "state": "ACTIVE",
+            },
+        ]
+    )
+    matrix = build_point_in_time_matrix(events)
+    assert matrix.iloc[1]["repeat_30m"] == 0
+    assert matrix.iloc[2]["repeat_30m"] == 2

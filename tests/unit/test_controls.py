@@ -61,9 +61,22 @@ def test_registry_and_environment():
     with pytest.raises(RuntimeError):
         cfg.validate()
     data = get_model_registry()["models"]
+    by_name = {m["model_name"]: m for m in data}
     assert not any(m["operational"] for m in data)
-    assert all(m["artifact_verified"] for m in data[:2])
-    assert data[-1]["deployment_status"] == "RETIRED"
+    for name in ("sagd_chattering_classifier", "chattering_early_warning"):
+        assert by_name[name]["artifact_verified"], name
+    assert by_name["alarm_type_classifier"]["deployment_status"] == "RETIRED"
+    assert by_name["severity_classifier"]["deployment_status"] == "RETIRED"
+
+
+def test_research_models_are_registered_verified_and_non_operational():
+    data = get_model_registry()["models"]
+    research = [m for m in data if m.get("deployment_status") == "RESEARCH_ONLY"]
+    assert {m["model_name"] for m in research} == {
+        f"sagd_research_{name}"
+        for name in ("decision_tree", "logistic_regression", "random_forest", "xgboost")
+    }
+    assert all(m["artifact_verified"] and not m["operational"] for m in research)
 
 
 def test_missing_or_wrong_sequence_schema(monkeypatch, tmp_path):

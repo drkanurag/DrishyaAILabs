@@ -19,11 +19,15 @@ def load_markov_matrix(workbook_path: str | Path) -> dict[str, Any]:
     count_rows.columns = ["Current"] + alarm_types
     probability_rows.columns = ["Current"] + alarm_types
     counts = count_rows.set_index("Current").apply(pd.to_numeric, errors="raise")
+    counts.index = counts.index.astype(str).str.strip()
     probabilities = probability_rows.set_index("Current").apply(pd.to_numeric, errors="raise")
-    if counts.index.tolist() != alarm_types or probabilities.index.tolist() != alarm_types:
-        raise ValueError("Markov matrix rows and columns do not describe the same alarm types.")
-    if not ((probabilities.sum(axis=1) - 1).abs() < 1e-6).all():
-        raise ValueError("Markov transition probabilities are not row stochastic.")
+    probabilities.index = probabilities.index.astype(str).str.strip()
+    alarm_types = [s.strip() for s in alarm_types]
+    counts.columns = alarm_types
+    probabilities.columns = alarm_types
+    from src.sagd_data import validate_markov_matrices
+
+    counts, probabilities = validate_markov_matrices(counts, probabilities, alarm_types)
     return {
         "source": {"workbook": Path(workbook_path).name, "sheet": MARKOV_SHEET},
         "alarm_types": alarm_types,

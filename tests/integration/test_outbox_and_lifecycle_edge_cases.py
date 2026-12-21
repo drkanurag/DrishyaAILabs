@@ -23,6 +23,7 @@ def _setup_db(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "lifecycle_outbox.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
     monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "ALLOW_EPHEMERAL_SECRET", True)
     init_database()
     with get_conn() as db:
         db.execute(
@@ -953,3 +954,448 @@ def test_compute_chattering_tags_separates_alarm_types_and_simulate_what_if_join
     )
     assert sim["unmatched_events"] == 0
     assert sim["events_suppressed"] >= 1
+
+
+def test_p1_002_canonical_alarm_metadata_isolates_reused_tags_and_sites(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+    from backend.services.alarm_lifecycle import canonical_alarm_id
+
+    db_path = tmp_path / "p1_002.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        with get_conn(site_id="sagd-demo-01") as db:
+            for asset, console, atype, sop in (
+                ("P-204", "CONSOLE-EVAP", "Pressure", "SOP-P204-PRESS"),
+                ("B-102", "CONSOLE-UTIL", "Temperature", "SOP-B102-TEMP"),
+            ):
+                cid = canonical_alarm_id(
+                    "sagd-demo-01", asset, console, "SHARED-META", atype
+                )
+                db.execute(
+                    """INSERT INTO alarm_tags
+                       (canonical_alarm_id, tag_name, site_id, asset_id, console_id, alarm_type, default_priority, description, sop_reference)
+                       VALUES (:p0, 'SHARED-META', 'sagd-demo-01', :p1, :p2, :p3, 'HIGH', :p4, :p4)""",
+                    (cid, asset, console, atype, sop),
+                )
+
+        ev1 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "meta-1",
+                "site_id": "sagd-demo-01",
+                "asset_id": "P-204",
+                "console_id": "CONSOLE-EVAP",
+                "tag_name": "SHARED-META",
+                "alarm_type": "Pressure",
+                "state": "ACTIVE",
+                "priority": "HIGH",
+                "occurred_at": "2026-06-01T10:00:00+00:00",
+            },
+        ).json()["event"]["event_id"]
+        ev2 = client.post(
+            "/api/v1/events",
+            json={
+                "source_event_id": "meta-2",
+                "site_id": "sagd-demo-01",
+                "asset_id": "B-102",
+                "console_id": "CONSOLE-UTIL",
+                "tag_name": "SHARED-META",
+                "alarm_type": "Temperature",
+                "state": "ACTIVE",
+                "priority": "HIGH",
+                "occurred_at": "2026-06-01T10:01:00+00:00",
+            },
+        ).json()["event"]["event_id"]
+
+        d1 = client.get(f"/api/v1/alarms/{ev1}").json()
+        d2 = client.get(f"/api/v1/alarms/{ev2}").json()
+        assert d1["tag_metadata"]["sop_reference"] == "SOP-P204-PRESS"
+        assert d2["tag_metadata"]["sop_reference"] == "SOP-B102-TEMP"
+
+
+def test_p1_004_list_alarms_repeat_count_uses_canonical_instances(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+
+    db_path = tmp_path / "p1_004.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        for idx, (asset, console, atype, state, ts) in enumerate(
+            (
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:00:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:01:00+00:00",
+                ),
+                (
+                    "B-102",
+                    "CONSOLE-UTIL",
+                    "Temperature",
+                    "ACTIVE",
+                    "2026-06-02T10:02:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "CLEARED",
+                    "2026-06-02T10:03:00+00:00",
+                ),
+                (
+                    "P-204",
+                    "CONSOLE-EVAP",
+                    "Pressure",
+                    "ACTIVE",
+                    "2026-06-02T10:04:00+00:00",
+                ),
+            )
+        ):
+            r = client.post(
+                "/api/v1/events",
+                json={
+                    "source_event_id": f"rec-{idx}",
+                    "site_id": "sagd-demo-01",
+                    "asset_id": asset,
+                    "console_id": console,
+                    "tag_name": "SHARED-REC",
+                    "alarm_type": atype,
+                    "state": state,
+                    "priority": "HIGH",
+                    "occurred_at": ts,
+                },
+            )
+            assert r.status_code == 200
+
+        items = client.get("/api/v1/alarms?limit=100").json()["items"]
+        rec_items = [x for x in items if x["tag_name"] == "SHARED-REC"]
+        # Ordered newest first: 10:04 (2nd P-204 instance -> repeat_count=1), 10:02 (B-102 -> 0), 10:01 (1st P-204 instance -> 0)
+        by_ts = {x["occurred_at"]: x["repeat_count"] for x in rec_items}
+        assert by_ts["2026-06-02T10:04:00+00:00"] == 1
+        assert by_ts["2026-06-02T10:02:00+00:00"] == 0
+        assert by_ts["2026-06-02T10:01:00+00:00"] == 0
+
+
+def test_p1_005_handover_and_approval_notifications_deduplicate(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from backend.services.ingestion import notify
+    from backend.services.notifications import notification_key
+
+    _setup_db(tmp_path, monkeypatch)
+    with get_conn(site_id="sagd-demo-01") as db:
+        for _ in range(2):
+            notify(
+                db,
+                "sagd-demo-01",
+                "HANDOVER",
+                "Handover awaiting review · admin",
+                dedup_key=notification_key("sagd-demo-01", "HANDOVER", "rep-1"),
+            )
+            notify(
+                db,
+                "sagd-demo-01",
+                "APPROVAL",
+                "Review requested · PI-204A",
+                dedup_key=notification_key("sagd-demo-01", "APPROVAL", "req-1"),
+            )
+        cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE site_id='sagd-demo-01' AND category IN ('HANDOVER','APPROVAL')"
+        ).fetchone()["n"]
+        assert cnt == 2
+
+
+def test_p1_004_repeat_count_distinguishes_null_from_empty_string(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    import uuid
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+    from backend.services.alarm_lifecycle import canonical_alarm_id
+
+    db_path = tmp_path / "p1_004_null_vs_empty.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+
+        now = datetime.now(timezone.utc)
+        e_null_1 = str(uuid.uuid4())
+        e_null_2 = str(uuid.uuid4())
+        e_empty_1 = str(uuid.uuid4())
+        ts_1 = (now + timedelta(minutes=1)).isoformat()
+        ts_2 = (now + timedelta(minutes=2)).isoformat()
+        ts_3 = (now + timedelta(minutes=3)).isoformat()
+        cid_null = canonical_alarm_id(
+            "sagd-demo-01", None, None, "NULL-VS-EMPTY", "Pressure"
+        )
+        cid_empty = canonical_alarm_id(
+            "sagd-demo-01", "", "", "NULL-VS-EMPTY", "Pressure"
+        )
+
+        with get_conn(site_id="sagd-demo-01") as db:
+            for eid, src, asset, console, atype, ts in (
+                (e_null_1, "nve-1", None, None, "Pressure", ts_1),
+                (e_null_2, "nve-2", None, None, "Pressure", ts_3),
+                (e_empty_1, "nve-3", "", "", "Pressure", ts_2),
+            ):
+                db.execute(
+                    """INSERT INTO alarm_events
+                       (event_id, site_id, source_event_id, asset_id, console_id, tag_name, alarm_type, state, priority, message, occurred_at, received_at, provenance, raw_payload)
+                       VALUES (:p0, 'sagd-demo-01', :p1, :p2, :p3, 'NULL-VS-EMPTY', :p4, 'ACTIVE', 'HIGH', 'Msg', :p5, :p5, 'TEST', '{}')""",
+                    (eid, src, asset, console, atype, ts),
+                )
+            for iid, cid, asset, console, atype, eid, act_ts, clr_ts in (
+                (
+                    str(uuid.uuid4()),
+                    cid_null,
+                    None,
+                    None,
+                    "Pressure",
+                    e_null_1,
+                    ts_1,
+                    ts_2,
+                ),
+                (
+                    str(uuid.uuid4()),
+                    cid_null,
+                    None,
+                    None,
+                    "Pressure",
+                    e_null_2,
+                    ts_3,
+                    None,
+                ),
+                (
+                    str(uuid.uuid4()),
+                    cid_empty,
+                    "",
+                    "",
+                    "Pressure",
+                    e_empty_1,
+                    ts_2,
+                    None,
+                ),
+            ):
+                db.execute(
+                    """INSERT INTO alarm_instances
+                       (instance_id, canonical_alarm_id, site_id, asset_id, console_id, tag_name, alarm_type, activation_event_id, activated_at, cleared_at)
+                       VALUES (:p0, :p1, 'sagd-demo-01', :p2, :p3, 'NULL-VS-EMPTY', :p4, :p5, :p6, :p7)""",
+                    (iid, cid, asset, console, atype, eid, act_ts, clr_ts),
+                )
+
+        items = client.get("/api/v1/alarms?limit=100").json()["items"]
+        by_id = {x["alarm_id"]: x["repeat_count"] for x in items}
+        assert by_id[e_null_1] == 0
+        assert by_id[e_empty_1] == 0
+        assert by_id[e_null_2] == 1
+
+
+def test_0014_sqlite_downgrade_schema_parity_and_zero_warnings(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import warnings
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy.exc import SAWarning
+    from backend.app.config import ROOT_DIR, settings
+    from backend.core.database import database_engine
+    from backend.services.alarm_lifecycle import canonical_alarm_id
+
+    fresh_db = tmp_path / "fresh.db"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{fresh_db}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", False)
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always", SAWarning)
+        init_database()
+    assert not [w for w in rec if issubclass(w.category, SAWarning)]
+
+    # Seed two sites with the same tag_name -> downgrade to 0013 must succeed & keep both
+    with get_conn() as db:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for site in ("site-a", "site-b"):
+            db.execute(
+                "INSERT INTO sites(site_id, name, region, timezone, environment, created_at) VALUES (:p0, :p0, 'W', 'UTC', 'SIMULATION', :p1)",
+                (site, now_iso),
+            )
+            cid = canonical_alarm_id(site, None, None, "DUP-TAG", "Pressure")
+            db.execute(
+                "INSERT INTO alarm_tags(canonical_alarm_id, tag_name, site_id, alarm_type, default_priority) VALUES (:p0, 'DUP-TAG', :p1, 'Pressure', 'HIGH')",
+                (cid, site),
+            )
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(ROOT_DIR / "alembic"))
+    engine = database_engine(f"sqlite:///{fresh_db}")
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        with warnings.catch_warnings(record=True) as rec_down:
+            warnings.simplefilter("always", SAWarning)
+            command.downgrade(cfg, "0013_alarm_identity_v2")
+        assert not [w for w in rec_down if issubclass(w.category, SAWarning)]
+        insp = sa.inspect(conn)
+        assert set(insp.get_pk_constraint("alarm_tags")["constrained_columns"]) == {
+            "site_id",
+            "tag_name",
+        }
+        assert (
+            conn.execute(sa.text("SELECT COUNT(*) FROM alarm_tags")).scalar_one() == 2
+        )
+
+        # Upgrade back to 0014 without SAWarnings
+        with warnings.catch_warnings(record=True) as rec_up:
+            warnings.simplefilter("always", SAWarning)
+            command.upgrade(cfg, "head")
+        assert not [w for w in rec_up if issubclass(w.category, SAWarning)]
+        insp2 = sa.inspect(conn)
+        assert insp2.get_pk_constraint("alarm_tags")["constrained_columns"] == [
+            "canonical_alarm_id"
+        ]
+
+        # Same (site_id, tag_name) with two canonical identities refuses downgrade without data loss
+        cid2 = canonical_alarm_id("site-a", None, "C2", "DUP-TAG", "Temperature")
+        conn.execute(
+            sa.text(
+                "INSERT INTO alarm_tags(canonical_alarm_id, tag_name, site_id, console_id, alarm_type, default_priority) VALUES (:cid, 'DUP-TAG', 'site-a', 'C2', 'Temperature', 'HIGH')"
+            ),
+            {"cid": cid2},
+        )
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        try:
+            command.downgrade(cfg, "0013_alarm_identity_v2")
+            raise AssertionError(
+                "Expected RuntimeError on same-(site_id, tag_name) collision"
+            )
+        except RuntimeError:
+            pass
+    with engine.connect() as conn:
+        assert (
+            conn.execute(sa.text("SELECT COUNT(*) FROM alarm_tags")).scalar_one() == 3
+        )
+
+
+def test_notify_dedup_semantics_across_categories_and_incident_transitions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import secrets
+    from fastapi.testclient import TestClient
+    from backend.app.config import settings
+    from backend.app.main import app
+    from backend.services.ingestion import notify
+    from backend.services.notifications import notification_key
+
+    db_path = tmp_path / "notify_semantics.db"
+    pw = secrets.token_urlsafe(16)
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "SIMULATION")
+    monkeypatch.setattr(settings, "SEED", True)
+    monkeypatch.setattr(settings, "DEMO_PASSWORD", pw)
+
+    with TestClient(app) as client:
+        client.get("/api/v1/auth/csrf")
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+        client.post("/api/v1/auth/login", json={"username": "admin", "password": pw})
+        client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
+
+        # Distinct incident transitions create distinct notifications; identical retry deduplicates
+        inc = client.post(
+            "/api/v1/incidents",
+            json={
+                "site_id": "sagd-demo-01",
+                "title": "Pump Trip",
+                "severity": "HIGH",
+                "event_ids": [],
+            },
+        ).json()
+        inc_id = inc["incident_id"]
+        client.patch(
+            f"/api/v1/incidents/{inc_id}",
+            json={"status": "INVESTIGATING", "assigned_to": "engineer"},
+        ).raise_for_status()
+        client.patch(
+            f"/api/v1/incidents/{inc_id}",
+            json={"status": "INVESTIGATING", "assigned_to": "engineer"},
+        ).raise_for_status()
+        client.patch(
+            f"/api/v1/incidents/{inc_id}",
+            json={"status": "OPEN", "assigned_to": "engineer"},
+        ).raise_for_status()
+
+        notifs = client.get("/api/v1/notifications?limit=50").json()["items"]
+        inc_notifs = [
+            n
+            for n in notifs
+            if n["category"] == "INCIDENT" and "Pump Trip" in n["message"]
+        ]
+        assert len(inc_notifs) == 3
+
+    # Different consoles flooding in same minute & different identities chattering in same minute do not collide
+    with get_conn(site_id="sagd-demo-01") as db:
+        notify(
+            db,
+            "sagd-demo-01",
+            "FLOOD",
+            "C1 flood",
+            "HIGH",
+            dedup_key=notification_key("sagd-demo-01", "FLOOD", "C1:2026-06-01T10:00"),
+        )
+        notify(
+            db,
+            "sagd-demo-01",
+            "FLOOD",
+            "C2 flood",
+            "HIGH",
+            dedup_key=notification_key("sagd-demo-01", "FLOOD", "C2:2026-06-01T10:00"),
+        )
+        flood_cnt = db.execute(
+            "SELECT COUNT(*) AS n FROM notifications WHERE site_id='sagd-demo-01' AND category='FLOOD'"
+        ).fetchone()["n"]
+        assert flood_cnt >= 2
