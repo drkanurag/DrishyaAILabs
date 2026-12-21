@@ -18,7 +18,7 @@ def _valid():
 def test_accepts_valid_markov_matrices() -> None:
     counts, probs, states = _valid()
     c_out, p_out = validate_markov_matrices(counts, probs, states)
-    assert c_out.dtypes.iloc[0] == int
+    assert pd.api.types.is_integer_dtype(c_out.dtypes.iloc[0])
     assert float(p_out.sum(axis=1).iloc[0]) == pytest.approx(1.0)
 
 

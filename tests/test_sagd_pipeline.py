@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.model_loader import ROOT as REPO_ROOT, load_verified_joblib
-from src.sagd_chattering import FEATURE_COLUMNS, _make_preprocessor
-from src.sagd_data import load_sagd_workbook, resolve_workbook_path
-from src.sagd_markov import STATES, _build_transition_matrices, _steady_state
+from src.model_loader import ROOT as REPO_ROOT, load_verified_joblib  # noqa: E402
+from src.sagd_chattering import FEATURE_COLUMNS, _make_preprocessor  # noqa: E402
+from src.sagd_data import load_sagd_workbook, resolve_workbook_path  # noqa: E402
+from src.sagd_markov import STATES, _build_transition_matrices, _steady_state  # noqa: E402
 
 
 def _workbook_available() -> bool:

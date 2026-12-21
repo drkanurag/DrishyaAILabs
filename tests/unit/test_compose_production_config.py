@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 from backend.app.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _make_test_secret() -> str:
+    return secrets.token_urlsafe(32)
 
 
 def test_compose_migrate_service_defines_redis_url() -> None:
@@ -18,11 +23,15 @@ def test_compose_migrate_service_defines_redis_url() -> None:
 
 
 def test_production_settings_require_redis_url(monkeypatch) -> None:
-    monkeypatch.setenv("AUTH_SECRET", "x" * 48)
+    secret = _make_test_secret()
+    db_password = _make_test_secret()
+    monkeypatch.setenv("AUTH_SECRET", secret)
     s = Settings()
     s.ENVIRONMENT = "PRODUCTION"
-    s.DATABASE_URL = "postgresql+psycopg://drishya_app:pw@postgres:5432/drishya"
-    s.AUTH_SECRET = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0"
+    s.DATABASE_URL = (
+        f"postgresql+psycopg://drishya_app:{db_password}@postgres:5432/drishya"
+    )
+    s.AUTH_SECRET = secret
     s.AUTH_SECRET_EXPLICIT = True
     s.DEMO_PASSWORD = None
     s.SEED = False

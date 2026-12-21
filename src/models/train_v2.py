@@ -491,7 +491,9 @@ def run_bursty_multiseed_evaluation(
 
 
 def register_experiment(artifact, validation, test):
-    import hashlib, platform, re
+    import hashlib
+    import platform
+    import re
     from importlib.metadata import version
     from datetime import datetime, timezone
 
