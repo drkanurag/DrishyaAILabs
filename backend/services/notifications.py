@@ -356,7 +356,9 @@ def validate_webhook_url(url: str) -> str:
     allowlist_raw = os.getenv("DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST", "")
     allowlist = {h.strip().lower() for h in allowlist_raw.split(",") if h.strip()}
     if allowlist and host not in allowlist:
-        raise ValueError("Webhook host is not in DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST")
+        raise ValueError(
+            "Webhook host is not in DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST"
+        )
     if settings.ENVIRONMENT == "PRODUCTION":
         if parsed.scheme != "https":
             raise ValueError("Production notification webhooks must use HTTPS")

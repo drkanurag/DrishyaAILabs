@@ -14,7 +14,11 @@ from backend.core.database import get_conn, record_audit
 from backend.core.security import get_current_actor, permission
 from backend.services.dataset_jobs import enqueue, job_history, job_status
 from backend.services.filenames import safe_source_name
-from backend.services.sagd_import import activate_revision, dataset_status, import_history
+from backend.services.sagd_import import (
+    activate_revision,
+    dataset_status,
+    import_history,
+)
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
 
@@ -22,6 +26,7 @@ router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
 class ActivateRevisionRequest(BaseModel):
     expected_active_revision: str | None = None
     reason: str = Field(min_length=10, max_length=500)
+
 
 REQUIRED_ARCHIVE_FILES = {
     "[Content_Types].xml",

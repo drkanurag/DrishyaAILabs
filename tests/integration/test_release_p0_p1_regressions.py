@@ -293,8 +293,12 @@ def test_dataset_job_rolls_back_published_revision_on_lost_lease(
     with get_conn(site_id=site_id) as db:
         _seed_site(db, site_id)
         db.execute(
-            "INSERT INTO users (user_id, username, full_name, password_hash, role_name, created_at) VALUES (:p0, :p1, 'Eng', 'x', 'engineer', :p2)",
+            "INSERT INTO users (user_id, username, full_name, password_hash, role_name, created_at) VALUES (:p0, :p1, 'Admin', 'x', 'admin', :p2)",
             (user_id, username, datetime.now(timezone.utc).isoformat()),
+        )
+        db.execute(
+            "INSERT INTO memberships (user_id, site_id, role_name) VALUES (:p0, :p1, 'admin')",
+            (user_id, site_id),
         )
         job = dataset_jobs.enqueue(
             db,

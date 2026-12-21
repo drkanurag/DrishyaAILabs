@@ -218,12 +218,11 @@ def build_point_in_time_matrix(
             row.tag_name,
             row.alarm_type if include_alarm_type else None,
         )
-        keys = [
-            histories[(row.site_id, 0, alarm_id)],
-            histories[(row.site_id, 1, row.asset_id)],
-            histories[(row.site_id, 2, row.console_id)],
-        ]
-        rows.append(features(*keys, ts))
+        h_tag = histories[(row.site_id, 0, alarm_id)]
+        h_asset = histories[(row.site_id, 1, row.asset_id)]
+        h_console = histories[(row.site_id, 2, row.console_id)]
+        keys = [h_tag, h_asset, h_console]
+        rows.append(features(h_tag, h_asset, h_console, ts))
         if has_received:
             recv_val = row.received_at
             recv_ts = None if pd.isna(recv_val) else recv_val.timestamp()

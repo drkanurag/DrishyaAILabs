@@ -76,6 +76,32 @@
         "title": "Account",
         "type": "object"
       },
+      "ActivateRevisionRequest": {
+        "properties": {
+          "expected_active_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Active Revision"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ActivateRevisionRequest",
+        "type": "object"
+      },
       "AlarmEventResponse": {
         "properties": {
           "acknowledged_at": {
@@ -2432,6 +2458,57 @@
           }
         },
         "summary": "Import Job",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/revisions/{revision_id}/activate": {
+      "post": {
+        "description": "Explicit administrator compare-and-swap switch/rollback to a sealed revision.",
+        "operationId": "activate_dataset_revision_api_v1_datasets_revisions__revision_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "revision_id",
+            "required": true,
+            "schema": {
+              "title": "Revision Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateRevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Dataset Revision",
         "tags": [
           "datasets"
         ]

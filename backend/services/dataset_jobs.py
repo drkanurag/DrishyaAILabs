@@ -20,6 +20,7 @@ from backend.services.sagd_import import import_workbook
 class _PermanentAuthorizationError(PermissionError):
     """Raised when the importing user lost active status or site authorization."""
 
+
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
 MAX_ATTEMPTS = 3
@@ -216,7 +217,9 @@ def _claim(db: Database, site_id: str, worker_id: str) -> dict[str, Any] | None:
     return result
 
 
-def _authorize_importing_user(db: Database, site_id: str, user_id: str) -> dict[str, Any]:
+def _authorize_importing_user(
+    db: Database, site_id: str, user_id: str
+) -> dict[str, Any]:
     row = db.execute(
         """SELECT u.user_id, u.username, u.is_active, m.role_name
            FROM users AS u
