@@ -39,6 +39,14 @@ def login(client, role):
     client.headers["X-CSRF-Token"] = client.cookies["drishya_csrf"]
 
 
+def test_twin_snapshot_requires_authentication(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        response = client.get(
+            "/api/v1/assets/twin?site_id=sagd-demo-01&limit=24&offset=0"
+        )
+        assert response.status_code == 401
+
+
 def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
     with _make_client(tmp_path) as client:
         # 1. Health checks
@@ -122,6 +130,17 @@ def test_health_and_rbac_and_e2e_workflow(tmp_path: Path) -> None:
         graph = client.get("/api/v1/assets/graph?site_id=sagd-demo-01")
         assert graph.status_code == 200
         assert len(graph.json()["nodes"]) >= 5
+
+        twin = client.get("/api/v1/assets/twin?site_id=sagd-demo-01&limit=24&offset=0")
+        assert twin.status_code == 200
+        twin_body = twin.json()
+        assert twin_body["site_id"] == "sagd-demo-01"
+        assert twin_body["total"] >= 1
+        assert all(asset["active_count"] >= 0 for asset in twin_body["assets"])
+        assert (
+            client.get("/api/v1/assets/twin?site_id=sagd-demo-01&limit=49").status_code
+            == 422
+        )
 
         inv = client.post(
             "/api/v1/investigations",

@@ -1,7 +1,6 @@
 "use client";
 
-import { useReducedMotion } from "motion/react";
-import { useEffect, useState, useRef } from "react";
+import { motion, useReducedMotion } from "motion/react";
 
 export function AnimatedCounter({
   value,
@@ -11,39 +10,21 @@ export function AnimatedCounter({
   suffix?: string;
 }) {
   const reduceMotion = useReducedMotion();
-  const current = useRef(value);
-  const [display, setDisplay] = useState(value);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      current.current = value;
-      setDisplay(value);
-      return;
-    }
-    const start = current.current;
-    const diff = value - start;
-    if (diff === 0) return;
-    const duration = 350;
-    const startTime = performance.now();
-    let frame = 0;
-
-    const tick = (now: number) => {
-      const elapsed = Math.min((now - startTime) / duration, 1);
-      const eased = 1 - Math.pow(1 - elapsed, 3);
-      current.current = Math.round(start + diff * eased);
-      setDisplay(current.current);
-      if (elapsed < 1) {
-        frame = requestAnimationFrame(tick);
-      }
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [value, reduceMotion]);
+  const known = typeof value === "number" && Number.isFinite(value);
 
   return (
-    <span className="tabular-nums">
-      {display.toLocaleString()}
-      {suffix}
+    <span className="relative inline-flex tabular-nums">
+      <motion.span
+        aria-hidden="true"
+        initial={false}
+        animate={{ opacity: reduceMotion ? 0.6 : 1 }}
+        transition={{ duration: reduceMotion ? 0 : 0.15 }}
+        className="mr-2 inline-block w-0.5 bg-current opacity-60"
+      />
+      <span>
+        {known ? value.toLocaleString() : "Not available"}
+        {known ? suffix : ""}
+      </span>
     </span>
   );
 }

@@ -13,9 +13,12 @@ import {
   type HistoricalDataQuality,
   type ImportResult,
 } from "@/services/api";
+import { ImportJobIndicator } from "@/components/animation/ImportJobIndicator";
 
 function formatNumber(value: number | null | undefined) {
-  return (value ?? 0).toLocaleString();
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString()
+    : "Unavailable";
 }
 
 export default function DataHealthPage() {
@@ -503,7 +506,25 @@ export default function DataHealthPage() {
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-3 text-xs"
             >
               <span className="font-mono">{String(job.job_id)}</span>
-              <span>{String(job.status)}</span>
+              {["QUEUED", "RUNNING", "COMPLETED", "FAILED"].includes(
+                String(job.status),
+              ) ? (
+                <ImportJobIndicator
+                  status={
+                    String(job.status) as
+                      | "QUEUED"
+                      | "RUNNING"
+                      | "COMPLETED"
+                      | "FAILED"
+                  }
+                  progress={
+                    typeof job.progress === "number" ? job.progress : null
+                  }
+                  jobId={String(job.job_id)}
+                />
+              ) : (
+                <span>Import status unavailable</span>
+              )}
               <span>{String(job.mode)}</span>
               <span>{String(job.progress)}%</span>
               {job.last_error ? (

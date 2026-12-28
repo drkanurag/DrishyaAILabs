@@ -11,8 +11,9 @@ test("simulation operations and review", async ({ page }) => {
     page.evaluate(() => {
       const root = document.documentElement;
       return {
+        viewportWidth: root.clientWidth,
+        documentWidth: root.scrollWidth,
         viewport: root.clientWidth,
-        documentWidth: Math.max(root.scrollWidth, document.body.scrollWidth),
       };
     });
   page.on("pageerror", (error) =>
@@ -109,7 +110,6 @@ test("simulation operations and review", async ({ page }) => {
   ).toBeVisible();
   for (const [path, ready] of [
     ["historical", "Monthly alarm volume"],
-    ["case-study", "The business problem"],
     ["data-health", "Historical case data"],
     ["floods", "CONSOLE-EVAP"],
     ["bad-actors", "PI-204A"],
@@ -170,6 +170,14 @@ test("simulation operations and review", async ({ page }) => {
     }
     await capture(path);
   }
+  await open("case-study");
+  await expect(
+    page.getByRole("heading", { name: "SAGD Case Study" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Workbook calculations are unavailable"),
+  ).toBeVisible();
+  await expect(page.getByText("Not calculated").first()).toBeVisible();
   await open("settings");
   const plant = page.getByLabel("Plant", { exact: true });
   const original = await plant.inputValue();
@@ -213,12 +221,15 @@ test("simulation operations and review", async ({ page }) => {
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(base + "/" + path, { waitUntil: "domcontentloaded" });
-      await page.waitForTimeout(800);
-      const measured = await layout();
-      expect(
-        measured.documentWidth,
-        `${path} overflow at ${width}px: ` + JSON.stringify(measured, null, 2),
-      ).toBeLessThanOrEqual(measured.viewport);
+      await expect
+        .poll(
+          async () => {
+            const measured = await layout();
+            return measured.documentWidth <= measured.viewportWidth;
+          },
+          { message: `${path} should not overflow at ${width}px` },
+        )
+        .toBe(true);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });

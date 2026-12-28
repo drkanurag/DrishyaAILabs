@@ -86,13 +86,35 @@ export default function AssetGraphPage() {
   const [search, setSearch] = useState("");
   const [relation, setRelation] = useState("");
   const [typeFilter, setTypeFilter] = useState("ALL");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    api.getPlantGraph(site).then((g) => {
-      setRawNodes(g.nodes);
-      setRawEdges(g.edges);
-    });
-  }, []);
+    const controller = new AbortController();
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setRawNodes([]);
+    setRawEdges([]);
+    api.getPlantGraph(site, { signal: controller.signal, failureScope: "local" })
+      .then((graph) => {
+        if (!active) return;
+        setRawNodes(graph.nodes);
+        setRawEdges(graph.edges);
+      })
+      .catch((failure) => {
+        if (!active || controller.signal.aborted) return;
+        setError(failure instanceof Error ? failure.message : "Asset graph unavailable");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [site, retryTick]);
 
   const { nodes, edges } = useMemo(() => {
     const colX: Record<string, number> = {
@@ -159,6 +181,15 @@ export default function AssetGraphPage() {
 
   return (
     <div className="space-y-4">
+      {loading && <p role="status" className="panel">Loading asset topology…</p>}
+      {error && (
+        <div role="alert" className="panel">
+          {error}
+          <button type="button" className="action ml-3" onClick={() => setRetryTick((value) => value + 1)}>
+            Retry
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold flex items-center gap-2">

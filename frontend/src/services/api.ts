@@ -42,13 +42,20 @@ export function scoped(path: string) {
 }
 export type RequestOptions = RequestInit & {
   suppressGlobalError?: boolean;
+  failureScope?: "local" | "global";
+  timeoutMs?: number;
 };
 
 export async function request<T>(
   path: string,
   init: RequestOptions = {},
 ): Promise<T> {
-  const { suppressGlobalError = false, ...fetchInit } = init;
+  const {
+    suppressGlobalError = false,
+    failureScope = "global",
+    timeoutMs = 15_000,
+    ...fetchInit
+  } = init;
   const headers = new Headers(fetchInit.headers);
   if (fetchInit.body && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
@@ -58,10 +65,14 @@ export async function request<T>(
   }
   const active = site;
   const controller = new AbortController();
+  let timedOut = false;
   const cancel = () => controller.abort();
   if (fetchInit.signal?.aborted) cancel();
   else fetchInit.signal?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(cancel, 15000);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, timeoutMs);
   try {
     const res = await fetch(scoped(path), {
       ...fetchInit,
@@ -83,6 +94,12 @@ export async function request<T>(
     return body as T;
   } catch (e) {
     if (fetchInit.signal?.aborted) throw e;
+    if (controller.signal.aborted && timedOut) {
+      const timeoutError = new ApiError("Request timed out", 504);
+      if (active === site && (failureScope === "global" && !suppressGlobalError))
+        window.dispatchEvent(new CustomEvent("api-failure", { detail: timeoutError }));
+      throw timeoutError;
+    }
     const err =
       e instanceof ApiError
         ? e
@@ -91,7 +108,8 @@ export async function request<T>(
       active === site &&
       !path.includes("/auth/login") &&
       !path.includes("/auth/csrf") &&
-      (!suppressGlobalError || err.status === 401)
+      (err.status === 401 ||
+        (failureScope === "global" && !suppressGlobalError))
     )
       window.dispatchEvent(new CustomEvent("api-failure", { detail: err }));
     throw err;
@@ -613,11 +631,16 @@ export const api = {
     ),
   getModelDrift: (siteId = site) =>
     request<Record<string, unknown>>(`/api/v1/models/drift?site_id=${siteId}`),
-  getPlantGraph: (siteId = site) =>
-    request<{
+  getPlantGraph: (siteId = site, options: RequestOptions = {}) => {
+    const params = new URLSearchParams({ site_id: siteId });
+    return request<{
       nodes: Array<Record<string, unknown>>;
       edges: Array<Record<string, unknown>>;
-    }>(`/api/v1/assets/graph?site_id=${siteId}`),
+    }>(`/api/v1/assets/graph?${params.toString()}`, {
+      ...options,
+      failureScope: options.failureScope ?? "local",
+    });
+  },
   getIncidents: (siteId = site) =>
     request<{ items: import("@/types/plant").IncidentRecord[] }>(
       `/api/v1/incidents?site_id=${siteId}`,
