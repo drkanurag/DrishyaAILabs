@@ -333,7 +333,7 @@ export default function OverviewPage() {
         animate="visible"
         className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
       >
-        <AnimatedCard glow>
+        <AnimatedCard glow interactive staggerItem>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Bell className="w-4 h-4 text-[var(--danger)]" /> Active Alarms
@@ -352,7 +352,7 @@ export default function OverviewPage() {
           </div>
         </AnimatedCard>
 
-        <AnimatedCard>
+        <AnimatedCard interactive staggerItem>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Flame className="w-4 h-4 text-[var(--warning)]" />{" "}
@@ -368,7 +368,7 @@ export default function OverviewPage() {
           </div>
         </AnimatedCard>
 
-        <AnimatedCard>
+        <AnimatedCard interactive staggerItem>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <Activity className="w-4 h-4 text-[var(--primary)]" />{" "}
@@ -384,7 +384,7 @@ export default function OverviewPage() {
           </div>
         </AnimatedCard>
 
-        <AnimatedCard>
+        <AnimatedCard interactive staggerItem>
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="flex items-center gap-1.5">
               <ShieldAlert className="w-4 h-4 text-[var(--secondary)]" />{" "}

@@ -230,8 +230,15 @@ header > div {
   *,
   *::before,
   *::after {
-    animation-duration: 0s !important;
-    transition-duration: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .action:hover:not(:disabled),
+  .action:active:not(:disabled),
+  .card-interactive:hover {
+    transform: none !important;
   }
 }
 @media print {
@@ -354,4 +361,84 @@ option {
 :root[data-theme="light"] .glass-card,
 :root[data-theme="light"] .panel {
   box-shadow: 0 8px 24px rgba(20, 50, 46, 0.08);
+}
+/* Restrained motion & surface polish tokens */
+:root {
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 160ms;
+  --duration-base: 240ms;
+  --border-hover: rgba(85, 222, 212, 0.38);
+  --primary-soft: rgba(85, 222, 212, 0.12);
+}
+:root[data-theme="light"] {
+  --border-hover: rgba(0, 110, 103, 0.38);
+  --primary-soft: rgba(0, 110, 103, 0.1);
+}
+.card-surface {
+  transition:
+    border-color var(--duration-fast) var(--ease-out-expo),
+    background-color var(--duration-fast) var(--ease-out-expo),
+    box-shadow var(--duration-base) var(--ease-out-expo);
+}
+.card-interactive:hover {
+  border-color: var(--border-hover);
+}
+.action {
+  transition:
+    background-color var(--duration-fast) var(--ease-out-expo),
+    transform 140ms var(--ease-out-expo),
+    box-shadow var(--duration-base) var(--ease-out-expo);
+}
+.action:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.action:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.sidebar-nav-link {
+  position: relative;
+  isolation: isolate;
+}
+.sidebar-active-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 0.5rem;
+  background: var(--primary-soft);
+  border: 1px solid color-mix(in srgb, var(--primary) 34%, transparent);
+  z-index: -1;
+}
+.login-layout {
+  width: min(100%, 1040px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+  gap: 40px;
+}
+.login-scene-slot {
+  display: none;
+  width: 100%;
+  min-height: 420px;
+}
+@media (min-width: 1024px) {
+  .login-layout {
+    grid-template-columns: minmax(0, 430px) minmax(0, 1fr);
+    justify-items: stretch;
+  }
+  .login-scene-slot {
+    display: block;
+  }
+}
+@keyframes login-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.login form {
+  animation: login-enter 320ms var(--ease-out-expo) both;
 }

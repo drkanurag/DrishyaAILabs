@@ -11,7 +11,16 @@ import {
   site as legacySite,
   type Profile,
 } from "@/services/api";
+import dynamic from "next/dynamic";
 import { Activity } from "lucide-react";
+
+const PlantTopologyScene = dynamic(
+  () => import("@/components/ui/PlantTopologyScene"),
+  {
+    ssr: false,
+    loading: () => <div aria-hidden="true" />,
+  },
+);
 
 export type SessionContextValue = {
   user: Profile | null;
@@ -115,6 +124,7 @@ export function SessionGate({
   }
   return (
     <main className="login">
+      <div className="login-layout">
       <form
         className="panel"
         onSubmit={async (e) => {
@@ -175,6 +185,10 @@ export function SessionGate({
         </button>
         <p>For access or a password reset, contact your site administrator.</p>
       </form>
+      <div className="login-scene-slot">
+        <PlantTopologyScene />
+      </div>
+      </div>
     </main>
   );
 }

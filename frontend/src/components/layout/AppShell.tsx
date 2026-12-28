@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import {
   Activity,
   AlertTriangle,
@@ -42,6 +42,7 @@ import {
   hours,
   type Profile,
 } from "@/services/api";
+import { MOTION_EASE } from "@/animations/variants";
 import { SessionGate } from "./SessionGate";
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
@@ -88,13 +89,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     } catch {}
   };
   return (
-    <SessionGate>
-      {(user, change) => (
-        <Shell user={user} change={change} theme={theme} changeTheme={changeTheme}>
-          {children}
-        </Shell>
-      )}
-    </SessionGate>
+    <MotionConfig reducedMotion="user">
+      <SessionGate>
+        {(user, change) => (
+          <Shell user={user} change={change} theme={theme} changeTheme={changeTheme}>
+            {children}
+          </Shell>
+        )}
+      </SessionGate>
+    </MotionConfig>
   );
 }
 function Shell({
@@ -261,12 +264,25 @@ function Shell({
                 href={item.href}
                 title={item.label}
                 aria-label={item.label}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                aria-current={active ? "page" : undefined}
+                className={`sidebar-nav-link flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                   active
-                    ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] border border-[rgba(24,215,203,0.3)] font-medium"
+                    ? "text-[var(--primary)] font-medium"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-elevated)]/60"
                 }`}
               >
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    aria-hidden="true"
+                    className="sidebar-active-pill"
+                    transition={
+                      reduceMotion
+                        ? { duration: 0 }
+                        : { type: "spring", stiffness: 420, damping: 36 }
+                    }
+                  />
+                )}
                 <Icon className="w-4 h-4 shrink-0" />
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </Link>
@@ -320,10 +336,11 @@ function Shell({
                       href={item.href}
                       title={item.label}
                       aria-label={item.label}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm ${
                         active
-                          ? "bg-[rgba(24,215,203,0.12)] text-[var(--primary)] font-medium"
+                          ? "bg-[var(--primary-soft)] text-[var(--primary)] font-medium"
                           : "text-[var(--text-secondary)]"
                       }`}
                     >
@@ -447,8 +464,13 @@ function Shell({
           ) : (
             <motion.div
               key={pathname + retry}
-              initial={reduceMotion ? false : { opacity: 0, y: 5 }}
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
+              transition={
+                reduceMotion
+                  ? { duration: 0 }
+                  : { duration: 0.2, ease: MOTION_EASE }
+              }
             >
               {children}
             </motion.div>
