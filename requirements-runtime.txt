@@ -9,6 +9,6 @@ SQLAlchemy==2.0.43
 alembic==1.20.1
 psycopg[binary]==3.3.10
 argon2-cffi==21.3.0
-PyJWT==2.10.1
+PyJWT==2.15.1
 redis==7.1.0
 openpyxl==3.1.5

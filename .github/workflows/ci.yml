@@ -277,7 +277,6 @@ jobs:
           npm run api:types
           git diff --exit-code -- openapi.json src/types/generated-api.ts
 
-      - run: npm audit --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - name: Run frontend tests
@@ -285,6 +284,12 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+
+      - name: Audit runtime frontend dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Audit all frontend dependencies
+        run: npm audit --audit-level=high
 
   deployment:
     runs-on: ubuntu-latest

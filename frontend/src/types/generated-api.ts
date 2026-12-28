@@ -1688,6 +1688,14 @@ export interface components {
         };
         /** RationalizationCreate */
         RationalizationCreate: {
+            /** Alarm Type */
+            alarm_type?: string | null;
+            /** Asset Id */
+            asset_id?: string | null;
+            /** Canonical Alarm Id */
+            canonical_alarm_id?: string | null;
+            /** Console Id */
+            console_id?: string | null;
             /** Current Priority */
             current_priority: string;
             /** Impact Analysis */
@@ -2428,7 +2436,9 @@ export interface operations {
                 replace?: boolean;
                 filename?: string | null;
             };
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -3042,7 +3052,9 @@ export interface operations {
     };
     data_quality_api_v1_historical_data_quality_get: {
         parameters: {
-            query?: never;
+            query?: {
+                revision_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3056,6 +3068,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

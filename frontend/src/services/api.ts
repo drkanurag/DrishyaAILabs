@@ -16,6 +16,13 @@ export class ApiError extends Error {
     super(message);
   }
 }
+let contextGeneration = 0;
+export function getContextGeneration() {
+  return contextGeneration;
+}
+export function invalidateContext() {
+  contextGeneration += 1;
+}
 export let site = "";
 export let profile: Profile;
 export let hours = 24;
@@ -23,12 +30,23 @@ export let role = "";
 export let username = "";
 export let environment = "";
 export function activate(user: Profile, range = hours) {
+  if (site !== user.site_id || profile?.user_id !== user.user_id) {
+    invalidateContext();
+  }
   profile = user;
   site = user.site_id;
   role = user.role;
   username = user.username;
   hours = range;
   environment = user.sites.find((s) => s.site_id === site)?.environment || "";
+}
+export function deactivate() {
+  invalidateContext();
+  profile = undefined as unknown as Profile;
+  site = "";
+  role = "";
+  username = "";
+  environment = "";
 }
 export function scoped(path: string) {
   const url = new URL(path, location.origin);
@@ -64,6 +82,9 @@ export async function request<T>(
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
   }
   const active = site;
+  const requestGeneration = getContextGeneration();
+  const stillCurrent = () =>
+    requestGeneration === getContextGeneration() && active === site;
   const controller = new AbortController();
   let timedOut = false;
   const cancel = () => controller.abort();
@@ -96,8 +117,14 @@ export async function request<T>(
     if (fetchInit.signal?.aborted) throw e;
     if (controller.signal.aborted && timedOut) {
       const timeoutError = new ApiError("Request timed out", 504);
-      if (active === site && (failureScope === "global" && !suppressGlobalError))
-        window.dispatchEvent(new CustomEvent("api-failure", { detail: timeoutError }));
+      if (
+        stillCurrent() &&
+        failureScope === "global" &&
+        !suppressGlobalError
+      )
+        window.dispatchEvent(
+          new CustomEvent("api-failure", { detail: timeoutError }),
+        );
       throw timeoutError;
     }
     const err =
@@ -105,7 +132,7 @@ export async function request<T>(
         ? e
         : new ApiError("Server unavailable or request timed out", 0);
     if (
-      active === site &&
+      stillCurrent() &&
       !path.includes("/auth/login") &&
       !path.includes("/auth/csrf") &&
       (err.status === 401 ||
@@ -295,7 +322,9 @@ export type HistoricalMarkov = {
   types?: string[];
   counts?: Record<string, Record<string, number>>;
   probabilities?: Record<string, Record<string, number>>;
-  most_likely_next?: Record<string, string>;
+  most_likely_next?: Record<string, string | null>;
+  row_transition_counts?: Record<string, number>;
+  ties?: Record<string, string[]>;
   chronological_training_counts?: Record<string, Record<string, number>>;
   chronological_training_probabilities?: Record<string, Record<string, number>>;
   chronological_evaluation?: {
@@ -393,6 +422,8 @@ export type HistoricalDataQuality = {
       [key: string]: unknown;
     };
   };
+  active_revision?: HistoricalDataQuality["revision"] | null;
+  latest_import?: HistoricalDataQuality["revision"] | null;
   limitations?: string[];
   import_errors?: {
     error_id: string;
@@ -501,11 +532,18 @@ export const api = {
     mode: "dry_run" | "apply",
     version: string,
     replace = false,
-    options: { signal?: AbortSignal; timeoutMs?: number } = {},
+    options: {
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      idempotencyKey?: string;
+    } = {},
   ): Promise<DatasetImportJob> => {
     const headers = new Headers({ "Content-Type": "application/octet-stream" });
     const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
+    if (options.idempotencyKey) {
+      headers.set("Idempotency-Key", options.idempotencyKey);
+    }
     const qs = new URLSearchParams({
       mode,
       version,
@@ -689,12 +727,20 @@ export const api = {
     ),
   proposeRationalization: (payload: {
     tag_name: string;
+    canonical_alarm_id?: string;
+    asset_id?: string;
+    console_id?: string;
+    alarm_type?: string;
     current_priority: string;
     proposed_priority: string;
     justification: string;
     impact_analysis?: string;
   }) =>
-    request<{ request_id: string }>("/api/v1/rationalization", {
+    request<{
+      request_id: string;
+      canonical_alarm_id?: string | null;
+      identity_status?: string;
+    }>("/api/v1/rationalization", {
       method: "POST",
       body: JSON.stringify({ site_id: site, ...payload }),
     }),

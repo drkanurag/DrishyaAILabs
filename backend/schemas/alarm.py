@@ -86,6 +86,10 @@ class ChatteringPredictionRequest(BaseModel):
 class RationalizationCreate(BaseModel):
     site_id: str
     tag_name: str = Field(..., min_length=1, max_length=128)
+    canonical_alarm_id: str | None = Field(default=None, max_length=128)
+    asset_id: str | None = Field(default=None, max_length=64)
+    console_id: str | None = Field(default=None, max_length=64)
+    alarm_type: str | None = Field(default=None, max_length=64)
     current_priority: str = Field(..., min_length=1, max_length=32)
     proposed_priority: str = Field(..., min_length=1, max_length=32)
     justification: str = Field(..., min_length=5, max_length=2000)

@@ -1,41 +1,42 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useSession } from "@/components/layout/SessionGate";
+import { useScopedResource } from "@/lib/useScopedResource";
 import { request } from "@/services/api";
 
 export function useData<T>(path: string) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const { siteId, user } = useSession();
   const [version, setVersion] = useState(0);
-  const refresh = () => setVersion((n) => n + 1);
+  const refresh = useCallback(() => setVersion((n) => n + 1), []);
+  const scopeKey = JSON.stringify([user?.user_id ?? null, siteId || "", path]);
 
-  useEffect(() => {
-    let valid = true;
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    request<T>("/api/v1/" + path, { signal: controller.signal })
-      .then((r) => {
-        if (valid) {
-          setData(r);
-          setError(null);
-        }
-      })
-      .catch((err) => {
-        if (!valid) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Request failed");
-      })
-      .finally(() => {
-        if (valid) setLoading(false);
+  const loader = useCallback(
+    (signal: AbortSignal) => {
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "http://localhost";
+      const url = new URL("/api/v1/" + path, origin);
+      if (siteId && !url.searchParams.has("site_id")) {
+        url.searchParams.set("site_id", siteId);
+      }
+      return request<T>(url.pathname + url.search, {
+        signal,
+        suppressGlobalError: true,
       });
-    return () => {
-      valid = false;
-      controller.abort();
-    };
-  }, [path, version]);
+    },
+    [path, siteId],
+  );
 
-  return { data, loading, error, refresh };
+  const result = useScopedResource(scopeKey, true, loader, version);
+
+  return {
+    data: result.data ?? undefined,
+    loading: result.pending,
+    refreshing: result.refreshing,
+    stale: result.stale,
+    refreshedAt: result.refreshedAt,
+    error: result.error,
+    refresh,
+  };
 }
 
 export function ErrorBanner({

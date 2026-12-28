@@ -46,8 +46,9 @@ function subtractDaysFromNaive(value: string, days: number) {
 }
 
 const TOOLTIP = {
-  backgroundColor: "#0D1B28",
-  borderColor: "rgba(150,190,210,0.2)",
+  backgroundColor: "var(--surface)",
+  borderColor: "var(--border)",
+  color: "var(--text-primary)",
   fontSize: 12,
 };
 
@@ -63,7 +64,12 @@ export default function HistoricalAlarmAnalyticsPage() {
   const [alarmType, setAlarmType] = useState("");
   const [severity, setSeverity] = useState("");
   const [tag, setTag] = useState("");
+  const [debouncedTag, setDebouncedTag] = useState("");
   const [order, setOrder] = useState<"desc" | "asc">("desc");
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedTag(tag.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [tag]);
   const [eventOffset, setEventOffset] = useState(0);
   const [eventSort, setEventSort] = useState("occurred_at");
   const [eventOrder, setEventOrder] = useState<"asc" | "desc">("asc");
@@ -191,7 +197,7 @@ export default function HistoricalAlarmAnalyticsPage() {
     if (alarmGroup) params.set("alarm_group", alarmGroup);
     if (alarmType) params.set("alarm_type", alarmType);
     if (severity) params.set("severity", severity);
-    if (tag.trim()) params.set("tag", tag.trim());
+    if (debouncedTag) params.set("tag", debouncedTag);
     return params.toString();
   }, [
     revisionId,
@@ -201,8 +207,15 @@ export default function HistoricalAlarmAnalyticsPage() {
     alarmGroup,
     alarmType,
     severity,
-    tag,
+    debouncedTag,
   ]);
+  const plantWideQuery = useMemo(() => {
+    const params = new URLSearchParams(query);
+    ["tag", "alarm_group", "alarm_type", "severity", "plant_area", "shift"].forEach(
+      (key) => params.delete(key),
+    );
+    return params.toString();
+  }, [query]);
 
   const baseKey = JSON.stringify([siteId, revisionId, query]);
   const loadOverview = useCallback(
@@ -239,19 +252,19 @@ export default function HistoricalAlarmAnalyticsPage() {
   );
   const loadFloods = useCallback(
     (signal: AbortSignal): Promise<HistoricalFloods> =>
-      api.historicalFloods(query, siteId, {
+      api.historicalFloods(plantWideQuery, siteId, {
         signal,
         suppressGlobalError: true,
       }),
-    [query, siteId],
+    [plantWideQuery, siteId],
   );
   const loadChattering = useCallback(
     (signal: AbortSignal): Promise<HistoricalChattering> =>
-      api.historicalChattering(query, siteId, {
+      api.historicalChattering(plantWideQuery, siteId, {
         signal,
         suppressGlobalError: true,
       }),
-    [query, siteId],
+    [plantWideQuery, siteId],
   );
   const loadMarkov = useCallback(
     (signal: AbortSignal): Promise<HistoricalMarkov> =>
@@ -271,12 +284,13 @@ export default function HistoricalAlarmAnalyticsPage() {
     [query, eventOffset, eventSort, eventOrder, siteId],
   );
 
+  const plantWideKey = JSON.stringify([siteId, revisionId, plantWideQuery]);
   const overviewRes = useScopedResource(baseKey, revisionReady, loadOverview, overviewTick);
   const timelineRes = useScopedResource(baseKey, revisionReady, loadTimeline, timelineTick);
   const hoursRes = useScopedResource(baseKey, revisionReady, loadHours, hoursTick);
   const tagsRes = useScopedResource(JSON.stringify([baseKey, order]), revisionReady, loadTags, tagsTick);
-  const floodsRes = useScopedResource(baseKey, revisionReady && floodsOpen, loadFloods, floodsTick);
-  const chatteringRes = useScopedResource(baseKey, revisionReady && chatteringOpen, loadChattering, chatteringTick);
+  const floodsRes = useScopedResource(plantWideKey, revisionReady && floodsOpen, loadFloods, floodsTick);
+  const chatteringRes = useScopedResource(plantWideKey, revisionReady && chatteringOpen, loadChattering, chatteringTick);
   const markovRes = useScopedResource(
     JSON.stringify([siteId, revisionId]),
     Boolean(siteId) && Boolean(revisionId) && markovOpen,
@@ -364,7 +378,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               </button>
             </div>
           ) : hasNewerImport ? (
-            <p className="text-[11px] text-amber-300 mt-1">
+            <p className="text-[11px] text-[var(--warning)] mt-1">
               A newer import ({latestImportId}) exists than the pinned active
               revision ({revisionId}).{" "}
               <button
@@ -377,7 +391,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             </p>
           ) : null}
           {statusRes.error && revisionId ? (
-            <p role="alert" className="text-[11px] text-amber-300 mt-1">
+            <p role="alert" className="text-[11px] text-[var(--warning)] mt-1">
               Revision metadata check failed ({statusRes.error}). Keeping pinned
               revision {revisionId}.
             </p>
@@ -450,7 +464,7 @@ export default function HistoricalAlarmAnalyticsPage() {
 
       {error ? (
         <div role="alert" className="panel p-4 text-sm">
-          <p className="text-[#F05D70]">{error}</p>
+          <p className="text-[var(--danger)]">{error}</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
             Import the authorized workbook in Data Health, or check that the
             backend is reachable.
@@ -608,7 +622,9 @@ export default function HistoricalAlarmAnalyticsPage() {
                   ? "Loading flood episodes…"
                   : "Flood rule unavailable."
                 : "On-demand panel. Click Load floods to scan the pinned active revision.")}{" "}
-            The source has no console ids, so this view is not per console.
+            Plant-wide observations; tag, group, type, and severity filters do
+            not apply. The source has no console ids, so this view is not per
+            console.
           </p>
           <div className="mt-3 text-2xl font-bold tabular-nums">
             {!floodsOpen
@@ -624,7 +640,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               : `${floods.time_in_flood_percent.toFixed(2)} % of monitored time.`}
           </p>
           {floodsRes.error ? (
-            <p role="alert" className="text-xs text-amber-300 mt-1">
+            <p role="alert" className="text-xs text-[var(--warning)] mt-1">
               {floodsRes.data ? `Stale flood stats: ${floodsRes.error}` : `Flood stats unavailable: ${floodsRes.error}`}
             </p>
           ) : null}
@@ -645,7 +661,7 @@ export default function HistoricalAlarmAnalyticsPage() {
             </button>
           </div>
           {tagsRes.error ? (
-            <p role="alert" className="text-xs text-amber-300 mb-2">
+            <p role="alert" className="text-xs text-[var(--warning)] mb-2">
               {tagsRes.data ? `Stale tag stats: ${tagsRes.error}` : `Tag stats unavailable: ${tagsRes.error}`}
             </p>
           ) : null}
@@ -716,11 +732,12 @@ export default function HistoricalAlarmAnalyticsPage() {
                   ? "Loading repetition proxies…"
                   : "Case rule unavailable."
                 : "On-demand panel. Click Load repetition to analyze the pinned active revision.")}{" "}
-            Neither is confirmed lifecycle chattering; CHB labels have no linked
-            event timestamps.
+            Plant-wide observations; tag, group, type, and severity filters do
+            not apply. Neither is confirmed lifecycle chattering; CHB labels
+            have no linked event timestamps.
           </p>
           {chatteringRes.error ? (
-            <p role="alert" className="text-xs text-amber-300 mb-2">
+            <p role="alert" className="text-xs text-[var(--warning)] mb-2">
               {chatteringRes.data ? `Stale repetition stats: ${chatteringRes.error}` : `Repetition stats unavailable: ${chatteringRes.error}`}
             </p>
           ) : null}
@@ -802,7 +819,7 @@ export default function HistoricalAlarmAnalyticsPage() {
         {eventError ? (
           <div
             role="alert"
-            className="text-xs text-[#F05D70] mt-3 flex items-center justify-between gap-2"
+            className="text-xs text-[var(--danger)] mt-3 flex items-center justify-between gap-2"
           >
             <span>{eventError}</span>
             <button
@@ -904,7 +921,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               : "On-demand panel pinned to the active revision; operational predictions are disabled.")}
         </p>
         {markovRes.error ? (
-          <p role="alert" className="text-xs text-amber-300 mb-2">
+          <p role="alert" className="text-xs text-[var(--warning)] mb-2">
             {markovRes.data ? `Stale Markov matrix: ${markovRes.error}` : `Markov matrix unavailable: ${markovRes.error}`}
           </p>
         ) : null}
@@ -923,9 +940,23 @@ export default function HistoricalAlarmAnalyticsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {markov.types.map((current) => (
+                {markov.types.map((current) => {
+                  const rowTotal =
+                    markov.row_transition_counts?.[current] ??
+                    Object.values(markov.counts?.[current] ?? {}).reduce(
+                      (sum, n) => sum + n,
+                      0,
+                    );
+                  const best = markov.most_likely_next?.[current];
+                  const tied = markov.ties?.[current];
+                  return (
                   <tr key={current}>
-                    <td className="py-2 pr-3 font-medium">{current}</td>
+                    <td className="py-2 pr-3 font-medium">
+                      {current}
+                      <span className="ml-1.5 text-[10px] text-[var(--text-secondary)] tabular-nums">
+                        (n={rowTotal})
+                      </span>
+                    </td>
                     {markov.types!.map((next) => {
                       const probability = markov.probabilities![current][next];
                       const count = markov.counts?.[current]?.[next] ?? 0;
@@ -938,15 +969,26 @@ export default function HistoricalAlarmAnalyticsPage() {
                           }}
                           title={`${count} transitions`}
                         >
-                          {(probability * 100).toFixed(1)} %
+                          {rowTotal === 0
+                            ? "—"
+                            : `${(probability * 100).toFixed(1)} %`}
                         </td>
                       );
                     })}
                     <td className="py-2 text-right text-[var(--primary)]">
-                      {markov.most_likely_next?.[current]}
+                      {rowTotal === 0 || best == null ? (
+                        <span className="text-[var(--text-secondary)]">
+                          Insufficient evidence
+                        </span>
+                      ) : tied && tied.length > 1 ? (
+                        <span>Tie: {tied.join(", ")}</span>
+                      ) : (
+                        best
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -981,7 +1023,7 @@ export default function HistoricalAlarmAnalyticsPage() {
               {" · "}holdout transitions:{" "}
               {markov.chronological_evaluation?.holdout_transitions ?? "—"}
             </p>
-            <p className="text-[11px] text-[#FFB547] mt-1">
+            <p className="text-[11px] text-[var(--warning)] mt-1">
               No operational next-alarm prediction is enabled.
             </p>
           </div>

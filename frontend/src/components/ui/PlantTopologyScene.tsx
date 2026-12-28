@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducedMotion } from "motion/react";
-import { useEffect, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import styles from "./PlantTopologyScene.module.css";
 
 const LAYERS = [
@@ -14,7 +14,7 @@ const LAYERS = [
 export default function PlantTopologyScene() {
   const reduceMotion = useReducedMotion();
   const [settled, setSettled] = useState(false);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const stackRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (reduceMotion) {
@@ -26,15 +26,18 @@ export default function PlantTopologyScene() {
   }, [reduceMotion]);
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (reduceMotion || e.pointerType !== "mouse") return;
+    if (reduceMotion || e.pointerType !== "mouse" || !stackRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({ x: nx * 6, y: -ny * 5 });
+    stackRef.current.style.setProperty("--tilt-x", `${(nx * 6).toFixed(2)}deg`);
+    stackRef.current.style.setProperty("--tilt-y", `${(-ny * 5).toFixed(2)}deg`);
   };
 
   const resetTilt = () => {
-    if (tilt.x !== 0 || tilt.y !== 0) setTilt({ x: 0, y: 0 });
+    if (!stackRef.current) return;
+    stackRef.current.style.setProperty("--tilt-x", "0deg");
+    stackRef.current.style.setProperty("--tilt-y", "0deg");
   };
 
   return (
@@ -58,15 +61,8 @@ export default function PlantTopologyScene() {
       <div className={styles.viewport}>
         <div className={styles.backdrop} />
         <div
+          ref={stackRef}
           className={`${styles.stack} ${!settled && !reduceMotion ? styles.entering : ""}`}
-          style={
-            reduceMotion
-              ? undefined
-              : ({
-                  "--tilt-x": `${tilt.x.toFixed(2)}deg`,
-                  "--tilt-y": `${tilt.y.toFixed(2)}deg`,
-                } as React.CSSProperties)
-          }
         >
           {LAYERS.map((layer, index) => (
             <div

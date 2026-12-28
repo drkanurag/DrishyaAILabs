@@ -6,7 +6,9 @@ statsmodels==0.14.5
 xgboost==3.4.1
 matplotlib==3.10.6
 seaborn==0.13.2
-streamlit==1.51.0
+streamlit==1.69.0
+pillow==13.0.0
+pyarrow==23.0.1
 joblib==1.5.2
 plotly==6.3.0
 nbformat==5.10.4

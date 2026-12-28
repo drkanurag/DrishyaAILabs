@@ -78,7 +78,7 @@ function ActivationPanel({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-[#FFB547]">
+        <p role="alert" className="text-[var(--warning)]">
           {error}
         </p>
       )}
@@ -101,7 +101,7 @@ function ActivationPanel({
               onChanged();
             }
           }}
-          className="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[#07111B] font-semibold text-xs inline-flex items-center justify-center gap-2 disabled:opacity-60"
+          className="w-full py-2.5 rounded-lg bg-[var(--primary)] text-[#051522] font-semibold text-xs inline-flex items-center justify-center gap-2 disabled:opacity-60"
         >
           <CheckCircle2 className="w-4 h-4" />{" "}
           {busy ? "Acknowledging..." : "Acknowledge Alarm"}
@@ -121,7 +121,7 @@ function LinkedCases({ eventId }: { eventId: string }) {
       <h3>Linked incidents ({data.incidents.length})</h3>
       {data.incidents.map((i) => (
         <a
-          className="block text-teal-300"
+          className="block text-[var(--primary)] hover:underline"
           key={i.incident_id}
           href={"/incidents?id=" + encodeURIComponent(i.incident_id)}
         >
@@ -131,81 +131,150 @@ function LinkedCases({ eventId }: { eventId: string }) {
     </section>
   );
 }
+
+type FeedOrQueueItem = Omit<AlarmEvent, "alarm_type" | "state" | "provenance"> & {
+  alarm_type?: string | null;
+  state?: string | null;
+  provenance?: string | null;
+  instance_id?: string;
+};
+
+function readUrlParams(): URLSearchParams {
+  if (typeof window === "undefined") return new URLSearchParams();
+  return new URLSearchParams(window.location.search);
+}
+
 export default function LiveAlarmFeedPage() {
-  const [events, setEvents] = useState<AlarmEvent[]>([]);
-  const params = new URLSearchParams(location.search);
+  const [events, setEvents] = useState<FeedOrQueueItem[]>([]);
+  const [initialParams] = useState<URLSearchParams>(() => readUrlParams());
   const [viewMode, setViewMode] = useState<"feed" | "queue">(
-    params.get("view") === "queue" ? "queue" : "feed",
+    initialParams.get("view") === "queue" ? "queue" : "feed",
   );
-  const [search, setSearch] = useState(params.get("tag") || "");
-  const [asset, setAsset] = useState(params.get("asset") || "");
+  const [search, setSearch] = useState(initialParams.get("tag") || "");
+  const [asset, setAsset] = useState(initialParams.get("asset") || "");
+  const [consoleFilter] = useState(initialParams.get("console") || "");
+  const [startFilter] = useState(initialParams.get("start") || "");
+  const [endFilter] = useState(initialParams.get("end") || "");
+  const [deepId] = useState(
+    initialParams.get("event_id") || initialParams.get("event") || "",
+  );
   const [order, setOrder] = useState("desc");
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [notice, setNotice] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [loadingList, setLoadingList] = useState(false);
   const [priority, setPriority] = useState("");
   const [stateFilter, setStateFilter] = useState("");
-  const [selected, setSelected] = useState<AlarmEvent | null>(null);
+  const [selected, setSelected] = useState<FeedOrQueueItem | null>(null);
   const pageSize = viewMode === "queue" ? 50 : 100;
 
   const current = useRef(0);
+  const listAbort = useRef<AbortController | null>(null);
   const loadEvents = useCallback(async () => {
+    listAbort.current?.abort();
+    const controller = new AbortController();
+    listAbort.current = controller;
     const sequence = ++current.current;
-    const res =
-      viewMode === "queue"
-        ? await request<{
-            total: number;
-            limit: number;
-            offset: number;
-            items: AlarmEvent[];
-          }>(
-            `/api/v1/alarms/queue?site_id=${encodeURIComponent(site)}&limit=50&offset=${offset}`,
-          )
-        : await api.getEvents({
-            site_id: site,
-            search: search || undefined,
-            priority: priority || undefined,
-            state: stateFilter || undefined,
-            limit: 100,
-            order,
-            offset,
-            asset_id: asset || undefined,
-            console_id: params.get("console") || undefined,
-            start: params.get("start") || undefined,
-            end: params.get("end") || undefined,
-            hours: params.has("start") ? undefined : hours,
-          });
-    if (sequence !== current.current) return;
-    setEvents(res.items);
-    setTotal(res.total);
-  }, [viewMode, search, priority, stateFilter, asset, order, offset]);
+    setLoadingList(true);
+    setLoadError("");
+    try {
+      const res =
+        viewMode === "queue"
+          ? await request<{
+              total: number;
+              limit: number;
+              offset: number;
+              items: FeedOrQueueItem[];
+            }>(
+              `/api/v1/alarms/queue?site_id=${encodeURIComponent(site)}&limit=50&offset=${offset}`,
+              { signal: controller.signal, suppressGlobalError: true },
+            )
+          : await api.getEvents({
+              site_id: site,
+              search: search || undefined,
+              priority: priority || undefined,
+              state: stateFilter || undefined,
+              limit: 100,
+              order,
+              offset,
+              asset_id: asset || undefined,
+              console_id: consoleFilter || undefined,
+              start: startFilter || undefined,
+              end: endFilter || undefined,
+              hours: startFilter ? undefined : hours,
+            });
+      if (sequence !== current.current || controller.signal.aborted) return;
+      setEvents(res.items);
+      setTotal(res.total);
+    } catch (err) {
+      if (
+        sequence !== current.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      setLoadError(
+        err instanceof Error ? err.message : "Failed to load alarms.",
+      );
+    } finally {
+      if (sequence === current.current) setLoadingList(false);
+    }
+  }, [
+    viewMode,
+    search,
+    priority,
+    stateFilter,
+    asset,
+    consoleFilter,
+    startFilter,
+    endFilter,
+    order,
+    offset,
+  ]);
 
   useEffect(() => {
-    const deepId =
-      params.get("event_id") || params.get("event") || "";
     if (!deepId) return;
+    const controller = new AbortController();
     let active = true;
-    request<AlarmEvent>(
+    request<FeedOrQueueItem>(
       `/api/v1/events/${encodeURIComponent(deepId)}?site_id=${encodeURIComponent(site)}`,
+      { signal: controller.signal, suppressGlobalError: true },
     )
       .then((ev) => {
-        if (active) setSelected(ev);
+        if (active && !controller.signal.aborted) setSelected(ev);
       })
       .catch(() => {
-        if (active) setNotice("Linked alarm event was not found or is inaccessible.");
+        if (active && !controller.signal.aborted) {
+          setNotice("Linked alarm event was not found or is inaccessible.");
+        }
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, []);
+  }, [deepId]);
 
   useEffect(() => {
-    loadEvents().catch(() => {});
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
+
+  useEffect(() => {
+    void loadEvents();
+    return () => {
+      listAbort.current?.abort();
+    };
   }, [loadEvents]);
 
   useEffect(() => {
     const refresh = () => {
-      loadEvents().catch(() => {});
+      void loadEvents();
     };
     window.addEventListener("alarm-update", refresh);
     return () => window.removeEventListener("alarm-update", refresh);
@@ -303,6 +372,24 @@ export default function LiveAlarmFeedPage() {
         {notice}
       </div>
 
+      {loadError ? (
+        <div
+          role="alert"
+          className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-[var(--danger)]/40"
+        >
+          <span className="text-[var(--danger)]">
+            Unable to load alarms: {loadError}
+          </span>
+          <button
+            type="button"
+            className="px-2.5 py-1 rounded border border-[var(--border)]"
+            onClick={() => void loadEvents()}
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+
       {viewMode === "feed" && (
         <AnimatedCard className="p-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -368,7 +455,7 @@ export default function LiveAlarmFeedPage() {
             <tbody className="divide-y divide-[var(--border)]">
               {events.map((ev) => (
                 <tr
-                  key={ev.event_id}
+                  key={ev.instance_id || ev.event_id}
                   onClick={() => setSelected(ev)}
                   className="hover:bg-[var(--surface-elevated)]/40 cursor-pointer"
                 >
@@ -379,17 +466,17 @@ export default function LiveAlarmFeedPage() {
                     {ev.tag_name}
                   </td>
                   <td className="py-2.5 pr-3">{ev.asset_id || "—"}</td>
-                  <td className="py-2.5 pr-3">{ev.alarm_type}</td>
-                  <td className="py-2.5 pr-3">{ev.priority || "MEDIUM"}</td>
+                  <td className="py-2.5 pr-3">{ev.alarm_type || "—"}</td>
+                  <td className="py-2.5 pr-3">{ev.priority || "UNKNOWN"}</td>
                   <td className="py-2.5 pr-3">
                     <span
                       className={
                         ev.state === "ACTIVE"
-                          ? "text-[#F05D70] font-semibold"
-                          : "text-[#22C98A]"
+                          ? "text-[var(--danger)] font-semibold"
+                          : "text-[var(--success)]"
                       }
                     >
-                      {ev.state}
+                      {ev.state || "—"}
                       {ev.acknowledged_at ? " · ACK" : ""}
                     </span>
                   </td>
@@ -397,12 +484,29 @@ export default function LiveAlarmFeedPage() {
                     {ev.message}
                   </td>
                   <td className="py-2.5 text-right">
-                    <button className="text-[var(--primary)] hover:underline">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected(ev);
+                      }}
+                      className="text-[var(--primary)] hover:underline"
+                    >
                       Inspect
                     </button>
                   </td>
                 </tr>
               ))}
+              {!loadingList && !loadError && events.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="py-4 text-center text-[var(--text-secondary)]"
+                  >
+                    No matching alarm records for the current filters.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
@@ -419,12 +523,15 @@ export default function LiveAlarmFeedPage() {
             className="fixed inset-0 z-50 bg-black/60 flex justify-end"
           >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Alarm event details for ${selected.tag_name}`}
               variants={drawerSlide}
               initial="initial"
               animate="animate"
               exit="exit"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md bg-[#0D1B28] border-l border-[var(--border)] p-6 h-full overflow-y-auto space-y-5"
+              className="w-full max-w-md bg-[var(--surface)] border-l border-[var(--border)] p-6 h-full overflow-y-auto space-y-5"
             >
               <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
                 <div>
@@ -457,17 +564,17 @@ export default function LiveAlarmFeedPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-secondary)]">Category</span>
-                  <span>{selected.alarm_type}</span>
+                  <span>{selected.alarm_type || "—"}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-secondary)]">State</span>
-                  <span>{selected.state}</span>
+                  <span>{selected.state || "—"}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[var(--text-secondary)]">
                     Provenance
                   </span>
-                  <span>{selected.provenance}</span>
+                  <span>{selected.provenance || "—"}</span>
                 </div>
                 <div className="pt-2">
                   <div className="text-[var(--text-secondary)] mb-1">
@@ -479,7 +586,7 @@ export default function LiveAlarmFeedPage() {
                 </div>
               </div>
               <a
-                className="block text-teal-300"
+                className="block text-[var(--primary)] hover:underline"
                 href={"/alarms?tag=" + encodeURIComponent(selected.tag_name)}
               >
                 View tag history
@@ -489,7 +596,7 @@ export default function LiveAlarmFeedPage() {
                 eventId={selected.event_id}
               />
               <a
-                className="block text-teal-300"
+                className="block text-[var(--primary)] hover:underline"
                 href={
                   "/predictions?tag=" +
                   encodeURIComponent(selected.tag_name) +

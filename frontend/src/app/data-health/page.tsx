@@ -32,6 +32,7 @@ export default function DataHealthPage() {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const pollRef = useRef<AbortController | null>(null);
+  const opKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const currentKey = JSON.stringify([
     siteId,
@@ -109,13 +110,22 @@ export default function DataHealthPage() {
     pollRef.current = controller;
     setBusy(mode);
     setMessage("");
+    const opSignature = `${runKey}:${mode}`;
+    if (!opKeyRef.current || opKeyRef.current.signature !== opSignature) {
+      const id =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `imp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      opKeyRef.current = { signature: opSignature, key: id };
+    }
+    const idempotencyKey = opKeyRef.current.key;
     try {
       let job: DatasetImportJob = await api.uploadDataset(
         file,
         mode,
         version,
         replace,
-        { signal: controller.signal },
+        { signal: controller.signal, idempotencyKey },
       );
       if (controller.signal.aborted) return;
       setMessage(`Queued import ${job.job_id}.`);
@@ -285,7 +295,7 @@ export default function DataHealthPage() {
 
       {error ? (
         <div role="alert" className="panel p-4 text-sm">
-          <p className="text-[#F05D70]">{error}</p>
+          <p className="text-[var(--danger)]">{error}</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
             The API did not answer. Check the backend, then retry.
           </p>
@@ -355,6 +365,28 @@ export default function DataHealthPage() {
                   ?.viz_timestamp_precision || "Not measured",
               )}
             </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-3">
+              Active revision:{" "}
+              {quality.active_revision
+                ? `${quality.active_revision.dataset_version} (${quality.active_revision.import_id})`
+                : "None"}
+              {" · "}Latest import attempt:{" "}
+              {quality.latest_import
+                ? `${quality.latest_import.dataset_version} (${quality.latest_import.status})`
+                : "None"}
+            </p>
+            {quality.active_revision &&
+            quality.latest_import &&
+            quality.active_revision.import_id !==
+              quality.latest_import.import_id ? (
+              <p className="text-xs text-[var(--warning)] mt-2">
+                Active revision ({quality.active_revision.dataset_version})
+                differs from latest import (
+                {quality.latest_import.dataset_version} ·{" "}
+                {quality.latest_import.status}). Metrics above reflect the
+                selected revision ({quality.revision.dataset_version}).
+              </p>
+            ) : null}
             <ul className="text-xs text-[var(--text-secondary)] mt-3 space-y-1">
               {(quality.limitations || []).map((limitation) => (
                 <li key={limitation}>• {limitation}</li>
@@ -370,7 +402,7 @@ export default function DataHealthPage() {
           <div className="mt-4 border-t border-[var(--border)] pt-3">
             <h3 className="text-xs font-semibold">Recent safe error reports</h3>
             {quality.import_errors.map((item) => (
-              <p key={item.error_id} className="text-xs text-[#F05D70] mt-2">
+              <p key={item.error_id} className="text-xs text-[var(--danger)] mt-2">
                 {item.created_at} · {item.error_code} · {item.safe_message}
               </p>
             ))}
@@ -571,7 +603,7 @@ export default function DataHealthPage() {
                   : "—"}
               </span>
               {job.last_error ? (
-                <span className="basis-full text-[#F05D70]">
+                <span className="basis-full text-[var(--danger)]">
                   {String(job.last_error)}
                 </span>
               ) : null}

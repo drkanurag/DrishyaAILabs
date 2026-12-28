@@ -4,6 +4,7 @@ import {
   activate,
   api,
   ApiError,
+  deactivate,
   environment as legacyEnv,
   hours as legacyHours,
   request,
@@ -66,6 +67,7 @@ export function SessionGate({
       sessionStorage.setItem("plant", next.site_id);
       setRange(resolvedRange);
     } else {
+      deactivate();
       sessionStorage.removeItem("plant");
     }
     setUser(next);

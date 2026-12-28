@@ -49,6 +49,9 @@ export default function OverviewPage() {
   const reduceMotion = useReducedMotion();
   const { siteId, hours, role, environment } = useSession();
   const [simulating, setSimulating] = useState(false);
+  const [ackBusyId, setAckBusyId] = useState<string | null>(null);
+  const [ackError, setAckError] = useState<string | null>(null);
+  const [ackNotice, setAckNotice] = useState<string | null>(null);
   const [badActorsTick, setBadActorsTick] = useState(0);
   const scopeKey = JSON.stringify([siteId, hours]);
 
@@ -221,9 +224,41 @@ export default function OverviewPage() {
     }
   };
 
-  const handleAcknowledge = async (id: string) => {
-    await api.acknowledgeAlarm(id);
-    refreshOverview();
+  const handleAcknowledge = async (eventId: string, rowKey: string) => {
+    if (ackBusyId) return;
+    setAckBusyId(rowKey);
+    setAckError(null);
+    setAckNotice(null);
+    try {
+      const ack = await api.acknowledgeAlarm(eventId);
+      setAckNotice(
+        `Acknowledged by ${ack.acknowledged_by} at ${new Date(ack.acknowledged_at).toLocaleTimeString()}.`,
+      );
+      refreshOverview();
+    } catch (err) {
+      const status =
+        typeof err === "object" && err !== null && "status" in err
+          ? Number((err as { status?: number }).status)
+          : -1;
+      if (status === 409) {
+        setAckError(
+          "This activation is already acknowledged, cleared, or no longer eligible. Refreshing queue.",
+        );
+      } else if (status === 403 || status === 401) {
+        setAckError("You do not have permission to acknowledge this alarm.");
+      } else if (status === 0 || status === 504) {
+        setAckError(
+          "Acknowledgement outcome is uncertain (network or timeout). Refresh to verify before retrying.",
+        );
+      } else {
+        setAckError(
+          err instanceof Error ? err.message : "Failed to acknowledge alarm.",
+        );
+      }
+      refreshOverview();
+    } finally {
+      setAckBusyId(null);
+    }
   };
 
   if (!loading && !overview)
@@ -277,8 +312,8 @@ export default function OverviewPage() {
             <h1 className="text-2xl font-bold tracking-tight">
               Operations overview
             </h1>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[rgba(34,201,138,0.14)] text-[#22C98A] border border-[rgba(34,201,138,0.3)]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#22C98A]" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[rgba(34,201,138,0.14)] text-[var(--success)] border border-[rgba(34,201,138,0.3)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)]" />
               Backend Connected ({overview.environment})
             </span>
           </div>
@@ -310,9 +345,9 @@ export default function OverviewPage() {
       {overviewError ? (
         <div
           role="alert"
-          className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-amber-400/40"
+          className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-[var(--warning)]/40"
         >
-          <span className="text-amber-300">
+          <span className="text-[var(--warning)]">
             Showing last good overview data for {siteId} (stale — refresh failed:{" "}
             {overviewError}).
           </span>
@@ -447,8 +482,9 @@ export default function OverviewPage() {
                 <YAxis stroke="#91A5B8" fontSize={11} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#0D1B28",
-                    borderColor: "rgba(150,190,210,0.2)",
+                    backgroundColor: "var(--surface)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-primary)",
                     borderRadius: 10,
                     fontSize: 12,
                   }}
@@ -502,8 +538,9 @@ export default function OverviewPage() {
                 </Pie>
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#0D1B28",
-                    borderColor: "rgba(150,190,210,0.2)",
+                    backgroundColor: "var(--surface)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-primary)",
                     borderRadius: 10,
                     fontSize: 12,
                   }}
@@ -585,6 +622,16 @@ export default function OverviewPage() {
               View full queue <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
+          {ackError ? (
+            <div role="alert" className="mb-3 rounded border border-[var(--danger)]/40 p-2.5 text-xs text-[var(--danger)]">
+              {ackError}
+            </div>
+          ) : null}
+          {ackNotice ? (
+            <div role="status" className="mb-3 rounded border border-[var(--success)]/40 p-2.5 text-xs text-[var(--success)]">
+              {ackNotice}
+            </div>
+          ) : null}
           <div className="responsive-table">
             <table className="w-full text-xs text-left">
               <thead className="text-[var(--text-secondary)] border-b border-[var(--border)]">
@@ -640,14 +687,23 @@ export default function OverviewPage() {
                     <td className="py-2.5 text-right">
                       {!ev.acknowledged_at ? (
                         <button
-                          onClick={() => handleAcknowledge(ev.event_id)}
-                          className="px-2.5 py-1 rounded bg-[rgba(24,215,203,0.12)] text-[var(--primary)] hover:bg-[rgba(24,215,203,0.22)] font-medium"
+                          type="button"
+                          disabled={ackBusyId !== null}
+                          onClick={() =>
+                            void handleAcknowledge(
+                              ev.event_id,
+                              ev.instance_id || ev.event_id,
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-[rgba(24,215,203,0.12)] text-[var(--primary)] hover:bg-[rgba(24,215,203,0.22)] font-medium disabled:opacity-50"
                         >
-                          Acknowledge
+                          {ackBusyId === (ev.instance_id || ev.event_id)
+                            ? "Sending…"
+                            : "Acknowledge"}
                         </button>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#22C98A]" />{" "}
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success)]" />{" "}
                           Done
                         </span>
                       )}
@@ -687,7 +743,7 @@ export default function OverviewPage() {
             {badActorsRes.error ? (
               <div
                 role="alert"
-                className="mt-2 flex items-center justify-between gap-2 text-xs text-amber-300"
+                className="mt-2 flex items-center justify-between gap-2 text-xs text-[var(--warning)]"
               >
                 <span>
                   {badActorsRes.data

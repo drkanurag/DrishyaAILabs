@@ -679,7 +679,11 @@ def _seed_demo_data(conn: Database) -> None:
         == 0
     ):
         conn.execute(
-            "INSERT INTO rationalization_requests VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10)",
+            """INSERT INTO rationalization_requests
+               (request_id, site_id, tag_name, current_priority, proposed_priority,
+                justification, impact_analysis, engineer, status, revision_history,
+                created_at)
+               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10)""",
             (
                 str(uuid.uuid4()),
                 "sagd-demo-01",

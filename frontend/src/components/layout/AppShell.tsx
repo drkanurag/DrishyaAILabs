@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Bell, Boxes, ClipboardList, CalendarCheck } from "lucide-react";
 import {
@@ -119,6 +119,7 @@ function Shell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdActiveIndex, setCmdActiveIndex] = useState(0);
   const [results, setResults] = useState<
     { kind: string; label: string; key_value: string }[]
   >([]);
@@ -127,8 +128,59 @@ function Shell({
   const [cmdError, setCmdError] = useState("");
   const [cmdRetry, setCmdRetry] = useState(0);
   const [error, setError] = useState("");
+  const [switchingSite, setSwitchingSite] = useState<string | null>(null);
+  const [siteSwitchError, setSiteSwitchError] = useState("");
+  const [logoutError, setLogoutError] = useState("");
   const [stream, setStream] = useState("Connecting");
-  const [retry, setRetry] = useState(0);
+  const switchController = useRef<AbortController | null>(null);
+  const switchSequence = useRef(0);
+  const cmdDialogRef = useRef<HTMLDivElement | null>(null);
+  const cmdTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileDialogRef = useRef<HTMLDivElement | null>(null);
+  const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasCmdOpen = useRef(false);
+  const wasMobileOpen = useRef(false);
+
+  const switchSite = async (nextSiteId: string) => {
+    switchController.current?.abort();
+    const controller = new AbortController();
+    switchController.current = controller;
+    const sequence = ++switchSequence.current;
+    setSwitchingSite(nextSiteId);
+    setSiteSwitchError("");
+    try {
+      const next = await request<Profile>(
+        "/api/v1/auth/me?site_id=" + encodeURIComponent(nextSiteId),
+        { signal: controller.signal, suppressGlobalError: true },
+      );
+      if (controller.signal.aborted || sequence !== switchSequence.current) {
+        return;
+      }
+      if (next.site_id !== nextSiteId) {
+        throw new Error("Unexpected plant response from server");
+      }
+      change(next);
+    } catch (err) {
+      if (!controller.signal.aborted && sequence === switchSequence.current) {
+        setSiteSwitchError(
+          err instanceof Error ? err.message : "Unable to switch plant",
+        );
+      }
+    } finally {
+      if (sequence === switchSequence.current) {
+        switchController.current = null;
+        setSwitchingSite(null);
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      switchController.current?.abort();
+      switchController.current = null;
+    };
+  }, [user.user_id]);
+
   useEffect(() => {
     setError("");
     const es = new EventSource(scoped("/api/v1/events/stream"), {
@@ -158,7 +210,11 @@ function Shell({
       window.removeEventListener("api-failure", fail);
     };
   }, [user.site_id]);
-  useEffect(() => setError(""), [pathname]);
+  useEffect(() => {
+    setError("");
+    setSiteSwitchError("");
+    setLogoutError("");
+  }, [pathname]);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -166,15 +222,49 @@ function Shell({
         setCmdOpen((v) => !v);
       } else if (e.key === "Escape") {
         setCmdOpen(false);
+        setMobileOpen(false);
+      } else if (e.key === "Tab" && (cmdOpen || mobileOpen)) {
+        const container = cmdOpen ? cmdDialogRef.current : mobileDialogRef.current;
+        if (!container) return;
+        const focusables = container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [cmdOpen, mobileOpen]);
+
+  useEffect(() => {
+    if (wasCmdOpen.current && !cmdOpen) {
+      cmdTriggerRef.current?.focus();
+    }
+    wasCmdOpen.current = cmdOpen;
+  }, [cmdOpen]);
+
+  useEffect(() => {
+    if (mobileOpen) {
+      mobileDialogRef.current?.querySelector<HTMLElement>("button, a")?.focus();
+    } else if (wasMobileOpen.current) {
+      mobileTriggerRef.current?.focus();
+    }
+    wasMobileOpen.current = mobileOpen;
+  }, [mobileOpen]);
 
   useEffect(() => {
     setResults([]);
     setCmdError("");
+    setCmdActiveIndex(0);
     const q = cmdQuery.trim();
     if (!cmdOpen || q.length < 2) {
       setCmdLoading(false);
@@ -213,6 +303,32 @@ function Shell({
   const filteredNav = NAV_ITEMS.filter((item) =>
     item.label.toLowerCase().includes(cmdQuery.toLowerCase()),
   );
+  const cmdItems = [
+    ...results.map((r) => ({
+      key: `res:${r.kind}:${r.key_value}`,
+      href:
+        (r.kind === "equipment"
+          ? "/alarms?asset="
+          : r.kind === "tag"
+            ? "/alarms?tag="
+            : "/incidents?id=") + encodeURIComponent(r.key_value),
+      label: r.label,
+      kind: r.kind,
+      icon: null as typeof LayoutDashboard | null,
+    })),
+    ...filteredNav.map((item) => ({
+      key: `nav:${item.href}`,
+      href: item.href,
+      label: item.label,
+      kind: "module",
+      icon: item.icon,
+    })),
+  ];
+  const openCmdItem = (href: string) => {
+    router.push(href);
+    setCmdOpen(false);
+    setCmdQuery("");
+  };
 
   return (
     <div className="min-h-screen min-w-0 flex bg-[var(--background)] text-[var(--text-primary)] ambient-bg">
@@ -314,7 +430,13 @@ function Shell({
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-black/70 lg:hidden flex"
           >
-            <div className="w-72 bg-[var(--shell)] h-full border-r border-[var(--border)] p-4 flex flex-col">
+            <div
+              ref={mobileDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
+              className="w-72 bg-[var(--shell)] h-full border-r border-[var(--border)] p-4 flex flex-col"
+            >
               <div className="flex items-center justify-between pb-4 border-b border-[var(--border)]">
                 <span className="text-sm font-bold text-[var(--primary)]">
                   DRISHYA PLANT INTELLIGENCE
@@ -361,6 +483,7 @@ function Shell({
         <header className="min-h-16 py-2 flex-wrap border-b border-[var(--border)] bg-[var(--shell)] backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              ref={mobileTriggerRef}
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-lg hover:bg-[var(--surface-elevated)]"
               aria-label="Open menu"
@@ -370,15 +493,11 @@ function Shell({
             <select
               aria-label="Plant"
               className="field max-w-40"
-              value={site}
-              onChange={async (e) =>
-                change(
-                  await request<Profile>(
-                    "/api/v1/auth/me?site_id=" +
-                      encodeURIComponent(e.target.value),
-                  ),
-                )
-              }
+              value={switchingSite ?? site}
+              aria-busy={Boolean(switchingSite)}
+              onChange={(e) => {
+                void switchSite(e.target.value);
+              }}
             >
               {user.sites.map((s) => (
                 <option key={s.site_id} value={s.site_id}>
@@ -406,12 +525,15 @@ function Shell({
 
           <div className="flex items-center gap-2.5">
             <button
+              ref={cmdTriggerRef}
+              type="button"
               onClick={() => setCmdOpen(true)}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              aria-label="Search or jump to module"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Search className="w-3.5 h-3.5" />
-              <span>Search or jump to module...</span>
-              <kbd className="px-1.5 py-0.5 text-[10px] rounded bg-[var(--surface-elevated)] border border-[var(--border)]">
+              <span className="hidden md:inline">Search or jump to module...</span>
+              <kbd className="hidden md:inline px-1.5 py-0.5 text-[10px] rounded bg-[var(--surface-elevated)] border border-[var(--border)]">
                 Ctrl K
               </kbd>
             </button>
@@ -435,9 +557,26 @@ function Shell({
                 <Bell size={15} />
               </Link>
               <button
+                type="button"
                 onClick={async () => {
-                  await post("auth/logout");
-                  change(null);
+                  switchController.current?.abort();
+                  switchSequence.current += 1;
+                  setSwitchingSite(null);
+                  setLogoutError("");
+                  try {
+                    await post("auth/logout");
+                    change(null);
+                  } catch (err) {
+                    if (err instanceof ApiError && err.status === 401) {
+                      change(null);
+                      return;
+                    }
+                    setLogoutError(
+                      err instanceof Error
+                        ? `Sign-out failed: ${err.message}`
+                        : "Sign-out failed; retry to end the server session.",
+                    );
+                  }
                 }}
               >
                 Sign out
@@ -446,35 +585,68 @@ function Shell({
           </div>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="scroll-mt-32 min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
-          {error ? (
-            <section role="alert" className="panel">
-              <h2>Data unavailable</h2>
-              <p>{error}</p>
+        <main id="main-content" tabIndex={-1} className="scroll-mt-32 min-w-0 flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto space-y-4">
+          {siteSwitchError ? (
+            <div
+              role="alert"
+              className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-[var(--danger)]/40"
+            >
+              <span className="text-[var(--danger)]">
+                Could not switch plant: {siteSwitchError}
+              </span>
               <button
-                className="action"
-                onClick={() => {
-                  setError("");
-                  setRetry(retry + 1);
-                }}
+                type="button"
+                className="px-2.5 py-1 rounded border border-[var(--border)]"
+                onClick={() => setSiteSwitchError("")}
               >
-                Retry
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+          {logoutError ? (
+            <div
+              role="alert"
+              className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-[var(--danger)]/40"
+            >
+              <span className="text-[var(--danger)]">{logoutError}</span>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded border border-[var(--border)]"
+                onClick={() => setLogoutError("")}
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+          {error ? (
+            <section
+              role="alert"
+              className="panel p-3 text-xs flex flex-wrap items-center justify-between gap-2 border border-[var(--warning)]/40"
+            >
+              <span className="text-[var(--warning)]">
+                A background request failed: {error}. Active workspace remains available.
+              </span>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded border border-[var(--border)]"
+                onClick={() => setError("")}
+              >
+                Dismiss
               </button>
             </section>
-          ) : (
-            <motion.div
-              key={pathname + retry}
-              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                reduceMotion
-                  ? { duration: 0 }
-                  : { duration: 0.2, ease: MOTION_EASE }
-              }
-            >
-              {children}
-            </motion.div>
-          )}
+          ) : null}
+          <motion.div
+            key={pathname}
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reduceMotion
+                ? { duration: 0 }
+                : { duration: 0.2, ease: MOTION_EASE }
+            }
+          >
+            {children}
+          </motion.div>
         </main>
       </div>
 
@@ -489,6 +661,10 @@ function Shell({
             className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-24 px-4"
           >
             <motion.div
+              ref={cmdDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Command palette"
               initial={
                 reduceMotion ? false : { opacity: 0, scale: 0.97, y: -8 }
               }
@@ -501,28 +677,59 @@ function Shell({
                 <Search className="w-4 h-4 text-[var(--primary)]" />
                 <input
                   autoFocus
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-controls="command-palette-results"
+                  aria-label="Search modules, equipment, tags, and incidents"
+                  aria-activedescendant={
+                    cmdItems[cmdActiveIndex]
+                      ? `cmd-item-${cmdActiveIndex}`
+                      : undefined
+                  }
                   value={cmdQuery}
                   onChange={(e) => setCmdQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (!cmdItems.length) return;
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setCmdActiveIndex((i) => (i + 1) % cmdItems.length);
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setCmdActiveIndex(
+                        (i) => (i - 1 + cmdItems.length) % cmdItems.length,
+                      );
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      openCmdItem(cmdItems[cmdActiveIndex].href);
+                    }
+                  }}
                   placeholder="Search modules, equipment, tags and incidents"
                   className="w-full bg-transparent text-sm text-[var(--text-primary)] focus:outline-none"
                 />
                 <button
+                  type="button"
                   onClick={() => setCmdOpen(false)}
+                  aria-label="Close command palette"
                   className="text-xs text-[var(--text-secondary)]"
                 >
                   ESC
                 </button>
               </div>
-              <div className="max-h-72 overflow-y-auto p-2 space-y-1">
+              <div
+                id="command-palette-results"
+                role="listbox"
+                aria-label="Search results"
+                className="max-h-72 overflow-y-auto p-2 space-y-1"
+              >
                 {cmdQuery.trim().length >= 2 && cmdLoading ? (
-                  <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
+                  <p role="status" className="px-3 py-2 text-xs text-[var(--text-secondary)]">
                     Searching plant records…
                   </p>
                 ) : null}
                 {cmdQuery.trim().length >= 2 && !cmdLoading && cmdError ? (
                   <div
                     role="alert"
-                    className="px-3 py-2 text-xs text-[#F05D70] flex items-center justify-between gap-2"
+                    className="px-3 py-2 text-xs text-[var(--danger)] flex items-center justify-between gap-2"
                   >
                     <span>Search failed: {cmdError}</span>
                     <button
@@ -537,44 +744,37 @@ function Shell({
                 {cmdQuery.trim().length >= 2 &&
                 !cmdLoading &&
                 !cmdError &&
-                results.length === 0 &&
-                filteredNav.length === 0 ? (
+                cmdItems.length === 0 ? (
                   <p className="px-3 py-2 text-xs text-[var(--text-secondary)]">
                     No results found for “{cmdQuery.trim()}”.
                   </p>
                 ) : null}
-                {results.map((r) => (
-                  <button
-                    key={r.kind + r.key_value}
-                    className="block w-full text-left rounded-lg px-3 py-2 hover:bg-[var(--surface-elevated)] text-sm"
-                    onClick={() => {
-                      const path =
-                        r.kind === "equipment"
-                          ? "/alarms?asset="
-                          : r.kind === "tag"
-                            ? "/alarms?tag="
-                            : "/incidents?id=";
-                      location.assign(path + encodeURIComponent(r.key_value));
-                    }}
-                  >
-                    <span className="text-teal-300 mr-3">{r.kind}</span>
-                    {r.label}
-                  </button>
-                ))}
-                {filteredNav.map((item) => {
-                  const Icon = item.icon;
+                {cmdItems.map((entry, idx) => {
+                  const Icon = entry.icon;
+                  const active = idx === cmdActiveIndex;
                   return (
                     <button
-                      key={item.href}
-                      onClick={() => {
-                        router.push(item.href);
-                        setCmdOpen(false);
-                        setCmdQuery("");
-                      }}
-                      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left hover:bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                      key={entry.key}
+                      id={`cmd-item-${idx}`}
+                      role="option"
+                      aria-selected={active}
+                      type="button"
+                      onMouseEnter={() => setCmdActiveIndex(idx)}
+                      onClick={() => openCmdItem(entry.href)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-left text-[var(--text-primary)] ${
+                        active
+                          ? "bg-[var(--surface-elevated)]"
+                          : "hover:bg-[var(--surface-elevated)]"
+                      }`}
                     >
-                      <Icon className="w-4 h-4 text-[var(--primary)]" />
-                      <span>{item.label}</span>
+                      {Icon ? (
+                        <Icon className="w-4 h-4 text-[var(--primary)]" />
+                      ) : (
+                        <span className="text-[var(--primary)] text-xs uppercase">
+                          {entry.kind}
+                        </span>
+                      )}
+                      <span>{entry.label}</span>
                     </button>
                   );
                 })}

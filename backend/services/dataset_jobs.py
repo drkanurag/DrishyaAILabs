@@ -11,10 +11,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
+
 from backend.core.database import Database, get_conn, record_audit
 from backend.core.security import ROLE_PERMISSIONS
 from backend.services.filenames import UNAVAILABLE
 from backend.services.sagd_import import import_workbook
+
+
+class IdempotencyConflictError(ValueError):
+    """Raised when an idempotency key is reused with different content or options."""
 
 
 class _PermanentAuthorizationError(PermissionError):
@@ -24,6 +30,38 @@ class _PermanentAuthorizationError(PermissionError):
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 300
 MAX_ATTEMPTS = 3
+
+
+def _existing_idempotent_job(
+    db: Database,
+    site_id: str,
+    user_id: str,
+    idempotency_key: str,
+    request_fingerprint: str | None,
+) -> dict[str, Any] | None:
+    existing = db.execute(
+        """SELECT job_id, status, mode, progress, created_at, request_fingerprint
+           FROM dataset_import_jobs
+           WHERE site_id=:p0 AND user_id=:p1 AND idempotency_key=:p2""",
+        (site_id, user_id, idempotency_key),
+    ).fetchone()
+    if existing is None:
+        return None
+    if (
+        request_fingerprint is not None
+        and existing["request_fingerprint"] != request_fingerprint
+    ):
+        raise IdempotencyConflictError(
+            "Idempotency-Key was already used with different workbook content or options."
+        )
+    return {
+        "job_id": existing["job_id"],
+        "status": existing["status"],
+        "mode": existing["mode"],
+        "progress": int(existing["progress"] or 0),
+        "created_at": str(existing["created_at"]),
+        "idempotent_replay": True,
+    }
 
 
 def enqueue(
@@ -36,45 +74,66 @@ def enqueue(
     replace_existing: bool,
     payload: bytes,
     source_filename: str | None = None,
+    idempotency_key: str | None = None,
+    request_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     if mode not in {"dry_run", "apply"}:
         raise ValueError("Unsupported import job mode.")
     if not payload:
         raise ValueError("Workbook upload is empty.")
+    if idempotency_key is not None:
+        replayed = _existing_idempotent_job(
+            db, site_id, user_id, idempotency_key, request_fingerprint
+        )
+        if replayed is not None:
+            return replayed
     active = db.execute(
         "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
         (site_id,),
     ).fetchone()
     now = datetime.now(timezone.utc)
     job_id = str(uuid.uuid4())
-    db.execute(
-        """INSERT INTO dataset_import_jobs
-           (job_id, site_id, user_id, mode, version, replace_existing,
-            expected_active_revision, payload, source_filename, status, attempts, progress,
-            available_at, lease_until, claim, result, last_error, error_history,
-            created_at, updated_at)
-           VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,'PENDING',0,0,
-                   :p9,NULL,NULL,NULL,NULL,'[]',:p10,:p10)""",
-        (
-            job_id,
-            site_id,
-            user_id,
-            mode,
-            version,
-            replace_existing,
-            active["active_import_id"] if active else None,
-            payload,
-            source_filename,
-            int(now.timestamp()),
-            now.isoformat(),
-        ),
-    )
+    try:
+        db.execute(
+            """INSERT INTO dataset_import_jobs
+               (job_id, site_id, user_id, mode, version, replace_existing,
+                expected_active_revision, payload, source_filename,
+                idempotency_key, request_fingerprint, status, attempts, progress,
+                available_at, lease_until, claim, result, last_error, error_history,
+                created_at, updated_at)
+               VALUES (:p0,:p1,:p2,:p3,:p4,:p5,:p6,:p7,:p8,:p9,:p10,'PENDING',0,0,
+                       :p11,NULL,NULL,NULL,NULL,'[]',:p12,:p12)""",
+            (
+                job_id,
+                site_id,
+                user_id,
+                mode,
+                version,
+                replace_existing,
+                active["active_import_id"] if active else None,
+                payload,
+                source_filename,
+                idempotency_key,
+                request_fingerprint,
+                int(now.timestamp()),
+                now.isoformat(),
+            ),
+        )
+    except IntegrityError:
+        if idempotency_key is not None:
+            replayed = _existing_idempotent_job(
+                db, site_id, user_id, idempotency_key, request_fingerprint
+            )
+            if replayed is not None:
+                return replayed
+        raise
     return {
         "job_id": job_id,
         "status": "PENDING",
         "mode": mode,
         "progress": 0,
         "created_at": now.isoformat(),
+        "idempotent_replay": False,
     }
 
 
@@ -381,7 +440,7 @@ def _fail_job(
             return
         history = json.loads(current["error_history"] or "[]")
         history.append({"attempt": job["attempts"], "error_type": error_type})
-        db.execute(
+        updated = db.execute(
             """UPDATE dataset_import_jobs
                SET status=:p0, progress=0, payload=CASE WHEN :p0='FAILED' THEN NULL ELSE payload END,
                    claim=NULL, lease_until=NULL, available_at=:p1,
@@ -398,6 +457,8 @@ def _fail_job(
                 job["claim"],
             ),
         )
+        if updated.rowcount != 1:
+            return
         if status == "FAILED":
             db.execute(
                 """INSERT INTO dataset_import_errors

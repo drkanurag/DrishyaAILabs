@@ -6,6 +6,9 @@ export type ScopedResource<T> = {
   key: string;
   data: T | null;
   pending: boolean;
+  refreshing: boolean;
+  stale: boolean;
+  refreshedAt: string | null;
   error: string | null;
 };
 
@@ -24,6 +27,9 @@ export function useScopedResource<T>(
     key: scopeKey,
     data: null,
     pending: enabled,
+    refreshing: false,
+    stale: false,
+    refreshedAt: null,
     error: null,
   });
 
@@ -33,22 +39,40 @@ export function useScopedResource<T>(
         key: scopeKey,
         data: prev.key === scopeKey ? prev.data : null,
         pending: false,
+        refreshing: false,
+        stale: false,
+        refreshedAt: prev.key === scopeKey ? prev.refreshedAt : null,
         error: null,
       }));
       return;
     }
     const controller = new AbortController();
     let current = true;
-    setState((prev) => ({
-      key: scopeKey,
-      data: prev.key === scopeKey ? prev.data : null,
-      pending: true,
-      error: null,
-    }));
+    setState((prev) => {
+      const sameScope = prev.key === scopeKey;
+      const hasData = sameScope && prev.data !== null;
+      return {
+        key: scopeKey,
+        data: sameScope ? prev.data : null,
+        pending: true,
+        refreshing: hasData,
+        stale: sameScope ? prev.stale : false,
+        refreshedAt: sameScope ? prev.refreshedAt : null,
+        error: null,
+      };
+    });
     void loader(controller.signal)
       .then((data) => {
         if (current && !controller.signal.aborted) {
-          setState({ key: scopeKey, data, pending: false, error: null });
+          setState({
+            key: scopeKey,
+            data,
+            pending: false,
+            refreshing: false,
+            stale: false,
+            refreshedAt: new Date().toISOString(),
+            error: null,
+          });
         }
       })
       .catch((err: unknown) => {
@@ -59,12 +83,19 @@ export function useScopedResource<T>(
         ) {
           const message =
             err instanceof Error ? err.message : "Unable to load records";
-          setState((prev) => ({
-            key: scopeKey,
-            data: prev.key === scopeKey ? prev.data : null,
-            pending: false,
-            error: message,
-          }));
+          setState((prev) => {
+            const sameScope = prev.key === scopeKey;
+            const hasData = sameScope && prev.data !== null;
+            return {
+              key: scopeKey,
+              data: sameScope ? prev.data : null,
+              pending: false,
+              refreshing: false,
+              stale: hasData,
+              refreshedAt: sameScope ? prev.refreshedAt : null,
+              error: message,
+            };
+          });
         }
       });
     return () => {
@@ -73,10 +104,14 @@ export function useScopedResource<T>(
     };
   }, [scopeKey, enabled, loader, refreshTick]);
 
+  const same = state.key === scopeKey;
   return {
     key: scopeKey,
-    data: state.key === scopeKey ? state.data : null,
-    pending: state.key === scopeKey ? state.pending : enabled,
-    error: state.key === scopeKey ? state.error : null,
+    data: same ? state.data : null,
+    pending: same ? state.pending : enabled,
+    refreshing: same ? state.refreshing : false,
+    stale: same ? state.stale : false,
+    refreshedAt: same ? state.refreshedAt : null,
+    error: same ? state.error : null,
   };
 }

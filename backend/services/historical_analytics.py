@@ -639,7 +639,20 @@ def markov(
         probs[row["current_type"]][row["next_type"]] = round(
             float(row["probability"]), 4
         )
-    best = {current: max(types, key=lambda t: probs[current][t]) for current in types}
+    row_transition_counts: dict[str, int] = {}
+    best: dict[str, str | None] = {}
+    ties: dict[str, list[str]] = {}
+    for current in types:
+        total = sum(counts[current].values())
+        row_transition_counts[current] = total
+        if total == 0:
+            best[current] = None
+            ties[current] = []
+            continue
+        top_prob = max(probs[current].values())
+        top_states = [t for t in types if probs[current][t] == top_prob]
+        best[current] = top_states[0]
+        ties[current] = top_states if len(top_states) > 1 else []
     training_rows = db.execute(
         """SELECT current_type, next_type, alarm_count, probability
            FROM historical_markov_matrices
@@ -669,6 +682,8 @@ def markov(
         "counts": counts,
         "probabilities": probs,
         "most_likely_next": best,
+        "row_transition_counts": row_transition_counts,
+        "ties": ties,
         "chronological_training_counts": chronological_counts,
         "chronological_training_probabilities": chronological_probabilities,
         "chronological_evaluation": quality.get(

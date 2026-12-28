@@ -426,17 +426,47 @@ def case_study(actor=Depends(get_current_actor)):
 
 
 @router.get("/data-quality")
-def data_quality(actor=Depends(get_current_actor)):
+def data_quality(
+    revision_id: str | None = Query(None, max_length=64),
+    actor=Depends(get_current_actor),
+):
+    def _decode(row):
+        if row is None:
+            return None
+        item = dict(row)
+        for field in ("source_metadata", "quality_report"):
+            item[field] = json.loads(item[field])
+        return item
+
+    cols = """import_id, dataset_version, revision_version, source_filename,
+              file_sha256, parser_version, status, source_rows, imported_rows,
+              rejected_rows, duplicate_rows, coverage_start, coverage_end,
+              source_metadata, quality_report, created_at, completed_at"""
     with get_conn() as db:
-        revision = db.execute(
-            """SELECT import_id, dataset_version, revision_version, source_filename,
-                      file_sha256, parser_version, status, source_rows, imported_rows,
-                      rejected_rows, duplicate_rows, coverage_start, coverage_end,
-                      source_metadata, quality_report, created_at, completed_at
-               FROM dataset_revisions WHERE site_id=:p0
-               ORDER BY created_at DESC LIMIT 1""",
+        active_row = db.execute(
+            f"""SELECT r.{", r.".join(c.strip() for c in cols.split(","))}
+                FROM dataset_revisions r
+                JOIN dataset_active a
+                  ON a.site_id = r.site_id AND a.active_import_id = r.import_id
+                WHERE r.site_id = :p0""",
             (actor["site_id"],),
         ).fetchone()
+        latest_row = db.execute(
+            f"""SELECT {cols}
+                FROM dataset_revisions WHERE site_id=:p0
+                ORDER BY created_at DESC LIMIT 1""",
+            (actor["site_id"],),
+        ).fetchone()
+        selected_row = None
+        if revision_id is not None:
+            selected_row = db.execute(
+                f"""SELECT {cols}
+                    FROM dataset_revisions
+                    WHERE site_id=:p0 AND import_id=:p1""",
+                (actor["site_id"], revision_id),
+            ).fetchone()
+            if selected_row is None:
+                raise HTTPException(404, "Historical revision not found")
         errors = db.execute(
             """SELECT error_id, job_id, source_sheet, source_row_id,
                       error_code, safe_message, created_at
@@ -444,19 +474,27 @@ def data_quality(actor=Depends(get_current_actor)):
                ORDER BY created_at DESC LIMIT 100""",
             (actor["site_id"],),
         ).fetchall()
+    active_data = _decode(active_row)
+    latest_data = _decode(latest_row)
+    revision = (
+        _decode(selected_row)
+        if selected_row is not None
+        else (active_data or latest_data)
+    )
     if not revision:
         return {
             "available": False,
             "status": "NO_DATASET",
             "reason": "No authorized workbook revision has been imported.",
+            "active_revision": None,
+            "latest_import": None,
             "import_errors": [dict(row) for row in errors],
         }
-    data = dict(revision)
-    for field in ("source_metadata", "quality_report"):
-        data[field] = json.loads(data[field])
     return {
         "available": True,
-        "revision": data,
+        "revision": revision,
+        "active_revision": active_data,
+        "latest_import": latest_data,
         "import_errors": [dict(row) for row in errors],
         "limitations": [
             "Source timezone has not been confirmed.",

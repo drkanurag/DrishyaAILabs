@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -96,9 +97,17 @@ def get_twin_snapshot(
                        COUNT(*) AS active_count,
                        SUM(CASE WHEN ai.acknowledged_at IS NULL THEN 1 ELSE 0 END)
                            AS unacknowledged_count,
-                       SUM(CASE WHEN UPPER(COALESCE(ai.effective_priority, ae.priority, 'MEDIUM'))='CRITICAL'
+                       SUM(CASE WHEN UPPER(TRIM(COALESCE(
+                               NULLIF(TRIM(ai.effective_priority), ''),
+                               NULLIF(TRIM(ae.priority), ''),
+                               'UNKNOWN'
+                           )))='CRITICAL'
                            THEN 1 ELSE 0 END) AS critical_count,
-                       SUM(CASE WHEN UPPER(COALESCE(ai.effective_priority, ae.priority, 'MEDIUM'))='HIGH'
+                       SUM(CASE WHEN UPPER(TRIM(COALESCE(
+                               NULLIF(TRIM(ai.effective_priority), ''),
+                               NULLIF(TRIM(ae.priority), ''),
+                               'UNKNOWN'
+                           )))='HIGH'
                            THEN 1 ELSE 0 END) AS high_count
                    FROM alarm_instances ai
                    JOIN alarm_events ae
@@ -151,6 +160,14 @@ def get_twin_snapshot(
     )
 
 
+def _graph_tag_id(
+    canonical_alarm_id: str | None, tag_name: str, asset_id: str | None
+) -> str:
+    identity = canonical_alarm_id or f"{asset_id or ''}\x1f{tag_name}"
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return f"tag:{digest}"
+
+
 @router.get("/graph")
 def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, Any]:
     """Return React Flow-ready nodes and edges connecting site, units, assets, tags, incidents, and SOPs."""
@@ -172,7 +189,9 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
             (site_id,),
         ).fetchall()
         tags = conn.execute(
-            "SELECT tag_name, asset_id, alarm_type, default_priority, sop_reference FROM alarm_tags WHERE site_id = :p0",
+            """SELECT canonical_alarm_id, tag_name, asset_id, console_id,
+                      alarm_type, default_priority, sop_reference
+               FROM alarm_tags WHERE site_id = :p0""",
             (site_id,),
         ).fetchall()
         incidents = conn.execute(
@@ -279,14 +298,14 @@ def get_plant_memory_graph(site_id: str = Depends(selected_site)) -> dict[str, A
         )
 
     for t in tags:
-        tid = f"tag:{t['tag_name']}"
+        tid = _graph_tag_id(t["canonical_alarm_id"], t["tag_name"], t["asset_id"])
         nodes.append(
             {"id": tid, "type": "tag", "label": t["tag_name"], "data": dict(t)}
         )
         if t["asset_id"]:
             edges.append(
                 {
-                    "id": f"e-tag-{t['tag_name']}",
+                    "id": f"e-{tid}",
                     "source": t["asset_id"],
                     "target": tid,
                     "label": "MONITORS",
