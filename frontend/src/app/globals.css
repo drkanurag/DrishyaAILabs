@@ -355,6 +355,9 @@ option {
 .panel a {
   color: var(--primary);
 }
+.panel a.action {
+  color: #051522;
+}
 .login {
   background: var(--background);
 }

@@ -109,6 +109,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assets/twin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Twin Snapshot */
+        get: operations["get_twin_snapshot_api_v1_assets_twin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assets/{asset_id}/relationships": {
         parameters: {
             query?: never;
@@ -1706,6 +1723,66 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** TwinAsset */
+        TwinAsset: {
+            /** Active Count */
+            active_count: number;
+            /** Asset Id */
+            asset_id: string;
+            /** Asset Type */
+            asset_type: string | null;
+            /** Critical Count */
+            critical_count: number;
+            /** Criticality */
+            criticality: string | null;
+            /** High Count */
+            high_count: number;
+            /** Name */
+            name: string;
+            /** Unacknowledged Count */
+            unacknowledged_count: number;
+            /** Unit Id */
+            unit_id: string | null;
+        };
+        /** TwinRelation */
+        TwinRelation: {
+            /** Provenance */
+            provenance: string | null;
+            /** Relationship Id */
+            relationship_id: string;
+            /** Relationship Type */
+            relationship_type: string;
+            /** Source Asset Id */
+            source_asset_id: string;
+            /** Target Asset Id */
+            target_asset_id: string;
+        };
+        /** TwinSnapshot */
+        TwinSnapshot: {
+            /** Assets */
+            assets: components["schemas"]["TwinAsset"][];
+            /** Environment */
+            environment: string;
+            /** Generated At */
+            generated_at: string;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Relationships */
+            relationships: components["schemas"]["TwinRelation"][];
+            /**
+             * Relationships Truncated
+             * @default false
+             */
+            relationships_truncated: boolean;
+            /** Site Id */
+            site_id: string;
+            /** Source */
+            source: string;
+            /** Total */
+            total: number;
+        };
         /** UnresolvedAlarm */
         UnresolvedAlarm: {
             /** Acknowledged At */
@@ -1961,6 +2038,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_twin_snapshot_api_v1_assets_twin_get: {
+        parameters: {
+            query?: {
+                unit_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

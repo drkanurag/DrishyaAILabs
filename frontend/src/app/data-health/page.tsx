@@ -214,29 +214,62 @@ export default function DataHealthPage() {
     }
   };
 
+  const statusLoading = Boolean(statusRes.pending && !status);
   const sources = [
     {
       label: "Historical case data",
-      value: formatNumber(status?.historical.records) + " records",
+      value:
+        status?.historical.records !== undefined &&
+        status?.historical.records !== null
+          ? formatNumber(status.historical.records) + " records"
+          : statusLoading
+            ? "Loading…"
+            : "Unavailable",
       detail: status?.historical.coverage_start
         ? `${status.historical.coverage_start} to ${status.historical.coverage_end}`
-        : "Not imported",
+        : status
+          ? "Not imported"
+          : statusLoading
+            ? "Checking active revision…"
+            : "Status unavailable",
     },
     {
       label: "Live operational data",
-      value: formatNumber(status?.operational.events) + " events",
-      detail: status?.operational.latest_event_at || "No events ingested",
+      value:
+        status?.operational.events !== undefined &&
+        status?.operational.events !== null
+          ? formatNumber(status.operational.events) + " events"
+          : statusLoading
+            ? "Loading…"
+            : "Unavailable",
+      detail:
+        status?.operational.latest_event_at ||
+        (status
+          ? "No events ingested"
+          : statusLoading
+            ? "Checking operational store…"
+            : "Status unavailable"),
     },
     {
       label: "Latest import",
-      value: status?.latest_import?.status || "None",
+      value:
+        status?.latest_import?.status ||
+        (status ? "None" : statusLoading ? "Loading…" : "Unavailable"),
       detail: status?.latest_import
         ? `${status.latest_import.dataset_version} · ${formatNumber(
             status.latest_import.imported_rows,
           )} rows`
-        : "No import recorded",
+        : status
+          ? "No import recorded"
+          : statusLoading
+            ? "Checking import history…"
+            : "Status unavailable",
     },
   ];
+  const activeAnimatedJobId =
+    jobs.find((job) =>
+      ["PENDING", "QUEUED", "RUNNING"].includes(String(job.status)),
+    )?.job_id ?? null;
 
   return (
     <div className="space-y-6">
@@ -506,12 +539,13 @@ export default function DataHealthPage() {
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-3 text-xs"
             >
               <span className="font-mono">{String(job.job_id)}</span>
-              {["QUEUED", "RUNNING", "COMPLETED", "FAILED"].includes(
+              {["PENDING", "QUEUED", "RUNNING", "COMPLETED", "FAILED"].includes(
                 String(job.status),
               ) ? (
                 <ImportJobIndicator
                   status={
                     String(job.status) as
+                      | "PENDING"
                       | "QUEUED"
                       | "RUNNING"
                       | "COMPLETED"
@@ -521,12 +555,21 @@ export default function DataHealthPage() {
                     typeof job.progress === "number" ? job.progress : null
                   }
                   jobId={String(job.job_id)}
+                  animate={
+                    activeAnimatedJobId !== null &&
+                    String(job.job_id) === String(activeAnimatedJobId)
+                  }
                 />
               ) : (
                 <span>Import status unavailable</span>
               )}
               <span>{String(job.mode)}</span>
-              <span>{String(job.progress)}%</span>
+              <span className="tabular-nums">
+                {typeof job.progress === "number" &&
+                Number.isFinite(job.progress)
+                  ? `${job.progress}%`
+                  : "—"}
+              </span>
               {job.last_error ? (
                 <span className="basis-full text-[#F05D70]">
                   {String(job.last_error)}

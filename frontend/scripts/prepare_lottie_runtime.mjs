@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,12 +27,17 @@ while (true) {
   cursor = parent;
 }
 
-const candidates = [
-  join(root, "dist", "dotlottie-player.wasm"),
-  join(dirname(webEntry), "dotlottie-player.wasm"),
-];
+const candidates = [];
+try {
+  candidates.push(requireReact.resolve("@lottiefiles/dotlottie-web/dotlottie-player.wasm"));
+} catch {
+  // Older package layouts may not export the binary directly.
+}
+candidates.push(join(root, "dist", "dotlottie-player.wasm"));
+candidates.push(join(dirname(webEntry), "dotlottie-player.wasm"));
+
 let source;
-for (const candidate of candidates) {
+for (const candidate of new Set(candidates)) {
   try {
     if ((await stat(candidate)).isFile()) {
       source = candidate;
@@ -54,6 +59,11 @@ const publicFolder = fileURLToPath(new URL("../public/vendor/dotlottie/", import
 const generatedFolder = fileURLToPath(new URL("../src/generated/", import.meta.url));
 await mkdir(publicFolder, { recursive: true });
 await mkdir(generatedFolder, { recursive: true });
+for (const entry of await readdir(publicFolder)) {
+  if (entry.startsWith("player-") && entry.endsWith(".wasm") && entry !== name) {
+    await unlink(join(publicFolder, entry));
+  }
+}
 await writeFile(join(publicFolder, name), wasm);
 await writeFile(
   join(generatedFolder, "dotlottie-runtime.ts"),

@@ -12,7 +12,7 @@ import "@xyflow/react/dist/style.css";
 import { GitBranch, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatedCard } from "@/components/ui/AnimatedCard";
-import { api, site, hours } from "@/services/api";
+import { api, site } from "@/services/api";
 
 const TYPE_COLORS: Record<string, string> = {
   plant: "#18D7CB",
@@ -23,58 +23,8 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 import { usePathname } from "next/navigation";
-import { Facts, useData } from "@/components/ui/Workspace";
-type Activation = { event_id: string; occurred_at: string; tag_name: string };
-function Timing({ asset }: { asset: string }) {
-  const { data } = useData<{
-    first_activations: {
-      source: string;
-      target: string;
-      relationship: string;
-      source_event: Activation | null;
-      target_event: Activation | null;
-      lag_seconds: number | null;
-    }[];
-  }>("assets/" + encodeURIComponent(asset) + "/relationships?hours=" + hours);
-  if (!data) return <p role="status">Loading event order...</p>;
-  return (
-    <div className="space-y-3">
-      <h3 className="font-semibold">First activations in {hours}h</h3>
-      {!data.first_activations.length && <p>No registered neighbors.</p>}
-      {data.first_activations.map((pair, i) => (
-        <details key={i}>
-          <summary className="text-teal-300">
-            {pair.source} {pair.relationship.replaceAll("_", " ").toLowerCase()}{" "}
-            {pair.target}
-          </summary>
-          <p>
-            {pair.lag_seconds === null
-              ? "Missing one or both activations"
-              : pair.lag_seconds === 0
-                ? "Same timestamp"
-                : (pair.lag_seconds > 0 ? pair.source : pair.target) +
-                  " first by " +
-                  Math.abs(pair.lag_seconds) +
-                  " seconds"}
-          </p>
-          {[pair.source_event, pair.target_event].map(
-            (e) =>
-              e && (
-                <a
-                  className="block text-teal-300"
-                  key={e.event_id}
-                  href={"/alarms?tag=" + encodeURIComponent(e.tag_name)}
-                >
-                  {e.tag_name} &middot;{" "}
-                  {new Date(e.occurred_at).toLocaleString()}
-                </a>
-              ),
-          )}
-        </details>
-      ))}
-    </div>
-  );
-}
+import { AssetTiming } from "@/components/twin/AssetTiming";
+import { Facts } from "@/components/ui/Workspace";
 export default function AssetGraphPage() {
   const twin = usePathname() === "/twin";
   const [rawNodes, setRawNodes] = useState<Array<Record<string, unknown>>>([]);
@@ -322,7 +272,7 @@ export default function AssetGraphPage() {
                   >
                     Investigate dependencies
                   </a>
-                  <Timing
+                  <AssetTiming
                     key={String(selectedNode.id)}
                     asset={String(selectedNode.id)}
                   />

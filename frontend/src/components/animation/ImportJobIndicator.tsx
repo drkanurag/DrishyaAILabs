@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState, type ReactNode, Component } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "motion/react";
 
 const LottieVisual = dynamic(() => import("./LottieVisual"), {
@@ -22,17 +22,29 @@ class IndicatorBoundary extends Component<
   }
 }
 
+export type ImportJobVisualStatus =
+  | "PENDING"
+  | "QUEUED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED";
+
 export function ImportJobIndicator({
   status,
   progress,
   jobId,
+  animate = false,
 }: {
-  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  status: ImportJobVisualStatus;
   progress?: number | null;
   jobId: string;
+  /** Enable Lottie only for the single active/just-completed job on the page. */
+  animate?: boolean;
 }) {
   const reduced = Boolean(useReducedMotion());
   const [visible, setVisible] = useState(false);
+  const completedLatchedRef = useRef<string | null>(null);
+
   useEffect(() => {
     const check = () => setVisible(!document.hidden);
     check();
@@ -40,10 +52,20 @@ export function ImportJobIndicator({
     return () => document.removeEventListener("visibilitychange", check);
   }, []);
 
-  const running = status === "QUEUED" || status === "RUNNING";
+  const running = status === "PENDING" || status === "QUEUED" || status === "RUNNING";
   const done = status === "COMPLETED";
+  const shouldPlayDone =
+    done && animate && completedLatchedRef.current !== jobId;
+  useEffect(() => {
+    if (shouldPlayDone) {
+      completedLatchedRef.current = jobId;
+    }
+  }, [shouldPlayDone, jobId]);
+
   const staticIcon = (
-    <span aria-hidden="true">{done ? "✓" : status === "FAILED" ? "!" : "◌"}</span>
+    <span aria-hidden="true">
+      {done ? "✓" : status === "FAILED" ? "!" : "◌"}
+    </span>
   );
   const hasProgress =
     typeof progress === "number" &&
@@ -51,29 +73,37 @@ export function ImportJobIndicator({
     progress >= 0 &&
     progress <= 100;
   const label =
-    status === "QUEUED"
+    status === "PENDING" || status === "QUEUED"
       ? "Import queued"
       : status === "RUNNING"
         ? "Import processing"
         : status === "COMPLETED"
           ? "Import completed"
           : "Import failed";
+  const useLottie =
+    animate && visible && !reduced && (running || shouldPlayDone);
+
   return (
     <div className="flex gap-2 items-center">
       <span className="inline-flex w-8 h-8 shrink-0 items-center justify-center">
-        {visible && !reduced && (running || done) ? (
+        {useLottie ? (
           <IndicatorBoundary key={jobId + ":" + status} fallback={staticIcon}>
-            <LottieVisual kind={done ? "completed" : "processing"} />
+            <LottieVisual
+              key={jobId + ":" + (done ? "completed" : "processing")}
+              kind={done ? "completed" : "processing"}
+            />
           </IndicatorBoundary>
         ) : (
           staticIcon
         )}
       </span>
-      <span>
-        <span role="status" aria-live="polite">{label}</span>
+      <span className="flex items-center gap-2">
+        <span role="status" aria-live="polite">
+          {label}
+        </span>
         {running && hasProgress && (
           <progress
-            value={progress ?? 0}
+            value={progress}
             max={100}
             aria-label="Server-reported import progress"
           />

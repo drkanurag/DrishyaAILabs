@@ -341,6 +341,7 @@ def _redact_error(raw: str) -> str:
 
 def validate_webhook_url(url: str) -> str:
     import ipaddress
+    import socket
 
     from backend.app.config import settings
 
@@ -352,9 +353,11 @@ def validate_webhook_url(url: str) -> str:
         raise ValueError("Invalid notification webhook URL")
     if parsed.username or parsed.password:
         raise ValueError("Webhook URL must not embed credentials")
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     allowlist_raw = os.getenv("DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST", "")
-    allowlist = {h.strip().lower() for h in allowlist_raw.split(",") if h.strip()}
+    allowlist = {
+        h.strip().lower().rstrip(".") for h in allowlist_raw.split(",") if h.strip()
+    }
     if allowlist and host not in allowlist:
         raise ValueError(
             "Webhook host is not in DRISHYA_NOTIFICATION_WEBHOOK_ALLOWLIST"
@@ -363,18 +366,36 @@ def validate_webhook_url(url: str) -> str:
         if parsed.scheme != "https":
             raise ValueError("Production notification webhooks must use HTTPS")
         if host not in allowlist:
-            if host in {"localhost"}:
+            if (
+                host == "localhost"
+                or host.endswith(".localhost")
+                or host.endswith(".local")
+            ):
                 raise ValueError("Production webhook must not target loopback host")
             try:
-                ip = ipaddress.ip_address(host)
+                candidate_ips = [ipaddress.ip_address(host)]
             except ValueError:
-                ip = None
-            if ip is not None and (
-                ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
-            ):
-                raise ValueError(
-                    "Production webhook must not target private or loopback addresses"
-                )
+                try:
+                    resolved = socket.getaddrinfo(
+                        host, parsed.port or 443, type=socket.SOCK_STREAM
+                    )
+                    candidate_ips = [
+                        ipaddress.ip_address(info[4][0]) for info in resolved
+                    ]
+                except OSError:
+                    candidate_ips = []
+            for ip in candidate_ips:
+                if (
+                    ip.is_private
+                    or ip.is_loopback
+                    or ip.is_link_local
+                    or ip.is_reserved
+                    or ip.is_multicast
+                    or ip.is_unspecified
+                ):
+                    raise ValueError(
+                        "Production webhook must not target private or loopback addresses"
+                    )
     return cleaned
 
 

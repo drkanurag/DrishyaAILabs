@@ -1434,6 +1434,184 @@
         "title": "Site",
         "type": "object"
       },
+      "TwinAsset": {
+        "properties": {
+          "active_count": {
+            "title": "Active Count",
+            "type": "integer"
+          },
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "asset_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Type"
+          },
+          "critical_count": {
+            "title": "Critical Count",
+            "type": "integer"
+          },
+          "criticality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criticality"
+          },
+          "high_count": {
+            "title": "High Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "unacknowledged_count": {
+            "title": "Unacknowledged Count",
+            "type": "integer"
+          },
+          "unit_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Id"
+          }
+        },
+        "required": [
+          "asset_id",
+          "unit_id",
+          "name",
+          "asset_type",
+          "criticality",
+          "active_count",
+          "unacknowledged_count",
+          "critical_count",
+          "high_count"
+        ],
+        "title": "TwinAsset",
+        "type": "object"
+      },
+      "TwinRelation": {
+        "properties": {
+          "provenance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provenance"
+          },
+          "relationship_id": {
+            "title": "Relationship Id",
+            "type": "string"
+          },
+          "relationship_type": {
+            "title": "Relationship Type",
+            "type": "string"
+          },
+          "source_asset_id": {
+            "title": "Source Asset Id",
+            "type": "string"
+          },
+          "target_asset_id": {
+            "title": "Target Asset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "relationship_id",
+          "source_asset_id",
+          "target_asset_id",
+          "relationship_type",
+          "provenance"
+        ],
+        "title": "TwinRelation",
+        "type": "object"
+      },
+      "TwinSnapshot": {
+        "properties": {
+          "assets": {
+            "items": {
+              "$ref": "#/components/schemas/TwinAsset"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "generated_at": {
+            "title": "Generated At",
+            "type": "string"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/TwinRelation"
+            },
+            "title": "Relationships",
+            "type": "array"
+          },
+          "relationships_truncated": {
+            "default": false,
+            "title": "Relationships Truncated",
+            "type": "boolean"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site_id",
+          "environment",
+          "generated_at",
+          "source",
+          "total",
+          "limit",
+          "offset",
+          "assets",
+          "relationships"
+        ],
+        "title": "TwinSnapshot",
+        "type": "object"
+      },
       "UnresolvedAlarm": {
         "properties": {
           "acknowledged_at": {
@@ -1913,6 +2091,79 @@
           }
         },
         "summary": "Get Plant Memory Graph",
+        "tags": [
+          "assets"
+        ]
+      }
+    },
+    "/api/v1/assets/twin": {
+      "get": {
+        "operationId": "get_twin_snapshot_api_v1_assets_twin_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "unit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unit Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 24,
+              "maximum": 48,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Twin Snapshot",
         "tags": [
           "assets"
         ]

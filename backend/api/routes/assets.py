@@ -69,6 +69,7 @@ def get_twin_snapshot(
     limit: int = Query(24, ge=1, le=48),
     offset: int = Query(0, ge=0),
 ) -> TwinSnapshot:
+    unit_filter = (unit_id or "").strip() or None
     with get_conn(site_id=site_id) as db:
         site_row = db.execute(
             "SELECT environment FROM sites WHERE site_id=:p0",
@@ -80,7 +81,7 @@ def get_twin_snapshot(
             """SELECT COUNT(*) AS n FROM assets
                WHERE site_id=:p0
                  AND (CAST(:p1 AS VARCHAR) IS NULL OR unit_id=:p1)""",
-            (site_id, unit_id),
+            (site_id, unit_filter),
         ).fetchone()["n"]
         rows = db.execute(
             """WITH page_assets AS (
@@ -114,7 +115,7 @@ def get_twin_snapshot(
                FROM page_assets pa
                LEFT JOIN counts c ON c.asset_id=pa.asset_id
                ORDER BY COALESCE(pa.unit_id,''), pa.asset_id""",
-            (site_id, unit_id, limit, offset),
+            (site_id, unit_filter, limit, offset),
         ).fetchall()
         rel_rows = db.execute(
             """WITH page_assets AS (
@@ -132,7 +133,7 @@ def get_twin_snapshot(
                WHERE r.site_id=:p0
                ORDER BY r.relationship_id
                LIMIT 501""",
-            (site_id, unit_id, limit, offset),
+            (site_id, unit_filter, limit, offset),
         ).fetchall()
 
     relationships_truncated = len(rel_rows) > 500

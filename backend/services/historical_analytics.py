@@ -545,18 +545,21 @@ def chattering(
             str(item["alarm_type"]),
         ),
     )
-    active = db.execute(
-        "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
-        (f.site_id,),
-    ).fetchone()
+    target_import_id = f.revision_id
+    if target_import_id is None:
+        active = db.execute(
+            "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+            (f.site_id,),
+        ).fetchone()
+        target_import_id = active["active_import_id"] if active else None
     chb = {"available": False, "reason": "No labeled workbook samples are active."}
-    if active:
+    if target_import_id:
         labels = db.execute(
             """SELECT source_sheet, chb_label, COUNT(*) AS n
                FROM historical_chb_samples
                WHERE site_id=:p0 AND import_id=:p1
                GROUP BY source_sheet, chb_label ORDER BY source_sheet, chb_label""",
-            (f.site_id, active["active_import_id"]),
+            (f.site_id, target_import_id),
         ).fetchall()
         if labels:
             chb = {

@@ -53,14 +53,33 @@ function Metric({
 
 export default function CaseStudyPage() {
   const [data, setData] = useState<CaseStudy | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
     api
       .caseStudy()
-      .then(setData)
-      .catch((err) => setError(err.message || "Case study is unavailable"));
-  }, []);
+      .then((res) => {
+        if (active && !controller.signal.aborted) setData(res);
+      })
+      .catch((err) => {
+        if (active && !controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Case study is unavailable");
+        }
+      })
+      .finally(() => {
+        if (active && !controller.signal.aborted) setLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [retryTick]);
 
   const available = data?.available === true;
 
@@ -69,7 +88,7 @@ export default function CaseStudyPage() {
       <CaseStory />
       <div id="case-context">
         <h1 className="text-xl font-bold flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-[#FFB547]" /> SAGD Case Study
+          <BookOpen className="w-5 h-5 text-[var(--warning)]" /> SAGD Case Study
         </h1>
         <p className="text-xs text-[var(--text-secondary)] mt-0.5">
           December 11, 2020 · calculated values are derived only from the active
@@ -77,16 +96,28 @@ export default function CaseStudyPage() {
         </p>
       </div>
 
-      {error ? (
-        <div role="alert" className="panel p-4 text-sm text-[#F05D70]">
-          {error}
+      {loading && !data && !error ? (
+        <div className="panel p-4 text-sm" role="status">
+          Loading authorized dataset status…
         </div>
       ) : null}
-      {!available && !error ? (
+      {error ? (
+        <div role="alert" className="panel p-4 text-sm flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[var(--danger)]">{error}</span>
+          <button
+            type="button"
+            onClick={() => setRetryTick((n) => n + 1)}
+            className="px-3 py-1.5 rounded border border-[var(--border)] text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {!loading && !available && !error ? (
         <div className="panel p-4 text-sm" role="status">
           <p className="font-semibold">Workbook calculations are unavailable</p>
           <p className="text-xs text-[var(--text-secondary)] mt-1">
-            {data?.reason || "Loading authorized dataset status…"} Import the
+            {data?.reason || "No active historical dataset revision is available."} Import the
             authorized workbook in Data Health. No case-study counts are
             substituted or inferred.
           </p>

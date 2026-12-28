@@ -485,7 +485,7 @@ export default function LiveAlarmFeedPage() {
                 View tag history
               </a>
               <LinkedCases
-                key={selected.event_id}
+                key={`cases-${selected.event_id}`}
                 eventId={selected.event_id}
               />
               <a
@@ -515,7 +515,7 @@ export default function LiveAlarmFeedPage() {
                 Create incident
               </button>
               <ActivationPanel
-                key={selected.event_id}
+                key={`ack-${selected.event_id}`}
                 eventId={selected.event_id}
                 onChanged={() => {
                   loadEvents().catch(() => {});

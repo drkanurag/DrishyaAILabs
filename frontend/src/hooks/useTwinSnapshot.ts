@@ -11,8 +11,14 @@ type SnapshotState = {
   error?: string;
 };
 
-export function useTwinSnapshot(siteId: string, offset: number, limit = 24) {
-  const key = JSON.stringify([siteId, offset, limit]);
+export function useTwinSnapshot(
+  siteId: string,
+  offset: number,
+  limit = 24,
+  unitId = "",
+) {
+  const normalizedUnit = unitId.trim();
+  const key = JSON.stringify([siteId, offset, limit, normalizedUnit]);
   const [state, setState] = useState<SnapshotState>({ key, loading: true });
   const [retry, setRetry] = useState(0);
   const refresh = useCallback(() => setRetry((value) => value + 1), []);
@@ -26,6 +32,7 @@ export function useTwinSnapshot(siteId: string, offset: number, limit = 24) {
       offset: String(offset),
       limit: String(limit),
     });
+    if (normalizedUnit) params.set("unit_id", normalizedUnit);
 
     setState((previous) =>
       previous.key === key
@@ -46,8 +53,14 @@ export function useTwinSnapshot(siteId: string, offset: number, limit = 24) {
           },
         );
         if (data.site_id !== siteId) throw new Error("Snapshot site mismatch");
-        if (!Array.isArray(data.assets) || !Array.isArray(data.relationships))
+        if (
+          !Array.isArray(data.assets) ||
+          !Array.isArray(data.relationships) ||
+          typeof data.total !== "number" ||
+          !Number.isFinite(data.total)
+        ) {
           throw new Error("Invalid twin snapshot");
+        }
         if (alive) setState({ key, data, loading: false });
       } catch (error) {
         if (alive && !controller.signal.aborted) {
@@ -55,7 +68,8 @@ export function useTwinSnapshot(siteId: string, offset: number, limit = 24) {
             key,
             data: previous.key === key ? previous.data : undefined,
             loading: false,
-            error: error instanceof Error ? error.message : "Snapshot unavailable",
+            error:
+              error instanceof Error ? error.message : "Snapshot unavailable",
           }));
         }
       } finally {
@@ -77,7 +91,7 @@ export function useTwinSnapshot(siteId: string, offset: number, limit = 24) {
       window.removeEventListener("alarm-update", onUpdate);
       document.removeEventListener("visibilitychange", onUpdate);
     };
-  }, [siteId, offset, limit, key, retry]);
+  }, [siteId, offset, limit, normalizedUnit, key, retry]);
 
   return {
     ...(state.key === key ? state : { key, loading: true }),
