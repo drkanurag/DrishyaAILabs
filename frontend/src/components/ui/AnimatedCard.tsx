@@ -35,7 +35,7 @@ export function AnimatedCard({
       whileHover={hoverMotion}
       whileTap={tapMotion}
       transition={{ duration: reduceMotion ? 0 : 0.24, ease: MOTION_EASE }}
-      className={`glass-card card-surface rounded-xl p-5 ${interactive ? "card-interactive" : ""} ${glow ? "glow-teal" : ""} ${className}`}
+      className={`glass-card card-surface min-w-0 rounded-xl p-5 ${interactive ? "card-interactive" : ""} ${glow ? "glow-teal" : ""} ${className}`}
     >
       {children}
     </motion.div>

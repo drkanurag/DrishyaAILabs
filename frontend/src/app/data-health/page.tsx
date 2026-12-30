@@ -13,7 +13,29 @@ import {
   type HistoricalDataQuality,
   type ImportResult,
 } from "@/services/api";
-import { ImportJobIndicator } from "@/components/animation/ImportJobIndicator";
+
+function StatusBadge({ status }: { status: string }) {
+  const normalized = status.toUpperCase();
+  const tone =
+    normalized === "COMPLETED"
+      ? "text-[var(--success)] border-[var(--success)]/40 bg-[var(--success)]/10"
+      : normalized === "FAILED"
+        ? "text-[var(--danger)] border-[var(--danger)]/40 bg-[var(--danger)]/10"
+        : normalized === "RUNNING"
+          ? "text-[var(--primary)] border-[var(--primary)]/40 bg-[var(--primary)]/10"
+          : "text-[var(--text-secondary)] border-[var(--border)] bg-[var(--surface)]";
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium ${tone}`}
+    >
+      <span
+        aria-hidden="true"
+        className="w-1.5 h-1.5 rounded-full bg-current"
+      />
+      {normalized}
+    </span>
+  );
+}
 
 function formatNumber(value: number | null | undefined) {
   return typeof value === "number" && Number.isFinite(value)
@@ -276,10 +298,6 @@ export default function DataHealthPage() {
             : "Status unavailable",
     },
   ];
-  const activeAnimatedJobId =
-    jobs.find((job) =>
-      ["PENDING", "QUEUED", "RUNNING"].includes(String(job.status)),
-    )?.job_id ?? null;
 
   return (
     <div className="space-y-6">
@@ -574,24 +592,7 @@ export default function DataHealthPage() {
               {["PENDING", "QUEUED", "RUNNING", "COMPLETED", "FAILED"].includes(
                 String(job.status),
               ) ? (
-                <ImportJobIndicator
-                  status={
-                    String(job.status) as
-                      | "PENDING"
-                      | "QUEUED"
-                      | "RUNNING"
-                      | "COMPLETED"
-                      | "FAILED"
-                  }
-                  progress={
-                    typeof job.progress === "number" ? job.progress : null
-                  }
-                  jobId={String(job.job_id)}
-                  animate={
-                    activeAnimatedJobId !== null &&
-                    String(job.job_id) === String(activeAnimatedJobId)
-                  }
-                />
+                <StatusBadge status={String(job.status)} />
               ) : (
                 <span>Import status unavailable</span>
               )}

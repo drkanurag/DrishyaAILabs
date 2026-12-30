@@ -26,6 +26,23 @@ class Settings:
     MAX_UPLOAD_BYTES = int(os.getenv("DRISHYA_MAX_UPLOAD_BYTES", "15728640"))
     SAGD_DATASET_PATH = os.getenv("DRISHYA_SAGD_DATASET_PATH")
     RATE_LIMIT_PER_MIN = int(os.getenv("DRISHYA_RATE_LIMIT_PER_MIN", "240"))
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-helium").strip() or "gemini-helium"
+    DRISHYA_AI_ENABLED = os.getenv("DRISHYA_AI_ENABLED", "false").lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    DRISHYA_AI_EXTERNAL_EVIDENCE_ALLOWED = os.getenv(
+        "DRISHYA_AI_EXTERNAL_EVIDENCE_ALLOWED", "false"
+    ).lower() in {"1", "true", "yes"}
+    DRISHYA_AI_TIMEOUT_SECONDS = float(os.getenv("DRISHYA_AI_TIMEOUT_SECONDS", "20"))
+    DRISHYA_AI_RATE_LIMIT_PER_MIN = int(
+        os.getenv("DRISHYA_AI_RATE_LIMIT_PER_MIN", "12")
+    )
+    DRISHYA_AI_MAX_OUTPUT_TOKENS = int(
+        os.getenv("DRISHYA_AI_MAX_OUTPUT_TOKENS", "1024")
+    )
     CORS_ORIGINS = [
         x.strip()
         for x in os.getenv(

@@ -185,7 +185,7 @@ def test_empty_database_reports_zero_records(tmp_path: Path) -> None:
         assert floods["time_in_flood_percent"] is None
         kpis = client.get("/api/v1/historical/kpis").json()["items"]
         next_alarm = next(
-            item for item in kpis if item["id"] == "next-alarm-top1-accuracy"
+            item for item in kpis if item["id"] == "next-alarm-category-accuracy"
         )
         assert next_alarm["actual"] is None
         assert next_alarm["operational_prediction_enabled"] is False

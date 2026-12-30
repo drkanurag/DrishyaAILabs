@@ -12,3 +12,4 @@ argon2-cffi==21.3.0
 PyJWT==2.15.1
 redis==7.1.0
 openpyxl==3.1.5
+google-genai==3.12.0

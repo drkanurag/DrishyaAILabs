@@ -55,9 +55,21 @@ class IncidentUpdate(BaseModel):
     summary: str | None = None
 
 
+class InvestigationContext(BaseModel):
+    section: str | None = Field(default=None, max_length=64)
+    revision_id: str | None = Field(default=None, max_length=64)
+    date_start: str | None = Field(default=None, max_length=32)
+    date_end: str | None = Field(default=None, max_length=32)
+    alarm_type: str | None = Field(default=None, max_length=32)
+    tag_name: str | None = Field(default=None, max_length=128)
+    plant_area: str | None = Field(default=None, max_length=32)
+    alarm_group: str | None = Field(default=None, max_length=64)
+
+
 class InvestigationRequest(BaseModel):
     site_id: str
     question: str = Field(..., min_length=3, max_length=1000)
+    context: InvestigationContext | None = None
 
 
 class FeedbackCreate(BaseModel):

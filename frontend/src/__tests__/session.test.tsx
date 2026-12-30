@@ -99,14 +99,10 @@ it("encodes filters without changing the site", async () => {
     .fn()
     .mockResolvedValue(Response.json({ items: [], total: 0 }));
   vi.stubGlobal("fetch", fetch);
-  await api.getEvents({
-    site_id: "West",
-    search: "Tag&site_id=East",
-    priority: "HIGH",
-  });
+  await api.historicalEvents("alarm_type=Flow&tag=Tag%26site_id%3DEast", 50, 0, "occurred_at", "asc", "West");
   const url = new URL(fetch.mock.calls[0][0], location.origin);
   expect(url.searchParams.getAll("site_id")).toEqual(["West"]);
-  expect(url.searchParams.get("search")).toBe("Tag&site_id=East");
+  expect(url.searchParams.get("tag")).toBe("Tag&site_id=East");
 });
 
 it("terminates an unresponsive request and dispatches a retryable error", async () => {

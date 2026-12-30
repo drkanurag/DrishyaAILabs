@@ -3,12 +3,6 @@
   "version": "2.0.0",
   "private": true,
   "scripts": {
-    "prepare:dotlottie": "node scripts/prepare_lottie_runtime.mjs",
-    "prepare:lottie": "node scripts/generate_lottie_assets.mjs",
-    "predev": "npm run prepare:lottie && npm run prepare:dotlottie",
-    "prebuild": "npm run prepare:lottie && npm run prepare:dotlottie",
-    "pretypecheck": "npm run prepare:lottie && npm run prepare:dotlottie",
-    "pretest": "npm run prepare:lottie && npm run prepare:dotlottie",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -19,17 +13,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@lottiefiles/dotlottie-react": "^0.22.5",
-    "@react-three/drei": "^10.7.9",
-    "@react-three/fiber": "^9.8.2",
-    "@xyflow/react": "^12.4.2",
     "lucide-react": "^0.475.0",
     "motion": "^12.4.7",
     "next": "^15.1.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "recharts": "^2.15.1",
-    "three": "^0.188.0"
+    "recharts": "^2.15.1"
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "^15.5.29",

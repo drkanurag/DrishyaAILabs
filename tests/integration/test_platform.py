@@ -490,28 +490,55 @@ def test_select_and_restore_experiment(client):
 
 
 def test_provider_cannot_add_sources(client, monkeypatch):
-    from backend.services import copilot_service as service
+    import json
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from backend.app.config import settings
 
     login(client)
-    monkeypatch.setenv("DRISHYA_RAG_URL", "https://test.invalid")
-    monkeypatch.setenv("DRISHYA_RAG_KEY", "test-only")
+    monkeypatch.setattr(settings, "DRISHYA_AI_ENABLED", True)
+    monkeypatch.setattr(settings, "DRISHYA_AI_EXTERNAL_EVIDENCE_ALLOWED", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "AIzaFAKEKEY1234567890")
 
-    class Response:
-        def raise_for_status(self):
-            return None
+    class FakeInteractions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                steps=[],
+                output_text=json.dumps(
+                    {
+                        "status": "ANSWERED",
+                        "summary": "Attempted invented citation.",
+                        "verified_findings": [],
+                        "suggested_review_steps": [],
+                        "limitations": [],
+                        "citation_ids": ["INCIDENT:made-up"],
+                        "related_dashboard_section": "historical",
+                    }
+                ),
+            )
 
-        def json(self):
-            return {"citation_ids": ["INCIDENT:made-up"]}
+    fake_genai = types.ModuleType("google.genai")
+    fake_genai.Client = lambda **kwargs: SimpleNamespace(interactions=FakeInteractions())
+    fake_google = types.ModuleType("google")
+    fake_google.genai = fake_genai
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
 
-    monkeypatch.setattr(service.httpx, "post", lambda *args, **kwargs: Response())
+    # Seed an approved procedure so local evidence exists when provider output fails validation.
+    client.post(
+        "/api/v1/documents",
+        json={"title": "PI-204A review note", "content": "Inspect PI-204A pressure trends."},
+    )
     answer = client.post(
         "/api/v1/investigations", json={"site_id": SITE, "question": "Why PI-204A?"}
     ).json()
-    assert answer["status"] == "LLM_UNAVAILABLE" and answer["citations"]
+    assert answer["status"] == "PROVIDER_UNAVAILABLE" and answer["citations"]
     assert all("made-up" not in item["source_id"] for item in answer["citations"])
     wrong = client.post(
         "/api/v1/investigations",
-        json={"site_id": SITE, "question": "Why repeated ZZ-9999?"},
+        json={"site_id": SITE, "question": "Unknown asset ZZ-9999?"},
     ).json()
     assert wrong["status"] == "INSUFFICIENT_EVIDENCE" and not wrong["citations"]
 

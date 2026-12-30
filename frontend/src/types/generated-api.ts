@@ -715,6 +715,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/historical/model-evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Evaluation */
+        get: operations["model_evaluation_api_v1_historical_model_evaluation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/historical/overview": {
         parameters: {
             query?: never;
@@ -724,6 +741,23 @@ export interface paths {
         };
         /** Overview */
         get: operations["overview_api_v1_historical_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/historical/tag-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tag History */
+        get: operations["tag_history_api_v1_historical_tag_history_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -808,11 +842,35 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Investigations */
+        /**
+         * List Investigations
+         * @description Return ONLY the authenticated user's own conversation history at this site.
+         */
         get: operations["list_investigations_api_v1_investigations_get"];
         put?: never;
         /** Create Investigation */
         post: operations["create_investigation_api_v1_investigations_post"];
+        /**
+         * Clear My Investigations
+         * @description Delete ONLY the authenticated user's own conversation history at this site.
+         */
+        delete: operations["clear_my_investigations_api_v1_investigations_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/investigations/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Assistant Status */
+        get: operations["assistant_status_api_v1_investigations_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1586,8 +1644,28 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** InvestigationContext */
+        InvestigationContext: {
+            /** Alarm Group */
+            alarm_group?: string | null;
+            /** Alarm Type */
+            alarm_type?: string | null;
+            /** Date End */
+            date_end?: string | null;
+            /** Date Start */
+            date_start?: string | null;
+            /** Plant Area */
+            plant_area?: string | null;
+            /** Revision Id */
+            revision_id?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Tag Name */
+            tag_name?: string | null;
+        };
         /** InvestigationRequest */
         InvestigationRequest: {
+            context?: components["schemas"]["InvestigationContext"] | null;
             /** Question */
             question: string;
             /** Site Id */
@@ -3022,7 +3100,13 @@ export interface operations {
                 window_minutes?: number;
                 start?: string | null;
                 end?: string | null;
+                tag?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
                 revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
             };
             header?: never;
             path?: never;
@@ -3168,7 +3252,13 @@ export interface operations {
                 threshold?: number;
                 start?: string | null;
                 end?: string | null;
+                tag?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
                 revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
             };
             header?: never;
             path?: never;
@@ -3247,6 +3337,26 @@ export interface operations {
             };
         };
     };
+    model_evaluation_api_v1_historical_model_evaluation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     overview_api_v1_historical_overview_get: {
         parameters: {
             query?: {
@@ -3259,6 +3369,46 @@ export interface operations {
                 revision_id?: string | null;
                 plant_area?: string | null;
                 shift?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tag_history_api_v1_historical_tag_history_get: {
+        parameters: {
+            query: {
+                tag: string;
+                start?: string | null;
+                end?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
+                revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -3539,6 +3689,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_my_investigations_api_v1_investigations_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    assistant_status_api_v1_investigations_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

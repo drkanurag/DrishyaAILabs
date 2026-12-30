@@ -8,6 +8,7 @@ export type Profile = {
   engineer_review?: boolean;
   sites: { site_id: string; name: string; role: string; environment: string }[];
 };
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -16,6 +17,7 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
 let contextGeneration = 0;
 export function getContextGeneration() {
   return contextGeneration;
@@ -23,12 +25,14 @@ export function getContextGeneration() {
 export function invalidateContext() {
   contextGeneration += 1;
 }
+
 export let site = "";
 export let profile: Profile;
 export let hours = 24;
 export let role = "";
 export let username = "";
 export let environment = "";
+
 export function activate(user: Profile, range = hours) {
   if (site !== user.site_id || profile?.user_id !== user.user_id) {
     invalidateContext();
@@ -40,6 +44,7 @@ export function activate(user: Profile, range = hours) {
   hours = range;
   environment = user.sites.find((s) => s.site_id === site)?.environment || "";
 }
+
 export function deactivate() {
   invalidateContext();
   profile = undefined as unknown as Profile;
@@ -48,16 +53,19 @@ export function deactivate() {
   username = "";
   environment = "";
 }
+
 export function scoped(path: string) {
   const url = new URL(path, location.origin);
   if (
     site &&
     !url.pathname.match(/auth\/(login|csrf)$/) &&
     !url.searchParams.has("site_id")
-  )
+  ) {
     url.searchParams.set("site_id", site);
+  }
   return url.pathname + url.search;
 }
+
 export type RequestOptions = RequestInit & {
   suppressGlobalError?: boolean;
   failureScope?: "local" | "global";
@@ -75,8 +83,9 @@ export async function request<T>(
     ...fetchInit
   } = init;
   const headers = new Headers(fetchInit.headers);
-  if (fetchInit.body && !headers.has("Content-Type"))
+  if (fetchInit.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
   if (fetchInit.method && fetchInit.method !== "GET") {
     const csrf = document.cookie.match(/(?:^|;\s*)drishya_csrf=([^;]+)/)?.[1];
     if (csrf) headers.set("X-CSRF-Token", decodeURIComponent(csrf));
@@ -104,27 +113,25 @@ export async function request<T>(
     });
     const body =
       res.status === 204 ? undefined : await res.json().catch(() => null);
-    if (!res.ok)
+    if (!res.ok) {
       throw new ApiError(
         typeof body?.detail === "string"
           ? body.detail
           : "Request failed (" + res.status + ")",
         res.status,
       );
+    }
     if (body === null) throw new ApiError("Invalid server response", 502);
     return body as T;
   } catch (e) {
     if (fetchInit.signal?.aborted) throw e;
     if (controller.signal.aborted && timedOut) {
       const timeoutError = new ApiError("Request timed out", 504);
-      if (
-        stillCurrent() &&
-        failureScope === "global" &&
-        !suppressGlobalError
-      )
+      if (stillCurrent() && failureScope === "global" && !suppressGlobalError) {
         window.dispatchEvent(
           new CustomEvent("api-failure", { detail: timeoutError }),
         );
+      }
       throw timeoutError;
     }
     const err =
@@ -137,16 +144,19 @@ export async function request<T>(
       !path.includes("/auth/csrf") &&
       (err.status === 401 ||
         (failureScope === "global" && !suppressGlobalError))
-    )
+    ) {
       window.dispatchEvent(new CustomEvent("api-failure", { detail: err }));
+    }
     throw err;
   } finally {
     clearTimeout(timer);
     fetchInit.signal?.removeEventListener("abort", cancel);
   }
 }
+
 export const post = <T = unknown>(path: string, body?: unknown) =>
   request<T>("/api/v1/" + path, { method: "POST", body: JSON.stringify(body) });
+
 export function csv(name: string, rows: object[]) {
   if (!rows.length) return;
   const quote = (cell: unknown) => {
@@ -210,6 +220,7 @@ export type HistoricalOverview = {
   severity: { severity: number; count: number }[];
   alarm_types: { alarm_type: string; count: number }[];
   plant_area: { plant_area: string; count: number }[];
+  grouping_counts?: { alarm_group: string; count: number }[];
   note: string;
 };
 
@@ -226,11 +237,45 @@ export type HistoricalTags = {
     alarm_group: string;
     alarm_type: string;
     count: number;
+    share_pct?: number;
+    cum_pct?: number;
+    avg_repeat_interval_min?: number | null;
     first_at: string;
     last_at: string;
   }[];
   groups: { alarm_group: string; count: number }[];
+  pareto?: {
+    total_records: number;
+    total_tags: number;
+    tags_for_50pct: number;
+    tags_for_80pct: number;
+    top_10_share_pct: number;
+  };
   tag_count: number;
+};
+
+export type HistoricalTagHistory = {
+  tag_name: string;
+  total: number;
+  first_at?: string;
+  last_at?: string;
+  peak_60_second_count: number;
+  case_chattering_proxy: boolean;
+  peak_30_minute_count: number;
+  median_gap_seconds: number | null;
+  severity_counts: Record<string, number>;
+  groups: string[];
+  alarm_types: string[];
+  items: {
+    record_id: string;
+    occurred_at: string;
+    severity: number;
+    alarm_group: string;
+    alarm_type: string;
+    plant_area: string;
+    source_sheet: string;
+    source_row_id: number;
+  }[];
 };
 
 export type HistoricalEvents = {
@@ -270,10 +315,12 @@ export type HistoricalFloods = {
     alarm_records: number;
     peak_rolling_alarm_count: number;
     severity_distribution: Record<string, number>;
+    alarm_type_distribution?: Record<string, number>;
     affected_tags: string[];
     repeated_record_count: number;
   }[];
   episode_count: number;
+  peak_rolling_alarm_count?: number;
   monthly: { month: string; floods: number }[];
   time_in_flood_seconds: number;
   monitored_time_seconds: number | null;
@@ -299,9 +346,11 @@ export type HistoricalChattering = {
     distinct_pattern_count: number;
     repeated_record_count: number;
     peak_60_second_count: number;
+    peak_60_second_identity?: number;
     case_chattering_proxy: boolean;
     peak_30_minute_count: number;
     recurring_30_minute: boolean;
+    avg_repeat_gap_seconds?: number | null;
   }[];
   identity_count: number;
   case_proxy_count: number;
@@ -316,6 +365,17 @@ export type HistoricalChattering = {
   note: string;
 };
 
+export type ChronologicalTransitionMatrix = {
+  scope: string;
+  max_gap_minutes: number;
+  counts: Record<string, Record<string, number>>;
+  probabilities: Record<string, Record<string, number>>;
+  row_transition_counts: Record<string, number>;
+  excluded_equal_timestamps: number;
+  excluded_large_gaps: number;
+  eligible_transitions: number;
+};
+
 export type HistoricalMarkov = {
   available: boolean;
   reason?: string;
@@ -327,6 +387,8 @@ export type HistoricalMarkov = {
   ties?: Record<string, string[]>;
   chronological_training_counts?: Record<string, Record<string, number>>;
   chronological_training_probabilities?: Record<string, Record<string, number>>;
+  chronological_live?: ChronologicalTransitionMatrix;
+  chronological_evaporator?: ChronologicalTransitionMatrix;
   chronological_evaluation?: {
     status: string;
     split_method?: string;
@@ -365,6 +427,65 @@ export type CaseStudy = {
   };
   coverage_warning?: string;
   source: string;
+};
+
+export type ModelMetricSet = {
+  recall?: number;
+  precision?: number;
+  specificity?: number;
+  f1?: number;
+  balanced_accuracy?: number;
+  roc_auc?: number;
+  pr_auc?: number;
+  confusion_matrix?: { tp: number; fn: number; fp: number; tn: number };
+  [key: string]: unknown;
+};
+
+export type HistoricalModelEvaluation = {
+  dataset_version: string | null;
+  protocol: Record<string, unknown> | null;
+  recommended_model: string;
+  deployment_allowed: boolean;
+  chattering_classification: {
+    models: Array<{
+      id: string;
+      name: string;
+      validation: ModelMetricSet;
+      test_sheet_overlapping: ModelMetricSet;
+      threshold_selection: Record<string, unknown>;
+      recommended_experimental: boolean;
+      deployment_eligible: boolean;
+    }>;
+    data_quality: Record<string, unknown> | null;
+    duplicate_findings: Record<string, unknown> | null;
+    midterm_comparison: {
+      note: string;
+      overlapping_test_sheet_warning: string;
+    };
+    chb_profile: Record<string, unknown> | null;
+  };
+  flood_forecast_research: {
+    status: string;
+    models_evaluated: string[];
+    recorded_xgboost_test_recall: number;
+    recorded_xgboost_detected: string;
+    operational_enabled: boolean;
+    note: string;
+  };
+  next_alarm_category: {
+    status: string;
+    target_accuracy: number;
+    operational_enabled: boolean;
+    end_term_presentation_comparison: Array<{
+      model: string;
+      accuracy: number;
+      notes: string;
+    }>;
+    earlier_chronological_note: string;
+    note: string;
+  };
+  audit_summary: Record<string, unknown> | null;
+  source_artifacts: string[];
 };
 
 export type ImportResult = {
@@ -486,6 +607,20 @@ export const api = {
       ),
       opts,
     ),
+  historicalTagHistory: (
+    tag: string,
+    query = "",
+    limit = 100,
+    siteId?: string,
+    opts?: RequestOptions,
+  ) =>
+    request<HistoricalTagHistory>(
+      withSite(
+        `/api/v1/historical/tag-history?tag=${encodeURIComponent(tag)}&limit=${limit}&${query}`,
+        siteId,
+      ),
+      opts,
+    ),
   historicalEvents: (
     query = "",
     limit = 50,
@@ -526,7 +661,18 @@ export const api = {
       ),
       opts,
     ),
-  caseStudy: () => request<CaseStudy>("/api/v1/historical/case-study"),
+  historicalKpis: (siteId?: string, opts?: RequestOptions) =>
+    request<{ site_id: string; items: import("@/types/plant").HistoricalKpiItem[] }>(
+      withSite("/api/v1/historical/kpis", siteId),
+      opts,
+    ),
+  historicalModelEvaluation: (siteId?: string, opts?: RequestOptions) =>
+    request<HistoricalModelEvaluation>(
+      withSite("/api/v1/historical/model-evaluation", siteId),
+      opts,
+    ),
+  caseStudy: (siteId?: string, opts?: RequestOptions) =>
+    request<CaseStudy>(withSite("/api/v1/historical/case-study", siteId), opts),
   uploadDataset: async (
     file: File,
     mode: "dry_run" | "apply",
@@ -566,13 +712,14 @@ export const api = {
         signal: controller.signal,
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok)
+      if (!res.ok) {
         throw new ApiError(
           typeof body?.detail === "string"
             ? body.detail
             : "Import failed (" + res.status + ")",
           res.status,
         );
+      }
       return body as DatasetImportJob;
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -591,167 +738,35 @@ export const api = {
       options.signal?.removeEventListener("abort", onExternalAbort);
     }
   },
-  getOverview: (
-    siteId = site,
-    hours = 24,
-    signal?: AbortSignal,
-    suppressGlobalError = false,
+  assistantStatus: (siteId?: string, opts?: RequestOptions) =>
+    request<import("@/types/plant").AssistantStatus>(
+      withSite("/api/v1/investigations/status", siteId),
+      opts,
+    ),
+  askCopilot: (
+    question: string,
+    context?: import("@/types/plant").AssistantContext,
+    opts?: RequestOptions,
   ) =>
-    request<import("@/types/plant").OverviewMetrics>(
-      `/api/v1/metrics/overview?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
-      { signal, suppressGlobalError },
-    ),
-  getEvents: (params: Record<string, string | number | undefined> = {}) => {
-    const qs = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== "") qs.set(k, String(v));
-    });
-    return request<import("@/types/plant").EventPage>(
-      `/api/v1/events?${qs.toString()}`,
-    );
-  },
-  simulateEvent: (siteId = site, tagName?: string, count = 1) => {
-    const qs = new URLSearchParams({ site_id: siteId, count: String(count) });
-    if (tagName) qs.set("tag_name", tagName);
-    return request<{ status: string; count: number }>(
-      `/api/v1/events/simulate?${qs.toString()}`,
-      { method: "POST" },
-    );
-  },
-  acknowledgeAlarm: (alarmId: string) =>
-    request<{
-      status: string;
-      acknowledged_at: string;
-      acknowledged_by: string;
-    }>(`/api/v1/alarms/${alarmId}/acknowledge`, {
-      method: "POST",
-    }),
-  getFloods: (siteId = site, hours = 24) =>
-    request<import("@/types/plant").FloodsResponse>(
-      `/api/v1/metrics/floods?site_id=${siteId}&hours=${hours}`,
-    ),
-  getBadActors: (
-    siteId = site,
-    hours = 24,
-    signal?: AbortSignal,
-    suppressGlobalError = false,
-  ) =>
-    request<import("@/types/plant").BadActorsResponse>(
-      `/api/v1/metrics/bad-actors?site_id=${encodeURIComponent(siteId)}&hours=${hours}`,
-      { signal, suppressGlobalError },
-    ),
-  getChatteringTags: (siteId = site, hours = 24) =>
-    request<import("@/types/plant").ChatteringResponse>(
-      `/api/v1/metrics/chattering?site_id=${siteId}&hours=${hours}`,
-    ),
-  predictChattering: (
-    tag_name: string,
-    asset_id: string,
-    console_id?: string,
-  ) =>
-    request<import("@/types/plant").ChatteringPrediction>(
-      "/api/v1/predictions/chattering",
-      {
-        method: "POST",
-        body: JSON.stringify({ site_id: site, tag_name, asset_id, console_id }),
-      },
-    ),
-  predictNextAlarm: (current_alarm_type: string, asset_id?: string) => {
-    const qs = new URLSearchParams({ current_alarm_type });
-    if (asset_id) qs.set("asset_id", asset_id);
-    return request<import("@/types/plant").NextAlarmPrediction>(
-      `/api/v1/predictions/next-alarm?${qs.toString()}`,
-    );
-  },
-  getModelRegistry: () =>
-    request<{ updated_at: string; models: Array<Record<string, unknown>> }>(
-      "/api/v1/models/registry",
-    ),
-  getModelDrift: (siteId = site) =>
-    request<Record<string, unknown>>(`/api/v1/models/drift?site_id=${siteId}`),
-  getPlantGraph: (siteId = site, options: RequestOptions = {}) => {
-    const params = new URLSearchParams({ site_id: siteId });
-    return request<{
-      nodes: Array<Record<string, unknown>>;
-      edges: Array<Record<string, unknown>>;
-    }>(`/api/v1/assets/graph?${params.toString()}`, {
-      ...options,
-      failureScope: options.failureScope ?? "local",
-    });
-  },
-  getIncidents: (siteId = site) =>
-    request<{ items: import("@/types/plant").IncidentRecord[] }>(
-      `/api/v1/incidents?site_id=${siteId}`,
-    ),
-  createIncident: (payload: {
-    title: string;
-    summary: string;
-    severity: string;
-    asset_id?: string;
-    event_ids?: string[];
-  }) =>
-    request<{ incident_id: string }>("/api/v1/incidents", {
-      method: "POST",
-      body: JSON.stringify({ site_id: site, ...payload }),
-    }),
-  runWhatIf: (payload: {
-    suppress_chattering_window_minutes: number;
-    min_on_delay_seconds: number;
-    exclude_tags: string[];
-    group_seconds: number;
-    baseline_seconds?: number;
-    proposed_seconds?: number;
-    end?: string;
-    hours: number;
-  }) =>
-    request<Record<string, unknown>>("/api/v1/simulations/what-if", {
-      method: "POST",
-      body: JSON.stringify({ site_id: site, ...payload }),
-    }),
-  askCopilot: (question: string) =>
     request<import("@/types/plant").InvestigationRecord>(
       "/api/v1/investigations",
-      { method: "POST", body: JSON.stringify({ site_id: site, question }) },
+      {
+        ...opts,
+        method: "POST",
+        suppressGlobalError: opts?.suppressGlobalError ?? true,
+        timeoutMs: opts?.timeoutMs ?? 30_000,
+        body: JSON.stringify({ site_id: site, question, context }),
+      },
     ),
-  getInvestigations: () =>
+  getInvestigations: (siteId?: string, opts?: RequestOptions) =>
     request<{ items: import("@/types/plant").InvestigationRecord[] }>(
-      "/api/v1/investigations",
+      withSite("/api/v1/investigations", siteId),
+      opts,
     ),
-  getShiftReport: (shiftName = "Day Shift (06:00-14:00)", hours = 8) =>
-    request<Record<string, unknown>>(
-      `/api/v1/reports/shift?shift_name=${encodeURIComponent(shiftName)}&hours=${hours}`,
-    ),
-  getRationalization: () =>
-    request<{ items: Array<Record<string, unknown>> }>(
-      "/api/v1/rationalization",
-    ),
-  proposeRationalization: (payload: {
-    tag_name: string;
-    canonical_alarm_id?: string;
-    asset_id?: string;
-    console_id?: string;
-    alarm_type?: string;
-    current_priority: string;
-    proposed_priority: string;
-    justification: string;
-    impact_analysis?: string;
-  }) =>
-    request<{
-      request_id: string;
-      canonical_alarm_id?: string | null;
-      identity_status?: string;
-    }>("/api/v1/rationalization", {
-      method: "POST",
-      body: JSON.stringify({ site_id: site, ...payload }),
-    }),
-  reviewRationalization: (
-    requestId: string,
-    status: string,
-    review_note?: string,
-  ) =>
-    request<{ request_id: string; status: string }>(
-      `/api/v1/rationalization/${requestId}`,
-      { method: "PATCH", body: JSON.stringify({ status, review_note }) },
+  clearInvestigations: (siteId?: string, opts?: RequestOptions) =>
+    request<{ deleted: number }>(
+      withSite("/api/v1/investigations", siteId),
+      { ...opts, method: "DELETE", suppressGlobalError: true },
     ),
   submitFeedback: (payload: {
     target_type: string;
