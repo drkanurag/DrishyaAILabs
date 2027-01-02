@@ -10,6 +10,7 @@ repetition proxy, and floods are plant-wide.
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -118,8 +119,15 @@ def _bucket(expr: str, bucket: str, pg: bool) -> str:
     if bucket == "month":
         return f"to_char({expr}, 'YYYY-MM')" if pg else f"strftime('%Y-%m', {expr})"
     if bucket == "week":
+        if pg:
+            return f"to_char({expr}, 'IYYY-\"W\"IW')"
+        # Compute ISO 8601 week-year and week number in SQLite:
+        # shift date to Thursday of the same ISO week (Monday=0 .. Sunday=6),
+        # then take that Thursday's year and ordinal week.
+        thu = f"date({expr}, '-' || ((CAST(strftime('%w', {expr}) AS INTEGER) + 6) % 7) || ' days', '+3 days')"
         return (
-            f"to_char({expr}, 'IYYY-\"W\"IW')" if pg else f"strftime('%Y-%W', {expr})"
+            f"strftime('%Y', {thu}) || '-W' || "
+            f"printf('%02d', ((CAST(strftime('%j', {thu}) AS INTEGER) - 1) / 7) + 1)"
         )
     if bucket == "day":
         return (
@@ -190,6 +198,11 @@ def overview(db: Database, f: Filter) -> dict[str, Any]:
             WHERE {f.where} AND is_3k_series""",
         tuple(f.params),
     ).fetchone()
+    groups = db.execute(
+        f"""SELECT alarm_group, COUNT(*) AS n FROM historical_alarm_observations
+            WHERE {f.where} GROUP BY alarm_group ORDER BY n DESC""",
+        tuple(f.params),
+    ).fetchall()
     return {
         "range": _range_metadata(db, f),
         "totals": {
@@ -212,6 +225,9 @@ def overview(db: Database, f: Filter) -> dict[str, Any]:
         ],
         "plant_area": [
             {"plant_area": r["plant_area"], "count": int(r["n"])} for r in areas
+        ],
+        "grouping_counts": [
+            {"alarm_group": r["alarm_group"], "count": int(r["n"])} for r in groups
         ],
         "note": "Timestamp-only log: no ACTIVE/CLEARED state and no console ids.",
     }
@@ -315,24 +331,63 @@ def tags(
             ORDER BY n {direction}, tag_name LIMIT :{limit_param}""",
         tuple(f.params) + (limit,),
     ).fetchall()
-    distinct = db.execute(
-        f"""SELECT COUNT(DISTINCT tag_name) AS n FROM historical_alarm_observations
-            WHERE {f.where}""",
+    totals = db.execute(
+        f"""SELECT COUNT(*) AS records, COUNT(DISTINCT tag_name) AS n
+            FROM historical_alarm_observations WHERE {f.where}""",
         tuple(f.params),
     ).fetchone()
-    return {
-        "order": order,
-        "tags": [
+    total_records = int(totals["records"] or 0)
+    distinct_tags = int(totals["n"] or 0)
+
+    # Compute Pareto concentration stats from descending per-tag totals.
+    pareto_rows = db.execute(
+        f"""SELECT tag_name, COUNT(*) AS n FROM historical_alarm_observations
+            WHERE {f.where} GROUP BY tag_name ORDER BY n DESC, tag_name""",
+        tuple(f.params),
+    ).fetchall()
+    cum = 0
+    tags_for_50 = 0
+    tags_for_80 = 0
+    top_10_sum = 0
+    for idx, pr in enumerate(pareto_rows, start=1):
+        cnt = int(pr["n"])
+        cum += cnt
+        if idx <= 10:
+            top_10_sum += cnt
+        if total_records > 0:
+            if not tags_for_50 and cum / total_records >= 0.50:
+                tags_for_50 = idx
+            if not tags_for_80 and cum / total_records >= 0.80:
+                tags_for_80 = idx
+
+    running_share = 0.0
+    out_tags = []
+    for r in rows:
+        cnt = int(r["n"])
+        share = round(100.0 * cnt / total_records, 2) if total_records > 0 else 0.0
+        running_share = round(running_share + share, 2)
+        avg_gap_min: float | None = None
+        if cnt > 1:
+            span_s = (
+                _as_datetime(r["last_at"]) - _as_datetime(r["first_at"])
+            ).total_seconds()
+            avg_gap_min = round((span_s / (cnt - 1)) / 60.0, 2)
+        out_tags.append(
             {
                 "tag_name": r["tag_name"],
                 "alarm_group": r["alarm_group"],
                 "alarm_type": r["alarm_type"],
-                "count": int(r["n"]),
+                "count": cnt,
+                "share_pct": share,
+                "cum_pct": min(running_share, 100.0),
+                "avg_repeat_interval_min": avg_gap_min,
                 "first_at": str(r["first_at"]),
                 "last_at": str(r["last_at"]),
             }
-            for r in rows
-        ],
+        )
+    return {
+        "order": order,
+        "tags": out_tags,
         "groups": [
             {"alarm_group": r["alarm_group"], "count": int(r["n"])}
             for r in db.execute(
@@ -341,8 +396,99 @@ def tags(
                 tuple(f.params),
             ).fetchall()
         ],
-        "count": len(rows),
-        "tag_count": int(distinct["n"]),
+        "pareto": {
+            "total_records": total_records,
+            "total_tags": distinct_tags,
+            "tags_for_50pct": tags_for_50,
+            "tags_for_80pct": tags_for_80,
+            "top_10_share_pct": round(100.0 * top_10_sum / total_records, 2)
+            if total_records > 0
+            else 0.0,
+        },
+        "count": len(out_tags),
+        "tag_count": distinct_tags,
+    }
+
+
+def tag_history(
+    db: Database, f: Filter, tag_name: str, limit: int = 100
+) -> dict[str, Any]:
+    """Return bounded chronological observations and repeat metrics for one exact tag."""
+    tag_filter = Filter(
+        f.site_id,
+        start=f.start,
+        end=f.end,
+        tag=tag_name,
+        alarm_group=f.alarm_group,
+        alarm_type=f.alarm_type,
+        severity=f.severity,
+        revision_id=f.revision_id,
+        plant_area=f.plant_area,
+        shift=f.shift,
+        postgres=f.postgres,
+    )
+    rows = db.execute(
+        f"""SELECT record_id, occurred_at, severity, alarm_group, alarm_type,
+                   plant_area, source_sheet, source_row_id, duplicate_fingerprint
+            FROM historical_alarm_observations WHERE {tag_filter.where}
+            ORDER BY occurred_at, source_row_id""",
+        tuple(tag_filter.params),
+    ).fetchall()
+    if not rows:
+        return {
+            "tag_name": tag_name,
+            "total": 0,
+            "peak_60_second_count": 0,
+            "case_chattering_proxy": False,
+            "peak_30_minute_count": 0,
+            "median_gap_seconds": None,
+            "severity_counts": {},
+            "groups": [],
+            "alarm_types": [],
+            "items": [],
+        }
+    times = [_as_datetime(r["occurred_at"]) for r in rows]
+    gaps = [
+        (times[i] - times[i - 1]).total_seconds()
+        for i in range(1, len(times))
+        if times[i] >= times[i - 1]
+    ]
+    gaps_sorted = sorted(gaps)
+    median_gap = (
+        gaps_sorted[len(gaps_sorted) // 2] if gaps_sorted else None
+    )
+    sev_counts: dict[str, int] = {}
+    for r in rows:
+        k = str(int(r["severity"]))
+        sev_counts[k] = sev_counts.get(k, 0) + 1
+    peak_60 = peak_count(times, 60)
+    peak_1800 = peak_count(times, 1800)
+    recent_slice = rows[-limit:]
+    return {
+        "tag_name": tag_name,
+        "total": len(rows),
+        "first_at": str(rows[0]["occurred_at"]),
+        "last_at": str(rows[-1]["occurred_at"]),
+        "peak_60_second_count": peak_60,
+        "case_chattering_proxy": peak_60 >= 3,
+        "peak_30_minute_count": peak_1800,
+        "median_gap_seconds": round(median_gap, 1) if median_gap is not None else None,
+        "severity_counts": sev_counts,
+        "groups": sorted({str(r["alarm_group"]) for r in rows}),
+        "alarm_types": sorted({str(r["alarm_type"]) for r in rows}),
+        "items": [
+            {
+                "record_id": r["record_id"],
+                "occurred_at": str(r["occurred_at"]),
+                "severity": int(r["severity"]),
+                "alarm_group": str(r["alarm_group"]),
+                "alarm_type": str(r["alarm_type"]),
+                "plant_area": str(r["plant_area"]),
+                "source_sheet": str(r["source_sheet"]),
+                "source_row_id": int(r["source_row_id"]),
+            }
+            for r in recent_slice
+        ],
     }
 
 
@@ -373,8 +519,26 @@ def floods(
         shift=f.shift,
         postgres=f.postgres,
     )
+    scope_parts = []
+    if f.plant_area:
+        scope_parts.append(f"area={f.plant_area}")
+    if f.alarm_group:
+        scope_parts.append(f"group={f.alarm_group}")
+    if f.alarm_type:
+        scope_parts.append(f"type={f.alarm_type}")
+    if f.severity is not None:
+        scope_parts.append(f"severity={f.severity}")
+    if f.tag:
+        scope_parts.append(f"tag={f.tag}")
+    if f.shift:
+        scope_parts.append(f"shift={f.shift}")
+    scope_label = (
+        f"filtered scope ({', '.join(scope_parts)}); source has no console identities"
+        if scope_parts
+        else "plant-wide; source has no console identities"
+    )
     rows = db.execute(
-        f"""SELECT occurred_at, tag_name, severity, duplicate_fingerprint
+        f"""SELECT occurred_at, tag_name, severity, alarm_type, duplicate_fingerprint
             FROM historical_alarm_observations WHERE {scan.where}
             ORDER BY occurred_at, source_row_id""",
         tuple(scan.params),
@@ -386,7 +550,7 @@ def floods(
                 "window_minutes": window_minutes,
                 "threshold": threshold,
                 "definition": f"more than {threshold} alarm records in a closed {window_minutes}-minute window",
-                "scope": "plant-wide; source has no console identities",
+                "scope": scope_label,
             },
             "episodes": [],
             "episode_count": 0,
@@ -409,22 +573,24 @@ def floods(
         start=start,
         end=end,
     )
-    episodes = []
+    episodes: list[dict[str, Any]] = []
+    lo = 0
     for episode_start, episode_end in clipped:
         source_episode = next(
             item
             for item in intervals
             if item["started_at"] <= episode_start < item["ended_at"]
         )
-        contributing = [
-            row
-            for row, timestamp in zip(rows, times)
-            if episode_start <= timestamp < episode_end
-        ]
+        lo = bisect_left(times, episode_start, lo=lo)
+        hi = bisect_left(times, episode_end, lo=lo)
+        contributing = rows[lo:hi]
         severity_counts: dict[str, int] = {}
+        type_counts: dict[str, int] = {}
         for row in contributing:
             severity = str(int(row["severity"]))
             severity_counts[severity] = severity_counts.get(severity, 0) + 1
+            atype = str(row["alarm_type"])
+            type_counts[atype] = type_counts.get(atype, 0) + 1
         fingerprints = [row["duplicate_fingerprint"] for row in contributing]
         episodes.append(
             {
@@ -435,28 +601,36 @@ def floods(
                 "alarm_records": len(contributing),
                 "peak_rolling_alarm_count": int(source_episode["peak_count"]),
                 "severity_distribution": severity_counts,
+                "alarm_type_distribution": type_counts,
                 "affected_tags": sorted({row["tag_name"] for row in contributing}),
                 "repeated_record_count": len(fingerprints) - len(set(fingerprints)),
             }
         )
     in_flood = sum((right - left).total_seconds() for left, right in clipped)
-    distinct_times, repeated_rows = duplicate_sensitivity(
-        zip(times, (row["duplicate_fingerprint"] for row in rows))
+    peak_rolling = max(
+        (int(ep["peak_rolling_alarm_count"]) for ep in episodes), default=0
     )
+    selected_pairs = [
+        (timestamp, row["duplicate_fingerprint"])
+        for timestamp, row in zip(times, rows)
+        if start <= timestamp < end
+    ]
+    distinct_times, repeated_rows = duplicate_sensitivity(selected_pairs)
     monthly: dict[str, int] = {}
     for episode in episodes:
         key = episode["started_at"][:7]
         monthly[key] = monthly.get(key, 0) + 1
-    selected_count = sum(start <= timestamp < end for timestamp in times)
+    selected_count = len(selected_pairs)
     return {
         "rule": {
             "window_minutes": window_minutes,
             "threshold": threshold,
             "definition": f"more than {threshold} alarm records in a closed {window_minutes}-minute window",
-            "scope": "plant-wide; source has no console identities",
+            "scope": scope_label,
         },
         "episodes": episodes[:limit],
         "episode_count": len(episodes),
+        "peak_rolling_alarm_count": peak_rolling,
         "monthly": [{"month": k, "floods": v} for k, v in sorted(monthly.items())],
         "time_in_flood_seconds": in_flood,
         "monitored_time_seconds": None,
@@ -468,7 +642,10 @@ def floods(
             "distinct_patterns": len(distinct_times),
         },
         "range": _range_metadata(db, f),
-        "note": "Historical coverage does not establish monitored uptime; flood-time percentage is unavailable.",
+        "note": (
+            "Unavailable — verified monitoring coverage required. Do not treat "
+            "calendar span or nonempty fixed 10-minute bins as verified uptime."
+        ),
     }
 
 
@@ -511,7 +688,14 @@ def chattering(
             (timestamp, row["duplicate_fingerprint"])
             for timestamp, row in zip(times, observations)
         )
-        peak_30 = peak_count(times, window_minutes * 60)
+        peak_60_id = peak_count(times, 60)
+        peak_30_min = peak_count(times, 1800)
+        gaps = [
+            (times[i] - times[i - 1]).total_seconds()
+            for i in range(1, len(times))
+            if times[i] >= times[i - 1]
+        ]
+        avg_gap = round(sum(gaps) / len(gaps), 1) if gaps else None
         identities.append(
             {
                 "tag_name": tag_name,
@@ -521,32 +705,38 @@ def chattering(
                 "distinct_pattern_count": len(distinct_times),
                 "repeated_record_count": repeated,
                 "peak_60_second_count": peak_count(times_by_tag[tag_name], 60),
+                "peak_60_second_identity": peak_60_id,
                 "case_chattering_proxy": tag_name in case_tags,
-                "peak_30_minute_count": peak_30,
-                "recurring_30_minute": peak_30 >= min_repeats,
+                "peak_30_minute_count": peak_30_min,
+                "recurring_30_minute": peak_30_min >= min_repeats,
+                "avg_repeat_gap_seconds": avg_gap,
             }
         )
     ranked = sorted(
         identities,
         key=lambda item: (
-            -item["raw_record_count"],
-            item["tag_name"],
-            item["alarm_group"],
-            item["alarm_type"],
+            -int(str(item["peak_60_second_count"])),
+            -int(str(item["raw_record_count"])),
+            str(item["tag_name"]),
+            str(item["alarm_group"]),
+            str(item["alarm_type"]),
         ),
     )
-    active = db.execute(
-        "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
-        (f.site_id,),
-    ).fetchone()
+    target_import_id = f.revision_id
+    if target_import_id is None:
+        active = db.execute(
+            "SELECT active_import_id FROM dataset_active WHERE site_id=:p0",
+            (f.site_id,),
+        ).fetchone()
+        target_import_id = active["active_import_id"] if active else None
     chb = {"available": False, "reason": "No labeled workbook samples are active."}
-    if active:
+    if target_import_id:
         labels = db.execute(
             """SELECT source_sheet, chb_label, COUNT(*) AS n
                FROM historical_chb_samples
                WHERE site_id=:p0 AND import_id=:p1
                GROUP BY source_sheet, chb_label ORDER BY source_sheet, chb_label""",
-            (f.site_id, active["active_import_id"]),
+            (f.site_id, target_import_id),
         ).fetchall()
         if labels:
             chb = {
@@ -588,14 +778,24 @@ def chattering(
     }
 
 
-def markov(db: Database, site_id: str) -> dict[str, Any]:
-    latest = db.execute(
-        """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
-           WHERE site_id=:p0 AND status='COMPLETED'
-             AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
-           ORDER BY created_at DESC LIMIT 1""",
-        (site_id,),
-    ).fetchone()
+def markov(
+    db: Database, site_id: str, revision_id: str | None = None
+) -> dict[str, Any]:
+    if revision_id is not None:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED' AND import_id=:p1
+               LIMIT 1""",
+            (site_id, revision_id),
+        ).fetchone()
+    else:
+        latest = db.execute(
+            """SELECT import_id, dataset_version, quality_report FROM dataset_revisions
+               WHERE site_id=:p0 AND status='COMPLETED'
+                 AND import_id=(SELECT active_import_id FROM dataset_active WHERE site_id=:p0)
+               ORDER BY created_at DESC LIMIT 1""",
+            (site_id,),
+        ).fetchone()
     if latest is None:
         return {
             "available": False,
@@ -616,7 +816,20 @@ def markov(db: Database, site_id: str) -> dict[str, Any]:
         probs[row["current_type"]][row["next_type"]] = round(
             float(row["probability"]), 4
         )
-    best = {current: max(types, key=lambda t: probs[current][t]) for current in types}
+    row_transition_counts: dict[str, int] = {}
+    best: dict[str, str | None] = {}
+    ties: dict[str, list[str]] = {}
+    for current in types:
+        total = sum(counts[current].values())
+        row_transition_counts[current] = total
+        if total == 0:
+            best[current] = None
+            ties[current] = []
+            continue
+        top_prob = max(probs[current].values())
+        top_states = [t for t in types if probs[current][t] == top_prob]
+        best[current] = top_states[0]
+        ties[current] = top_states if len(top_states) > 1 else []
     training_rows = db.execute(
         """SELECT current_type, next_type, alarm_count, probability
            FROM historical_markov_matrices
@@ -639,6 +852,61 @@ def markov(db: Database, site_id: str) -> dict[str, Any]:
             float(row["probability"]), 4
         )
     quality = json.loads(latest["quality_report"] or "{}")
+
+    def _chronological_transitions(
+        plant_area: str | None = None, max_gap_minutes: int = 120
+    ) -> dict[str, Any]:
+        params: list[Any] = [site_id, latest["import_id"]]
+        area_sql = ""
+        if plant_area:
+            params.append(plant_area)
+            area_sql = " AND plant_area = :p2"
+        obs = db.execute(
+            f"""SELECT occurred_at, alarm_type FROM historical_alarm_observations
+                WHERE site_id=:p0 AND import_id=:p1{area_sql}
+                ORDER BY occurred_at, source_row_id""",
+            tuple(params),
+        ).fetchall()
+        c_mat = {cur: {nxt: 0 for nxt in types} for cur in types}
+        excluded_ties = 0
+        excluded_gaps = 0
+        max_gap = timedelta(minutes=max_gap_minutes)
+        prev_ts: datetime | None = None
+        prev_type: str | None = None
+        for ob in obs:
+            cur_ts = _as_datetime(ob["occurred_at"])
+            cur_type = str(ob["alarm_type"])
+            if cur_type not in c_mat:
+                prev_ts, prev_type = cur_ts, None
+                continue
+            if prev_ts is not None and prev_type is not None:
+                if cur_ts == prev_ts:
+                    excluded_ties += 1
+                elif cur_ts - prev_ts > max_gap:
+                    excluded_gaps += 1
+                else:
+                    c_mat[prev_type][cur_type] += 1
+            prev_ts, prev_type = cur_ts, cur_type
+        p_mat: dict[str, dict[str, float]] = {}
+        row_tot: dict[str, int] = {}
+        for cur in types:
+            total_c = sum(c_mat[cur].values())
+            row_tot[cur] = total_c
+            p_mat[cur] = {
+                nxt: round(c_mat[cur][nxt] / total_c, 4) if total_c > 0 else 0.0
+                for nxt in types
+            }
+        return {
+            "scope": plant_area or "Overall",
+            "max_gap_minutes": max_gap_minutes,
+            "counts": c_mat,
+            "probabilities": p_mat,
+            "row_transition_counts": row_tot,
+            "excluded_equal_timestamps": excluded_ties,
+            "excluded_large_gaps": excluded_gaps,
+            "eligible_transitions": sum(row_tot.values()),
+        }
+
     return {
         "available": True,
         "dataset_version": latest["dataset_version"],
@@ -646,17 +914,22 @@ def markov(db: Database, site_id: str) -> dict[str, Any]:
         "counts": counts,
         "probabilities": probs,
         "most_likely_next": best,
+        "row_transition_counts": row_transition_counts,
+        "ties": ties,
         "chronological_training_counts": chronological_counts,
         "chronological_training_probabilities": chronological_probabilities,
+        "chronological_live": _chronological_transitions(None),
+        "chronological_evaporator": _chronological_transitions("Evaporator"),
         "chronological_evaluation": quality.get(
             "chronological_markov",
             {"status": "NOT_EVALUATED", "operational_predictions_enabled": False},
         ),
         "operational_predictions_enabled": False,
         "meaning": (
-            "The workbook-published matrix is descriptive. Chronological training "
-            "counts and a later-time holdout evaluation are separate; neither is an "
-            "operational prediction."
+            "The workbook-published matrix reflects sheet row order with wrap-around "
+            "and is descriptive only. Chronological transitions exclude equal-timestamp "
+            "ties, wrap-around pairs, and gaps >120 minutes. Neither is an approved "
+            "operational forecast."
         ),
     }
 

@@ -6,7 +6,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -245,6 +245,35 @@ def _normalise_viz_sheet(raw: pd.DataFrame) -> pd.DataFrame:
     return viz
 
 
+def validate_markov_matrices(
+    counts: pd.DataFrame, probabilities: pd.DataFrame, alarm_types: list[str]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Validate state labels, integer non-negative counts, and bounded row-stochastic probabilities."""
+    if not alarm_types or len(set(alarm_types)) != len(alarm_types):
+        raise ValueError("Markov matrix state labels must be non-empty and unique.")
+    if any(not label or label.lower() == "nan" for label in alarm_types):
+        raise ValueError("Markov matrix contains missing or ambiguous state labels.")
+    if counts.index.tolist() != alarm_types or probabilities.index.tolist() != alarm_types:
+        raise ValueError("Markov matrix row and column labels are inconsistent.")
+    if counts.columns.tolist() != alarm_types or probabilities.columns.tolist() != alarm_types:
+        raise ValueError("Markov matrix column labels do not match state labels.")
+
+    c_vals = counts.to_numpy(dtype=float)
+    if not np.isfinite(c_vals).all():
+        raise ValueError("Markov transition counts must be finite.")
+    if (c_vals < 0).any() or not np.all(c_vals == np.floor(c_vals)):
+        raise ValueError("Markov transition counts must be non-negative integers.")
+
+    p_vals = probabilities.to_numpy(dtype=float)
+    if not np.isfinite(p_vals).all():
+        raise ValueError("Markov transition probabilities must be finite.")
+    if ((p_vals < 0.0) | (p_vals > 1.0)).any():
+        raise ValueError("Markov transition probabilities must lie in [0, 1].")
+    if not np.allclose(p_vals.sum(axis=1), 1.0, atol=1e-6):
+        raise ValueError("Markov matrix probabilities are not row-stochastic.")
+    return counts.astype(int), probabilities.astype(float)
+
+
 def _parse_markov_sheet(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Parse and validate the 5x5 count and transition probability matrices from the workbook."""
     alarm_types = raw.iloc[12, 2:7].astype(str).str.strip().tolist()
@@ -255,20 +284,16 @@ def _parse_markov_sheet(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     counts = counts_raw.set_index("Current")
     counts.index = counts.index.astype(str).str.strip()
-    counts = counts.apply(pd.to_numeric, errors="raise").astype(int)
+    counts = counts.apply(pd.to_numeric, errors="raise")
 
     probs = probs_raw.set_index("Current")
     probs.index = probs.index.astype(str).str.strip()
-    probs = probs.apply(pd.to_numeric, errors="raise").astype(float)
+    probs = probs.apply(pd.to_numeric, errors="raise")
 
-    if counts.index.tolist() != alarm_types or probs.index.tolist() != alarm_types:
-        raise ValueError("Markov matrix row and column labels are inconsistent.")
-    if not np.allclose(probs.sum(axis=1).to_numpy(), 1.0, atol=1e-6):
-        raise ValueError("Markov matrix probabilities are not row-stochastic.")
-    return counts, probs
+    return validate_markov_matrices(counts, probs, alarm_types)
 
 
-def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBundle:
+def load_sagd_workbook(workbook_path: str | Path | None = None, progress_callback: Callable[[int], None] | None = None) -> SAGDDatasetBundle:
     """Load, validate, and cross-link all four data sheets from the IM009B workbook."""
     resolved = resolve_workbook_path(explicit_path=workbook_path)
     with pd.ExcelFile(resolved) as xl:
@@ -285,10 +310,23 @@ def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBu
                 raise ValueError(f"Workbook is missing required sheet {expected!r}.")
             return found
 
+        sheet_mapping = {
+            expected.strip(): actual_sheet(expected)
+            for expected in (VIZ_SHEET, TRAINING_SHEET, TEST_SHEET, MARKOV_SHEET)
+        }
+
         raw_viz = xl.parse(actual_sheet(VIZ_SHEET))
+        if progress_callback:
+            progress_callback(8)
         raw_train = xl.parse(actual_sheet(TRAINING_SHEET))
+        if progress_callback:
+            progress_callback(10)
         raw_test = xl.parse(actual_sheet(TEST_SHEET))
+        if progress_callback:
+            progress_callback(12)
         raw_markov = xl.parse(actual_sheet(MARKOV_SHEET), header=None)
+        if progress_callback:
+            progress_callback(14)
 
     viz_df = _normalise_viz_sheet(raw_viz)
 
@@ -322,6 +360,8 @@ def load_sagd_workbook(workbook_path: str | Path | None = None) -> SAGDDatasetBu
         "train_rows": int(len(train_df)),
         "test_rows": int(len(test_df)),
         "viz_rows": int(len(viz_df)),
+        "workbook_sheet_names": list(workbook_sheet_names),
+        "sheet_mapping": sheet_mapping,
         "unexpected_sheets": sorted(
             name
             for name in workbook_sheet_names

@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Iterable
+from typing import Iterable, TypedDict
+
+
+class FloodEpisode(TypedDict):
+    started_at: datetime
+    ended_at: datetime
+    peak_count: int
 
 
 def rolling_counts(
@@ -46,7 +52,7 @@ def flood_episodes(
     *,
     window_seconds: int = 600,
     threshold: int = 10,
-) -> list[dict[str, datetime | int]]:
+) -> list[FloodEpisode]:
     """Build unioned flood intervals; counts use [t-window, t] boundary semantics."""
     if window_seconds <= 0:
         raise ValueError("Window must be positive.")
@@ -71,7 +77,7 @@ def flood_episodes(
             first_contributor = ordered[right - threshold - 1]
             intervals.append((timestamp, first_contributor + width, count))
 
-    merged: list[dict[str, datetime | int]] = []
+    merged: list[FloodEpisode] = []
     for start, end, peak in intervals:
         if merged and start <= merged[-1]["ended_at"]:
             merged[-1]["ended_at"] = max(merged[-1]["ended_at"], end)

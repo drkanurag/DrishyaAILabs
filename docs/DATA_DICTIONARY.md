@@ -1,47 +1,45 @@
-# Event and metric dictionary
+# Canonical Historical Data & Metric Dictionary
 
-## Ingestion contract
+## 1. Authorized Historical Workbook (`IM009B-XLS-ENG`, 4 Sheets)
 
-A record represents a source transition. An example for a disposable test site follows. Replace the site code and timestamp before using it.
+| Sheet | Verified Grain & Size | Analytical Use | Key Integrity Notes |
+|---|---|---|---|
+| `Training Data 20000` | `20,000` rows, `4,566` `CHB=1` (`22.83%`) | Retrospective supervised chattering classification | No exact timestamps or event IDs. `4,049` exact duplicates; `3,526` conflicting labels removed during cleaning (`13,548` cleaned rows). |
+| `Test Data for LR and DT` | `2,000` rows (`24.25%` `CHB=1`) | Secondary overlap comparison | `1,485` rows share predictors with training; `~99%` of rows use seen tags. NOT independent validation. |
+| `Data for Visualization` | `85,397` rows, `701` unique tags (2018–2020) | Descriptive analytics, 60s proxy, rolling 10-min floods, Markov transitions | `27,329` Evaporator rows (`112` tags); `58,068` Miscellaneous rows (`589` tags). Original order non-chronological; timezone unverified; no lifecycle states. |
+| `Markov Matrix for next alarm` | Published 5×5 matrix | Reference comparison only | Includes sheet-order wrap-around; NOT independent holdout test evidence. |
 
-```json
-{
-  "site_id": "TRAINING",
-  "source_event_id": "example-0001",
-  "asset_id": "asset-07",
-  "console_id": "console-1",
-  "tag_name": "TEMP-07",
-  "alarm_type": "Temperature",
-  "priority": "HIGH",
-  "state": "ACTIVE",
-  "occurred_at": "2026-11-01T12:00:00+05:30",
-  "message": "Training example"
-}
-```
+> Never join the labelled `CHB` sheets to `Data for Visualization` at the individual row level using `TagName` alone.
 
-| Field | Definition |
-| --- | --- |
-| site_id / source_event_id | Required. Source IDs must be stable and unique within the site. |
-| tag_name / alarm_type | Required tag and category. Provide a stable tag for both activation and clear. |
-| occurred_at | Source time with UTC offset. Storage uses UTC. received_at is the application receipt time. |
-| state | ACTIVE starts or repeats a condition. CLEARED closes it. ACKNOWLEDGED records acknowledgement without clearing. |
-| priority | LOW, MEDIUM, HIGH or CRITICAL. MEDIUM is the input default. |
-| asset_id / console_id | Optional equipment and operator console. Missing console becomes UNASSIGNED for workload windows. |
-| message / raw_payload | Optional text up to 500 characters and optional JSON object. Do not include credentials or private records. |
-| event_id / provenance / seq | Server identifier, ingestion channel and replay order. The cursor follows insertion, independent of source time. |
-| acknowledged_by / acknowledged_at | Identity and server time for a local acknowledgement. These fields do not change source state. |
+## 2. Canonical Workbook Fields
 
-## Reading the dashboard
+| Field | Description |
+|---|---|
+| `TagName` | Historical alarm tag identifier (e.g., `LDAH-3708`). |
+| `SO` | Labelled alarm identifier used for grouped-by-tag validation (`GroupShuffleSplit`). |
+| `CHB` | Binary retrospective chattering classification label (`0` / `1`). |
+| `ATD` | Active duration; **unit unverified** and post-event (unsuitable for advance chattering prediction). |
+| `M` / `H` / `Week` | Month, categorized hour, categorized week (labelled sheets). |
+| `Alarm Tag Type / Naming` | Mapped to 5 canonical categories: **`Flow`**, **`Level`**, **`Pressure`**, **`Temperature`**, **`Others`**. |
+| `Severity` | Source numeric codes **`1`, `2`, `3`, `4`** (urgency mapping unverified; rendered neutrally). |
+| `Grouping of Alarms` | Verified groups: **`Evap 1`**, **`Evap 2`**, **`Evap 3`**, **`Evap 4`**, **`Evap 1&2`**, **`Evap 3 & 4`**, **`Miscellaneous`**. Do not assume every `3K` tag belongs to an evaporator. |
+| Date / Timestamp | Recorded timezone-naive timestamp (`occurred_at`). No `ACTIVE`/`ACKNOWLEDGED`/`CLEARED` transition is inferred. |
 
-- **Active alarms** count tags whose latest activation or clear as of now is ACTIVE, including conditions from earlier shifts. Receipt time and event ID break timestamp ties. **Activations** count ACTIVE rows in the chosen period. The hourly series groups observed hours by full UTC date and hour.
-- **Chattering** requires the initial activation and at least two further activations of that tag within 30 minutes, including the boundary. Peak repeats exclude the first activation. Model feature names such as `repeat_30m` count prior activations before a cutoff, including the first. The historical check requires three.
-- **Flood** uses each console's closed trailing ten-minute interval. Default entry is 10 activations, exit below 5. Console policy overrides the site wildcard. The episode can end during silence. Duration is measured from crossing entry. A period that starts during a burst can miss some preceding context.
-- **Bad actors** shows activation share, repeats after the first, intervals, priority counts and comparison with the prior equal period. Closed minutes use complete activation-to-clear pairs observed within the window.
-- **Equipment to review** lists up to 25 assets with three or more current activations and either rising activations or at least two incidents created across both periods. Check whether reporting coverage changed.
-- **Workload index** caps the sum at 100. Default points are 10 per active high or critical tag, 4 per unit of flood peak above entry including the crossing, 6 per chattering tag, 8 per affected high-criticality asset, 5 per open incident and 4 per repeat flood. Bands start at 30 and 60. Weight variables are `RISK_HIGH_ACTIVE`, `RISK_PEAK_EXCESS`, `RISK_CHATTERING`, `RISK_CRITICAL_ASSETS`, `RISK_OPEN_INCIDENTS` and `RISK_REPEAT_FLOODS`. These are configurable heuristics without field calibration.
-- **What-if** excludes selected tags, activations with an observed clear sooner than the proposed delay, and repeated activations inside the proposed interval since the last retained activation. The preview compares volume, repeats, priorities and console flood minutes. Simultaneous console minutes can overlap.
-- **Feedback warning** requires five or more prediction responses with over 35% marked incorrect or false alert. Feedback is unverified. It does not measure statistical drift.
+## 3. Core Analytical Definitions
 
-The what-if calculation first excludes selected tags and activations followed by a sufficiently prompt observed clear. It then applies per-tag debounce and optional grouping. The first remaining message starts a group for one console, asset and priority. The next message at or beyond the chosen interval starts another group. Rows without an asset or console remain separate. Handling minutes multiply message counts by the user-supplied seconds per message and divide by 60. No staffing, queueing, control action or causal benefit is inferred.
+- **Observed 60-Second Chattering Proxy (Primary):** `>=3` records of the same tag inside a closed rolling 60-second window (third occurrence confirms repetition). Distinct from `CHB` labels, 30-minute supporting recurrence, unavailable lifecycle chattering, and disabled future forecasts.
+- **Alarm Flood (Rolling 10-Minute):** Strictly **`>10`** alarm records inside a closed rolling 10-minute window. Unioned intervals prevent double counting overlapping durations.
+  - `% of monitored time in flood`: **`Unavailable — verified monitoring coverage required`** (source lacks monitored hours and console IDs).
+  - Reference fixed-bin figure: `1,218 / 30,922` nonempty 10-minute bins (`3.94%`, NOT `%` monitored time). Fixed peak `176` vs rolling minute-grid peak `177`.
+- **Next Alarm Category Transitions:**
+  $$P(\text{next}=j \mid \text{current}=i) = \frac{\text{eligible } i \to j \text{ transitions}}{\text{total eligible transitions from } i}$$
+  Chronological views (`chronological_live`, `chronological_evaporator`) sort by `(occurred_at, source_row_id)` and exclude equal-timestamp ties, wrap-around pairs, and gaps `>120` minutes.
+- **Bad Actors & Pareto:** Exact tag frequency, share `%`, cumulative `%`, average repeat interval (min), and bounded per-tag chronological history (`peak_60_second_count`, `median_gap_seconds`, `severity_counts`).
 
-Bad Actors reports activations in the selected period after the most recent recorded manual implementation for the tag. An absent record yields an unavailable count. The application records a reviewer's statement and cannot verify any external implementation.
+## 4. Three Primary Business KPIs (`/api/v1/historical/kpis`)
+
+| KPI ID | Target | Recorded | Status |
+|---|---|---|---|
+| `chattering-detection` | Recall `>=90%` (`TP/(TP+FN)`) with Specificity `>=70%` | DT `63.0%` recall / `77.8%` spec | `NOT_ACHIEVED` |
+| `alarm-flood-reduction` | `25%` fewer verified episodes / 1,000 monitored hrs (`<1%` guideline) | Unavailable (no uptime logs or 8w pilot) | `NOT_YET_MEASURABLE` |
+| `next-alarm-category-accuracy` | `>=75%` top-1 accuracy beating Persistence & Majority | Markov `66.4%` ties Persistence (pres.) | `NOT_ACHIEVED` |

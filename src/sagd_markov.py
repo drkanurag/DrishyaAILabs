@@ -59,15 +59,19 @@ def _matrix_power_df(probs: pd.DataFrame, steps: int) -> pd.DataFrame:
 
 
 def _evaluate_markov_sequence(seq: pd.Series, probs: pd.DataFrame) -> dict[str, Any]:
-    """Evaluate 1-step argmax accuracy overall, Top-2 accuracy, and type-switch-only accuracy."""
+    """Evaluate 1-step argmax, Top-2, Top-3, switch-only accuracy, log loss, and Brier score."""
     arr = seq.to_numpy()
     curr = arr[:-1]
     nxt = arr[1:]
 
-    # Top-1 and Top-2 predictions given current state
+    # Top-1, Top-2, and Top-3 predictions given current state
     top1_map = probs.idxmax(axis=1).to_dict()
     top2_map = {
         state: probs.loc[state].sort_values(ascending=False).index[:2].tolist()
+        for state in probs.index
+    }
+    top3_map = {
+        state: probs.loc[state].sort_values(ascending=False).index[:3].tolist()
         for state in probs.index
     }
 
@@ -80,6 +84,23 @@ def _evaluate_markov_sequence(seq: pd.Series, probs: pd.DataFrame) -> dict[str, 
     pred_top1 = np.array([top1_map[s] for s in curr])
     top1_acc = float(np.mean(pred_top1 == nxt))
     top2_acc = float(np.mean([n in top2_map[c] for c, n in zip(curr, nxt)]))
+    top3_acc = float(np.mean([n in top3_map[c] for c, n in zip(curr, nxt)]))
+
+    eps = 1e-12
+    true_probs = np.array(
+        [
+            float(probs.loc[c, n]) if (c in probs.index and n in probs.columns and np.isfinite(probs.loc[c, n])) else 0.0
+            for c, n in zip(curr, nxt)
+        ]
+    )
+    log_loss = float(-np.mean(np.log(np.clip(true_probs, eps, 1.0))))
+    brier_scores = []
+    for c, n in zip(curr, nxt):
+        if c in probs.index:
+            vec = probs.loc[c].fillna(0.0).to_numpy(dtype=float)
+            onehot = (probs.columns.to_numpy() == n).astype(float)
+            brier_scores.append(float(np.sum((vec - onehot) ** 2)))
+    brier = float(np.mean(brier_scores)) if brier_scores else None
 
     switch_mask = curr != nxt
     switch_rate = float(np.mean(switch_mask))
@@ -97,6 +118,9 @@ def _evaluate_markov_sequence(seq: pd.Series, probs: pd.DataFrame) -> dict[str, 
         "switch_rate": switch_rate,
         "overall_top1_accuracy": top1_acc,
         "overall_top2_accuracy": top2_acc,
+        "overall_top3_accuracy": top3_acc,
+        "log_loss": log_loss,
+        "brier_score": brier,
         "switch_only_top1_accuracy": switch_top1_acc,
         "switch_only_random_baseline": 0.25,
         "switch_prediction_targets": switch_pred_map,
@@ -193,6 +217,7 @@ def _plot_markov_charts(
     eval_chrono: dict[str, Any],
     eval_evap: dict[str, Any],
     charts_dir: Path,
+    holdout_chrono: dict[str, Any] | None = None,
 ) -> list[str]:
     charts: list[str] = []
 
@@ -259,26 +284,39 @@ def _plot_markov_charts(
     ax2.set_ylabel("Share (%)")
     ax2.tick_params(axis="x", rotation=20)
 
-    acc_df = pd.DataFrame(
-        {
-            "Metric": ["Overall Top-1\n(All Events)", "Overall Top-2\n(All Events)", "Switch-Only Top-1\n(Type Changes)", "Random Switch\nBaseline"],
-            "Full Plant": [
-                eval_chrono["overall_top1_accuracy"] * 100,
-                eval_chrono["overall_top2_accuracy"] * 100,
-                eval_chrono["switch_only_top1_accuracy"] * 100,
-                25.0,
-            ],
-            "Evaporator": [
-                eval_evap["overall_top1_accuracy"] * 100,
-                eval_evap["overall_top2_accuracy"] * 100,
-                eval_evap["switch_only_top1_accuracy"] * 100,
-                25.0,
-            ],
-        }
-    ).set_index("Metric")
-    acc_df.plot(kind="bar", ax=ax3, color=["#2563EB", "#0F766E"])
+    acc_series = {
+        "Metric": ["Overall Top-1\n(All Events)", "Overall Top-2\n(All Events)", "Switch-Only Top-1\n(Type Changes)", "Random Switch\nBaseline"],
+        "Full Plant (In-Sample)": [
+            eval_chrono["overall_top1_accuracy"] * 100,
+            eval_chrono["overall_top2_accuracy"] * 100,
+            eval_chrono["switch_only_top1_accuracy"] * 100,
+            25.0,
+        ],
+        "Evaporator (In-Sample)": [
+            eval_evap["overall_top1_accuracy"] * 100,
+            eval_evap["overall_top2_accuracy"] * 100,
+            eval_evap["switch_only_top1_accuracy"] * 100,
+            25.0,
+        ],
+    }
+    colors = ["#2563EB", "#0F766E"]
+    if holdout_chrono is not None:
+        acc_series["Full Plant (Holdout)"] = [
+            holdout_chrono["overall_top1_accuracy"] * 100,
+            holdout_chrono["overall_top2_accuracy"] * 100,
+            holdout_chrono["switch_only_top1_accuracy"] * 100,
+            25.0,
+        ]
+        colors.append("#D97706")
+    acc_df = pd.DataFrame(acc_series).set_index("Metric")
+    acc_df.plot(kind="bar", ax=ax3, color=colors)
+    title_suffix = (
+        f"Holdout Top-1 {holdout_chrono['overall_top1_accuracy']*100:.1f}% vs In-Sample {eval_chrono['overall_top1_accuracy']*100:.1f}%"
+        if holdout_chrono is not None
+        else "In-Sample Descriptive Only (Not Holdout Forecast)"
+    )
     ax3.set_title(
-        f"Markov Prediction Accuracy\nTakeaway: Switches hit {eval_chrono['switch_only_top1_accuracy']*100:.1f}% / {eval_evap['switch_only_top1_accuracy']*100:.1f}% vs 25% random",
+        f"Markov Descriptive vs Holdout Accuracy\n{title_suffix}",
         fontweight="bold",
     )
     ax3.set_ylabel("Accuracy (%)")
@@ -322,8 +360,31 @@ def run_markov_analysis(
     p3_chrono = _matrix_power_df(chrono_probs, 3)
 
     eval_sheet = _evaluate_markov_sequence(viz_df["Naming"], workbook_probs.loc[STATES, STATES])
+    eval_sheet["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
     eval_chrono = _evaluate_markov_sequence(viz_chrono["Naming"], chrono_probs)
+    eval_chrono["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
     eval_evap = _evaluate_markov_sequence(evap_chrono["Naming"], evap_probs)
+    eval_evap["evaluation_type"] = "IN_SAMPLE_DESCRIPTIVE_ONLY"
+
+    # Strict chronological holdout (first 80% train, final 20% test; no tie leakage at boundary).
+    split_idx = max(2, int(len(viz_chrono) * 0.8))
+    cutoff_ts = viz_chrono["Date Timestamp"].iloc[split_idx - 1]
+    while split_idx < len(viz_chrono) and viz_chrono["Date Timestamp"].iloc[split_idx] == cutoff_ts:
+        split_idx += 1
+    holdout_chrono = None
+    if split_idx < len(viz_chrono) - 1:
+        _, holdout_train_probs = _build_transition_matrices(
+            viz_chrono["Naming"].iloc[:split_idx], wrap_around=False
+        )
+        holdout_chrono = _evaluate_markov_sequence(
+            viz_chrono["Naming"].iloc[split_idx:].reset_index(drop=True),
+            holdout_train_probs,
+        )
+        holdout_chrono["evaluation_type"] = "CHRONOLOGICAL_HOLDOUT"
+        holdout_chrono["tie_policy"] = "equal_timestamps_kept_together_on_train_side"
+        holdout_chrono["train_probabilities"] = holdout_train_probs.round(6).to_dict(
+            orient="index"
+        )
 
     charts = _plot_markov_charts(
         p_pub=workbook_probs.loc[STATES, STATES],
@@ -334,9 +395,11 @@ def run_markov_analysis(
         eval_chrono=eval_chrono,
         eval_evap=eval_evap,
         charts_dir=charts_dir,
+        holdout_chrono=holdout_chrono,
     )
 
     return {
+        "holdout_chronological_evaluation": holdout_chrono,
         "reconciliation": {
             "viz_sheet_is_chronological": bool(viz_df["Date Timestamp"].is_monotonic_increasing),
             "published_matches_sheet_order_wraparound": matches_workbook_counts,

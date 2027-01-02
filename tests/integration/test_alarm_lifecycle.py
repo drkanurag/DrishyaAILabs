@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
     for key, value in dict(
         DATABASE_URL="sqlite:///" + str(tmp_path / "lifecycle.db"),
         ENVIRONMENT="SIMULATION",
+        ALLOW_EPHEMERAL_SECRET=True,
         SEED=True,
         DEMO_PASSWORD=PASSWORD,
         REDIS_URL=None,
@@ -211,7 +212,7 @@ def test_drift_endpoint_returns_model_health(client):
     body = response.json()
     assert body["site_id"] == SITE
     assert "verified_outcome_samples" in body
-    assert body["drift_status"] == "INSUFFICIENT_VERIFIED_DATA"
+    assert body["drift_status"] == "MODEL_DISABLED"
 
 
 def test_cross_site_acknowledgement_is_rejected(client):

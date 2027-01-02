@@ -1,12 +1,11 @@
 # Drishya AI Labs — Engineering Instructions
 
-## Mandatory references
+## Key Project References
 
-- https://github.com/ripienaar/free-for-dev
-- https://github.com/multica-ai/andrej-karpathy-skills
-- https://github.com/paperclipai/paperclip
-
-See `docs/ENGINEERING_REFERENCES.md` for the inspected revisions and decisions.
+- `docs/ARCHITECTURE.md` — active layer decisions and system design
+- `docs/ML_MODEL_CARD.md` — model targets, baselines, limitations, and negative results
+- `docs/SECURITY.md` — auth, PostgreSQL RLS, and audit controls
+- `docs/DATA_DICTIONARY.md` — canonical alarm schema and historical observation format
 
 ## Think Before Coding
 

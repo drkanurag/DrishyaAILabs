@@ -1,71 +1,113 @@
-# Drishya Plant Intelligence
-**Powered by Drishya AI Labs**
+# Drishya AI Labs — SAGD Alarm Intelligence
 
-When a small operations team receives many alarms, counting rows can hide a recurring equipment problem. Drishya groups activations by tag and console, shows the affected assets, and keeps the evidence with the shift team. Acknowledgements and recommendations stay inside the application. There is no plant write path.
+**Case Study:** *Drishya AI Labs: Enhancing Alarm Intelligence Through Machine Learning* (`IM007B`, IIM Bangalore) — Osum Oil Sands Corporation's SAGD plant, Alberta, Canada.
 
-**Status** | Review branch for development and explicitly labelled simulation. No external plant is connected. The chattering classifier failed its evaluation and is disabled. See the [implementation report](docs/IMPLEMENTATION_REPORT.md) for verification and open work.
+A simplified, historical-data-first analytical web application and project-specific **Drishya AI Assistant** aligned strictly to the three TAPMI ADS 5708 Term 2 CRP objectives:
 
-## Run the application
+1. **Descriptive Alarm Analytics** — Historical alarm volume, rolling 10-minute floods (`>10`), Pareto bad actors, shifts, categories, severity codes, and bounded tag history.
+2. **Chattering Analysis & Classification** — Primary closed 60-second same-tag repetition proxy (`>=3` records), separate retrospective `CHB` labels, supporting 30-min recurrence, and offline ML evaluations (Decision Tree experimental recommendation; `NO_ACCEPTABLE_THRESHOLD`).
+3. **Next Alarm Category Prediction** — 5 categories only (`Level`, `Flow`, `Pressure`, `Temperature`, `Others`). Chronological Markov transition probabilities excluding equal-timestamp ties, wrap-around, and gaps `>120m`, compared against Persistence (`66.4%`) and Majority (`32.4%`) baselines.
 
-Use Docker Compose v2 with an empty project volume. For an existing database, first follow the [upgrade checklist](docs/DATABASE.md).
+> **Safety & Governance Boundary:** This is a read-only historical analytical and advisory application. **There is no live DCS connection, no autonomous plant control, and no alarm suppression.** All operational ML forecasts remain **disabled** until validated against documented gates (KPI 1: `>=90%` recall & `>=70%` specificity; KPI 2: `25%` flood reduction over matched 8-week baseline vs pilot; KPI 3: `>=75%` next-category accuracy beating persistence & majority).
 
-1. Copy `.env.example` to `.env`. Generate independent URL-safe secrets with `python -c "import secrets; print(secrets.token_urlsafe(32))"` and set `POSTGRES_PASSWORD` (migration owner `drishya`), `DRISHYA_APP_DB_PASSWORD` (restricted `NOSUPERUSER NOBYPASSRLS` runtime role `drishya_app`), and `AUTH_SECRET`. Keep `.env` private.
-2. Run `docker compose config --quiet` and `docker compose up -d --build --wait`. The one-shot `migrate` service runs Alembic migrations (`MIGRATION_DATABASE_URL`) and provisions `drishya_app`; the `backend` API container runs exclusively with `drishya_app` (`DATABASE_URL`).
-3. Run `docker compose exec backend python -m backend.bootstrap` once. Choose a username, plant code, plant name and passphrase. Open [the workspace](http://127.0.0.1:3000) and sign in. An empty site has no events until you ingest them.
-4. Stop with `docker compose down`. This retains PostgreSQL data. To rotate credentials, update `DRISHYA_APP_DB_PASSWORD` (or `POSTGRES_PASSWORD` / `AUTH_SECRET`) in `.env` and run `docker compose up -d --force-recreate migrate backend`.
+---
 
-For an isolated walkthrough, **before step 2** choose a separate Compose project and fresh volume, set `DRISHYA_ENV=SIMULATION`, `DRISHYA_SEED_DEMO=1` and generate a third value for `DRISHYA_DEMO_PASSWORD`. Skip bootstrap and sign in as `admin`, `engineer` or `operator` using that simulation password. Never reuse a simulation volume for operational records.
+## Navigation (6 Primary Sections)
 
-[Local Python and Node setup, variables and troubleshooting](docs/DEPLOYMENT.md)
+| Section | Route | Purpose |
+|---|---|---|
+| **Overview** | `/` | Business problem, Evaporators 1–4 default scope (with Overall toggle), 3 primary KPIs, Dec 11 2020 reconciliation (`38` workbook tags vs `39` narrative), trend, categories, and top tags. |
+| **Historical Alarm Analysis** | `/historical` | Alarm frequency, rolling 10-min floods, merged Bad Actors (Pareto + tag history drawer), event explorer, and bounded CSV export. |
+| **Chattering Analysis** | `/chattering` | Primary 60-second proxy, 4-way distinction cards, separate 30-min supporting recurrence, and retrospective CHB profile. |
+| **Next Alarm Prediction** | `/predictions` | 5-category Markov probabilities & heatmap (Chronological Full Plant, Evaporators 1–4, Published reference) vs baselines. |
+| **Model Evaluation** | `/models` | 3 tabs: Chattering Classification (LR/DT/RF/GB/XGB + DT confusion matrix), Flood Forecast Research (`PRESENTATION_REPORTED_NOT_REPRODUCED`), Next Alarm Category + 3 KPIs. |
+| **Drishya AI Assistant** | `/copilot` | Optional Google Gemini (`google-genai` Interactions API, `store=False`) or local evidence-only mode, 12 allowlisted read-only tools, 6-layer guardrails, verified citations, private per-user history. |
 
-## Where to start
+Role-restricted footer links outside main navigation: **Data Management** (`/data-health`) and **Settings** (`/settings`).
 
-| Question | Workspace |
-| --- | --- |
-| Which conditions need attention? | Overview, Alarms, Floods, Bad Actors and Notifications. Filter by plant, time or tag. |
-| Which assets might be related? | Asset Graph and Twin show registered relationships. Check events and create an incident from an alarm. |
-| What supports the investigation? | Ask Copilot about a specific tag. Verify each source and compare with Incidents and Replay. |
-| Would fewer repeated messages change workload? | Run a historical what-if and send a proposal to Rationalization for independent review. |
-| What do we tell the next team? | Review the rolling Shift Report and save a Handover for another reviewer. |
-| What can the system predict? | Predictions shows observed repetition and experimental next-alarm estimates. Models exposes evaluation and limitations. |
-| How do we inspect the original SAGD case? | Historical Analytics, Case Study and Data Health keep workbook observations separate from live alarms. |
-| Who has access? | Settings provides password changes, role-specific diagnostics, audit history and site administration. |
+See [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) for the full KEEP/MERGE/ARCHIVE/REMOVE breakdown, [`docs/CRP_TRACEABILITY.md`](docs/CRP_TRACEABILITY.md) for deliverable mapping, and [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) for verified data/model/KPI limitations.
 
-## How data moves
+---
+
+## Key Verified Metrics (`IM009B-XLS-ENG`, not committed)
+
+- **Historical visualization sheet:** `85,397` rows, `701` tags (2018–2020), `27,329` Evaporator rows (`112` tags), `58,068` Miscellaneous rows (`589` tags).
+- **11 December 2020:** `772` total alarms (`38` workbook tags vs `39` narrative), Shift 1: `368` alarms / `15` tags.
+- **Floods:** `1,218 / 30,922` nonempty fixed 10-min bins (`3.94%`, **not** `%` of monitored time). Fixed peak `176`; rolling minute-grid peak `177`.
+- **KPI 1 (Chattering Detection):** **NOT ACHIEVED** — DT grouped validation (`thr=0.50`): `63.0%` recall, `10.7%` precision, `77.8%` specificity, `70.4%` balanced accuracy (`TP=87`, `FN=51`, `FP=723`, `TN=2,528`).
+- **KPI 2 (Alarm Flood Reduction):** **NOT YET MEASURABLE** — monitoring coverage and matched 8-week pilot unavailable.
+- **KPI 3 (Next Alarm Category Accuracy):** **NOT ACHIEVED** — end-term presentation Markov `66.4%` ties Persistence `66.4%` (Majority `32.4%`).
+
+> Licensed files (`*.xlsx`, `*.pdf`) and secrets (`.env`, `GEMINI_API_KEY`, `AUTH_SECRET`) are excluded by `.gitignore` and must never be committed or uploaded to external AI providers.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart TD
-  A["Next.js and React"] --> B["FastAPI session and site checks"]
-  C["Authorized JSON or CSV client"] --> B
-  W["Authorized XLSX workbook"] --> J["Site-scoped leased import job"]
-  J --> H["Immutable historical dataset revision"]
-  H --> I["Historical analytics and audit"]
-  I --> A
-  B --> D["Pydantic validation and deduplication"]
-  D --> E["PostgreSQL events, replay and audit"]
-  D --> F["Quarantine"]
-  E --> G["Window analytics and evidence lookup"]
-  G --> A
-  E --> H["Server-sent events"]
-  H --> A
-  B --> I["Redis rate limits"]
+  XLSX["Authorized Historical Workbook"] --> IMP["Validated Import & Immutable Revision"]
+  IMP --> PG[("PostgreSQL 16 (FORCE RLS) / SQLite dev")]
+  PG --> AN["Historical Analytics & Read-Only Tools"]
+  AN --> API["FastAPI Backend (Auth, CSRF, Site Isolation)"]
+  API --> UI["Next.js 15 / React 19 Dashboard (6 sections)"]
+  UI --> AI["Drishya AI Assistant"]
+  AI --> GUARD["Scope + Injection + Safety Guardrails"]
+  GUARD --> TOOLS["12 Allowlisted Read-Only Tools"]
+  TOOLS --> GEM["Optional Google Gemini (store=False)"]
+  GEM --> VAL["Pydantic Schema + Citation Verification"]
+  VAL --> UI
 ```
 
-SQLAlchemy Core and Alembic manage the application schema. SQLite supports local development. Operational timestamps are normalized to UTC; historical workbook timestamps remain timezone-naive until the source timezone is confirmed. Analytics distinguish activations from acknowledgement and clear events. Copilot searches authorized records and returns excerpts. An optional HTTPS provider can select from those records only.
+---
 
-The separate pandas and scikit-learn research pipeline uses chronological features, validation thresholds and holdout comparisons. Its synthetic label comes from a random count. An observed burst means at least **three activations of the same tag in 30 minutes**. These targets are different. [Read the model card](docs/ML_MODEL_CARD.md) before interpreting the results.
+## Quick Start (Local Development)
 
-## Verification and screenshots
+```bash
+# Backend (from repo root, Python 3.12+)
+pip install -r requirements-runtime.txt pytest
+export DRISHYA_ENV=DEVELOPMENT
+export AUTH_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+export DATABASE_URL=sqlite:///./drishya_dev.db
+export DRISHYA_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+uvicorn backend.app.main:app --port 8000
 
-The [verification run](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353) includes [17 running-application screenshots](https://github.com/drkanurag/DrishyaAILabs/actions/runs/49108622353/artifacts/16673229136). Later runs capture the corresponding revision. See [the branch workflow](https://github.com/drkanurag/DrishyaAILabs/actions/workflows/ci.yml?query=branch%3Afeat%2Fdrishya-intelligence-verification).
+# Frontend (second terminal, Node.js 24+)
+cd frontend
+npm ci
+INTERNAL_API_URL=http://127.0.0.1:8000 npm run dev
+```
 
-Run `python -m pytest tests/unit tests/integration tests/test_temporal_features.py` and, inside `frontend`, `npm ci`, `npm test`, `npm run typecheck` and `npm run build`. See [testing](docs/TESTING.md) for lint, data requirements, browser tests, results and measured timings. The deployment job captures the running simulation in the **simulation-screens** archive. [Screenshot index](docs/IMPLEMENTATION_REPORT.md#screenshots).
+For Docker Compose deployment, secrets, and optional private Gemini configuration (`GEMINI_API_KEY`, `GEMINI_MODEL`, `DRISHYA_AI_ENABLED`, `DRISHYA_AI_EXTERNAL_EVIDENCE_ALLOWED`), see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-## Documentation
+---
 
-- [Architecture](docs/ARCHITECTURE.md) and [database migration](docs/DATABASE.md)
-- [API and ingestion](docs/API.md) and [field definitions](docs/DATA_DICTIONARY.md)
-- [Access controls and remaining risks](docs/SECURITY.md)
-- [Deployment](docs/DEPLOYMENT.md) and [model evaluation](docs/ML_MODEL_CARD.md)
-- [Historical alarm data](docs/HISTORICAL_DATA.md), asynchronous import workflow, row explorer and validation limits
-- [Roadmap](docs/PRODUCT_ROADMAP.md), [change log](docs/CHANGELOG.md) and [changed files](docs/FILES.md)
+## Testing & Verification
+
+```bash
+# Backend lint, typing, and tests
+python -m ruff check backend database alembic src tests --select F,E9
+python -m mypy --explicit-package-bases --ignore-missing-imports backend/core backend/services
+python -m pytest tests/unit tests/integration -q
+
+# Frontend security audit, types, lint, tests, and build
+cd frontend
+npm audit --audit-level=high
+npm run lint
+npm run typecheck
+npm test
+npm run build
+```
+
+---
+
+## Documentation Index
+
+- [`docs/FEATURE_INVENTORY.md`](docs/FEATURE_INVENTORY.md) — Keep / Merge / Archive / Remove audit table
+- [`docs/CRP_TRACEABILITY.md`](docs/CRP_TRACEABILITY.md) — TAPMI CRP deliverable traceability matrix
+- [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md) — Data, ML, KPI, AI, and infrastructure limitations
+- [`docs/DATA_DICTIONARY.md`](docs/DATA_DICTIONARY.md) — Canonical historical workbook & API dictionary
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — System & Drishya AI Assistant architecture
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) — Local, Docker Compose, and Gemini environment configuration
+- [`docs/SECURITY.md`](docs/SECURITY.md) — Auth, CSRF, RLS, and AI guardrail controls
+- [`docs/ML_MODEL_CARD.md`](docs/ML_MODEL_CARD.md) — Model cards, baselines, and negative results

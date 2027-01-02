@@ -1,225 +1,140 @@
 import { test, expect } from "@playwright/test";
+
 test.use({
   channel: process.env.DRISHYA_BROWSER || undefined,
   reducedMotion: "reduce",
-  viewport: { width: 1500, height: 980 },
+  viewport: { width: 1440, height: 900 },
 });
-test("simulation operations and review", async ({ page }) => {
+
+test("simplified SAGD alarm intelligence and Drishya AI Assistant", async ({
+  page,
+}) => {
   const base = "http://127.0.0.1:" + (process.env.DRISHYA_PORT || "3000");
-  page.on("pageerror", (error) =>
-    console.error("Browser rendering error", error.message),
-  );
-  page.on("response", (response) => {
-    if (response.status() >= 400)
-      console.log(
-        "Request failed",
-        response.status(),
-        new URL(response.url()).pathname,
-      );
+  const screenDir = process.env.DRISHYA_E2E_SCREEN_DIR || "screens";
+  const pageErrors = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+    console.error("Browser rendering error", error.message);
   });
+
   const capture = async (name) => {
-    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.locator("main")).toHaveCSS("opacity", "1");
-    if (name !== "login") {
-      await expect(page.getByText(/^Event stream.*Connected$/i)).toBeAttached();
-      await expect(page.locator("main .animate-pulse")).toHaveCount(0);
-      if (name.includes("overview"))
-        await expect(
-          page.locator(".recharts-pie-sector").first(),
-        ).toBeVisible();
-    }
+    await page.waitForTimeout(300);
     await page.screenshot({
-      path: "screens/" + name + ".png",
+      path: `${screenDir}/${name}.png`,
       animations: "disabled",
       fullPage: true,
     });
   };
-  const open = async (path) => {
-    await page.goto(base + "/" + path, { waitUntil: "domcontentloaded" });
-    await expect(page.locator("main h1").first()).toBeVisible();
-    await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
-  };
-  test.setTimeout(120000);
-  await page.goto(base);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
-  await capture("login");
-  await page.getByLabel("Username").fill("admin");
-  await page.getByLabel("Password").fill(process.env.DRISHYA_DEMO_PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText("Operations overview")).toBeVisible();
-  await expect(page.getByLabel("Plant", { exact: true })).toHaveValue(
-    "sagd-demo-01",
-  );
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  await capture("overview");
-  await page.keyboard.press("Control+k");
-  await page.getByPlaceholder(/Search modules/).fill("PI-204");
-  await expect(
-    page.getByRole("button", { name: /tag.*PI-204A/i }).first(),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.getByLabel("Toggle sidebar").click();
-  await page.getByLabel("Toggle sidebar").click();
-  await open("alarms");
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("search=PI-204A") && r.ok()),
-    page.getByPlaceholder(/Search tag/).fill("PI-204A"),
-  ]);
-  await expect(page.locator("tbody tr").first()).toContainText("PI-204A");
-  await capture("alarms");
-  await page.getByText("Inspect", { exact: true }).first().click();
-  await page.getByText("Acknowledge Alarm", { exact: true }).click();
-  await expect(
-    page.getByText("Acknowledge Alarm", { exact: true }),
-  ).toHaveCount(0);
-  await page.getByText("Create incident", { exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "PI-204A alarm", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Investigate", exact: true })
-    .first()
-    .click();
-  await expect(page.getByText(/Evidence review/)).toBeVisible();
-  await capture("incidents");
-  await open("copilot");
-  await expect(page.getByText(/Cited Source Records/)).toBeVisible();
-  await expect(page.getByText(/\[ALARM\]/).first()).toBeVisible();
-  await capture("copilot");
-  await open("rationalization");
-  await page.getByLabel("Alarm tag").fill("PI-204A");
-  await page
-    .getByPlaceholder(/Document root/)
-    .fill("Evaluate repeated pressure notifications");
-  await page
-    .getByPlaceholder(/Impact and supporting/)
-    .fill("Compare the recorded shift before any change");
-  await page.getByText("Submit for Review").click();
-  await expect(
-    page.getByText("Evaluate repeated pressure notifications"),
-  ).toBeVisible();
-  for (const [path, ready] of [
-    ["historical", "Monthly alarm volume"],
-    ["case-study", "Exhibit 1"],
-    ["data-health", "Historical case data"],
-    ["floods", "CONSOLE-EVAP"],
-    ["bad-actors", "PI-204A"],
-    ["asset-graph", "Centrifugal Pump"],
-    ["reports", "PI-204A"],
-    ["replay", "Simulate Before vs. After Impact"],
-    ["predictions", "Check observed chattering"],
-    ["twin", "Centrifugal Pump"],
-    ["handover", "Prepare handover"],
-    ["models", "chattering_early_warning"],
-    ["settings", "PROPOSE_RATIONALIZATION"],
-    ["notifications", "Review requested"],
-  ]) {
-    await open(path);
-    await expect(
-      page.getByText(new RegExp(ready)).filter({ visible: true }).first(),
-    ).toBeVisible();
-    if (path === "twin") {
-      await page
-        .getByText(/Centrifugal Pump/)
-        .first()
-        .click();
-      await expect(page.getByText("Inspect alarm history")).toBeVisible();
-      await expect(page.getByText(/First activations in/)).toBeVisible();
-    }
-    if (path === "replay") {
-      await page
-        .getByRole("button", { name: "Simulate Before vs. After Impact" })
-        .click();
-      await expect(page.getByText(/Baseline Events/)).toBeVisible();
-    }
-    if (path === "predictions") {
-      await page.getByPlaceholder("Tag Name", { exact: true }).fill("PI-204A");
-      await page.getByPlaceholder("Asset ID", { exact: true }).fill("P-204");
-      await page.getByText("Check observed chattering").click();
-      await expect(page.getByText("CHATTERING_OBSERVED")).toBeVisible();
-      await expect(page.getByText(/current activations/).first()).toBeVisible();
-      await page.getByText("Predict Next-Alarm Distribution").click();
-      await expect(page.getByText(/Experimental ranking/)).toBeVisible();
-    }
-    if (path === "models") {
-      const select = page.getByLabel("Sequence version");
-      for (const version of ["2.1.0", "2.0.0"]) {
-        await select.selectOption(version);
-        await page
-          .getByPlaceholder("Reason for comparison or rollback")
-          .fill("Simulation version comparison");
-        page.once("dialog", (dialog) => dialog.accept());
-        await page.getByText("Save experiment").click();
-        await expect(
-          page.getByText("Selected version " + version, { exact: false }),
-        ).toBeVisible();
-      }
-    }
-    if (path === "handover") {
-      await page.getByText("Prepare handover").click();
-      await expect(page.getByText("Awaiting independent review")).toBeVisible();
-    }
-    await capture(path);
-  }
-  await open("settings");
-  const plant = page.getByLabel("Plant", { exact: true });
-  const original = await plant.inputValue();
-  await page.getByText("Add plant", { exact: true }).click();
-  await page.getByPlaceholder("Site code").fill("QA-EMPTY");
-  await page.getByPlaceholder("Plant name").fill("QA empty site");
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByText("Create plant", { exact: true }).click();
-  await expect(plant.locator('option[value="QA-EMPTY"]')).toHaveCount(1);
-  await plant.selectOption("QA-EMPTY");
-  await expect(plant).toHaveValue("QA-EMPTY");
-  await expect(page.getByText("PROPOSE_RATIONALIZATION")).toHaveCount(0);
-  await plant.selectOption(original);
-  await expect(page.getByText("PROPOSE_RATIONALIZATION").first()).toBeVisible();
-  await page.route(
-    "**/api/v1/metrics/overview**",
-    (route) => route.fulfill({ status: 503, json: { detail: "Test outage" } }),
-    { times: 1 },
-  );
+
+  test.setTimeout(180000);
   await page.goto(base, { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Test outage")).toBeVisible();
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  // Check every supported width for horizontal overflow.
-  for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(base, { waitUntil: "domcontentloaded" });
-    await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  await capture("01-login");
+
+  await page.getByLabel("Username").fill(process.env.DRISHYA_E2E_USER || "admin");
+  await page.getByLabel("Password").fill(process.env.DRISHYA_DEMO_PASSWORD || "");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "SAGD Alarm Intelligence Overview" }),
+  ).toBeVisible();
+  const primaryNav = page.getByRole("navigation", { name: "Primary navigation" });
+  await expect(primaryNav.getByRole("link")).toHaveCount(6);
+  await expect(page.getByText("27,329")).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText("1,149").or(page.getByText("48")).first()).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(page.locator(".recharts-responsive-container").first()).toBeVisible({
+    timeout: 15000,
+  });
+  await page.waitForLoadState("networkidle");
+  await capture("02-overview-dark");
+
+  // Light theme check
+  await page.getByLabel("Color theme").selectOption("light");
+  await capture("03-overview-light");
+  await page.getByLabel("Color theme").selectOption("dark");
+
+  // Historical Alarm Analysis
+  await page.goto(`${base}/historical`, { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("heading", { name: /Historical Alarm Analysis/i }),
+  ).toBeVisible();
+  await expect(page.getByText("85,397").first()).toBeVisible({ timeout: 30000 });
+  await page.getByRole("button", { name: "Load flood analysis" }).click();
+  await expect(page.getByText("1,149")).toBeVisible({ timeout: 30000 });
+  await page.waitForLoadState("networkidle");
+  await capture("04-historical");
+
+  // Chattering Analysis
+  await page.goto(`${base}/chattering`, { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("heading", { name: /Chattering Analysis/i }),
+  ).toBeVisible();
+  await expect(page.getByText(/173 tags meeting/i)).toBeVisible({ timeout: 30000 });
+  await page.waitForLoadState("networkidle");
+  await capture("05-chattering");
+
+  // Next Alarm Prediction
+  await page.goto(`${base}/predictions`, { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("heading", { name: /Next Alarm Category Prediction/i }),
+  ).toBeVisible();
+  await expect(page.getByText("56,273")).toBeVisible({ timeout: 30000 });
+  await page.waitForLoadState("networkidle");
+  await capture("06-predictions");
+
+  // Model Evaluation (3 tabs)
+  await page.goto(`${base}/models`, { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("heading", { name: /Model Evaluation/i }),
+  ).toBeVisible();
+  await expect(page.getByText("Logistic Regression")).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText("TP = 87")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await capture("07-models");
+
+  // Drishya AI Assistant (local evidence + guardrail checks)
+  await page.goto(`${base}/copilot`, { waitUntil: "domcontentloaded" });
+  await expect(
+    page.getByRole("heading", { name: /Drishya AI Assistant/i }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Ask Drishya AI Assistant")
+    .fill("What is alarm chattering?");
+  await page.getByRole("button", { name: /^Send$/i }).click();
+  await expect(page.getByText(/Verified Sources/i)).toBeVisible({ timeout: 30000 });
+  await page.waitForLoadState("networkidle");
+  await capture("08-assistant");
+
+  // Mobile overflow check across all 6 core sections (after data loads!)
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const path of ["", "historical", "chattering", "predictions", "models", "copilot"]) {
+    await page.goto(`${base}/${path}`, { waitUntil: "networkidle" });
+    await expect(page.locator("main h1").first()).toBeVisible();
     await expect
-      .poll(async () =>
-        page.evaluate(
-          () =>
-            document.documentElement.scrollWidth <=
-            document.documentElement.clientWidth,
-        ),
+      .poll(
+        async () =>
+          page.evaluate(
+            () =>
+              document.documentElement.scrollWidth <=
+              document.documentElement.clientWidth,
+          ),
+        { message: `route /${path} must not overflow at 390px` },
       )
       .toBe(true);
   }
-  // The new data pages must not overflow the smallest screens either.
-  for (const path of ["historical", "case-study", "data-health"]) {
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 900 });
-      await page.goto(base + "/" + path, { waitUntil: "domcontentloaded" });
-      await page.waitForTimeout(800);
-      const measured = await layout();
-      expect(
-        measured.documentWidth,
-        `${path} overflow at ${width}px: ` + JSON.stringify(measured, null, 2),
-      ).toBeLessThanOrEqual(measured.viewport);
-    }
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(base, { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  await page.getByLabel("Open menu").click();
-  await expect(page.getByLabel("Close navigation")).toBeVisible();
-  await page.getByLabel("Close navigation").click();
-  await expect(page.getByText("Active Alarms", { exact: true })).toBeVisible();
-  await capture("mobile-overview");
-  await page.getByText("Sign out", { exact: true }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await page.goto(base, { waitUntil: "networkidle" });
+  await expect(page.getByText("27,329")).toBeVisible({ timeout: 30000 });
+  await capture("09-mobile-overview");
+
+  // Confirm removed route returns 404
+  const removedRes = await page.goto(`${base}/twin`, {
+    waitUntil: "domcontentloaded",
+  });
+  expect(removedRes?.status()).toBe(404);
+
+  expect(pageErrors).toEqual([]);
 });

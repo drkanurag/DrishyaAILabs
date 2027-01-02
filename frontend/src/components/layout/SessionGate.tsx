@@ -1,14 +1,51 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   activate,
   api,
   ApiError,
+  deactivate,
+  environment as legacyEnv,
+  hours as legacyHours,
   request,
-  hours,
+  role as legacyRole,
+  site as legacySite,
   type Profile,
 } from "@/services/api";
+import dynamic from "next/dynamic";
 import { Activity } from "lucide-react";
+
+const PlantTopologyScene = dynamic(
+  () => import("@/components/ui/PlantTopologyScene"),
+  {
+    ssr: false,
+    loading: () => <div aria-hidden="true" />,
+  },
+);
+
+export type SessionContextValue = {
+  user: Profile | null;
+  siteId: string;
+  role: string;
+  environment: string;
+  hours: number;
+  change: (next: Profile | null, range?: number) => void;
+};
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+export function useSession(): SessionContextValue {
+  const ctx = useContext(SessionContext);
+  if (ctx) return ctx;
+  return {
+    user: null,
+    siteId: legacySite,
+    role: legacyRole,
+    environment: legacyEnv,
+    hours: legacyHours,
+    change: () => {},
+  };
+}
 
 export function SessionGate({
   children,
@@ -19,14 +56,20 @@ export function SessionGate({
   ) => ReactNode;
 }) {
   const [user, setUser] = useState<Profile | null>(null);
+  const [range, setRange] = useState<number>(legacyHours);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [key, setKey] = useState(0);
-  function change(next: Profile | null, range = hours) {
+  function change(next: Profile | null, nextRange?: number) {
+    const resolvedRange = nextRange ?? range;
     if (next) {
-      activate(next, range);
+      activate(next, resolvedRange);
       sessionStorage.setItem("plant", next.site_id);
-    } else sessionStorage.removeItem("plant");
+      setRange(resolvedRange);
+    } else {
+      deactivate();
+      sessionStorage.removeItem("plant");
+    }
     setUser(next);
     setKey((k) => k + 1);
     setError("");
@@ -63,9 +106,27 @@ export function SessionGate({
       window.removeEventListener("api-failure", fail);
     };
   }, [user]);
-  if (user) return <div key={key}>{children(user, change)}</div>;
+  if (user) {
+    const activeEnv =
+      user.sites.find((s) => s.site_id === user.site_id)?.environment || "";
+    return (
+      <SessionContext.Provider
+        value={{
+          user,
+          siteId: user.site_id,
+          role: user.role,
+          environment: activeEnv,
+          hours: range,
+          change,
+        }}
+      >
+        <div key={key}>{children(user, change)}</div>
+      </SessionContext.Provider>
+    );
+  }
   return (
     <main className="login">
+      <div className="login-layout">
       <form
         className="panel"
         onSubmit={async (e) => {
@@ -90,7 +151,7 @@ export function SessionGate({
           }
         }}
       >
-        <div className="flex items-center gap-3 text-teal-300 tracking-widest text-xs font-bold">
+        <div className="flex items-center gap-3 tracking-widest text-xs font-bold" style={{ color: "var(--primary)" }}>
           <Activity size={30} /> DRISHYA AI LABS
         </div>
         <h1 className="text-3xl font-semibold tracking-tight">
@@ -117,7 +178,7 @@ export function SessionGate({
           />
         </label>
         {error && (
-          <div role="alert" className="text-amber-300">
+          <div role="alert" style={{ color: "var(--warning)" }}>
             {error}
           </div>
         )}
@@ -126,6 +187,10 @@ export function SessionGate({
         </button>
         <p>For access or a password reset, contact your site administrator.</p>
       </form>
+      <div className="login-scene-slot">
+        <PlantTopologyScene />
+      </div>
+      </div>
     </main>
   );
 }

@@ -27,10 +27,14 @@ def login(c, name="admin", password=PASSWORD):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(db_urls, monkeypatch):
+    # Only pass a separate migration URL on PostgreSQL; SQLite keeps the old behaviour.
+    migration = db_urls.migration if db_urls.migration != db_urls.runtime else None
     for key, val in dict(
-        DATABASE_URL="sqlite:///" + str(tmp_path / "isolated.db"),
+        DATABASE_URL=db_urls.runtime,
+        MIGRATION_DATABASE_URL=migration,
         ENVIRONMENT="SIMULATION",
+        ALLOW_EPHEMERAL_SECRET=True,
         SEED=True,
         DEMO_PASSWORD=PASSWORD,
         REDIS_URL=None,
@@ -39,6 +43,20 @@ def client(tmp_path, monkeypatch):
     with TestClient(app) as c:
         yield c
     database_engine(settings.DATABASE_URL).dispose()
+    if migration:
+        database_engine(migration).dispose()
+
+
+def test_postgres_runtime_role_is_restricted(client, db_urls):
+    if not db_urls.runtime.startswith("postgresql"):
+        pytest.skip("PostgreSQL only")
+    with get_conn() as db:
+        row = db.execute(
+            "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user",
+            (),
+        ).fetchone()
+    assert row["rolsuper"] is False
+    assert row["rolbypassrls"] is False
 
 
 def test_session_lifecycle(client):
@@ -183,7 +201,7 @@ def test_knowledge_and_handover(client):
         c.get("/api/v1/investigations").json()["items"][0]["citations"]
         == r["citations"]
     )
-    with get_conn() as db:
+    with get_conn(site_id=SITE) as db:
         db.execute(
             "UPDATE investigations SET citations='[{}]' WHERE investigation_id=:p0",
             (r["investigation_id"],),
@@ -434,7 +452,7 @@ def test_recover_expired_claim_once(client):
     from backend.api.routes.workspace import recover_reports, run_report
 
     user = login(client).json()["user"]
-    with get_conn() as db:
+    with get_conn(site_id=SITE) as db:
         db.execute(
             "INSERT INTO refresh_jobs(job_id,site_id,status,hours,user_id,lease_until,claim,created_at) VALUES('abandoned',:p0,'RUNNING',8,:p1,1,'expired','2026-01-01')",
             (SITE, user["user_id"]),
@@ -472,28 +490,55 @@ def test_select_and_restore_experiment(client):
 
 
 def test_provider_cannot_add_sources(client, monkeypatch):
-    from backend.services import copilot_service as service
+    import json
+    import sys
+    import types
+    from types import SimpleNamespace
+
+    from backend.app.config import settings
 
     login(client)
-    monkeypatch.setenv("DRISHYA_RAG_URL", "https://test.invalid")
-    monkeypatch.setenv("DRISHYA_RAG_KEY", "test-only")
+    monkeypatch.setattr(settings, "DRISHYA_AI_ENABLED", True)
+    monkeypatch.setattr(settings, "DRISHYA_AI_EXTERNAL_EVIDENCE_ALLOWED", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "AIzaFAKEKEY1234567890")
 
-    class Response:
-        def raise_for_status(self):
-            return None
+    class FakeInteractions:
+        def create(self, **kwargs):
+            return SimpleNamespace(
+                steps=[],
+                output_text=json.dumps(
+                    {
+                        "status": "ANSWERED",
+                        "summary": "Attempted invented citation.",
+                        "verified_findings": [],
+                        "suggested_review_steps": [],
+                        "limitations": [],
+                        "citation_ids": ["INCIDENT:made-up"],
+                        "related_dashboard_section": "historical",
+                    }
+                ),
+            )
 
-        def json(self):
-            return {"citation_ids": ["INCIDENT:made-up"]}
+    fake_genai = types.ModuleType("google.genai")
+    fake_genai.Client = lambda **kwargs: SimpleNamespace(interactions=FakeInteractions())
+    fake_google = types.ModuleType("google")
+    fake_google.genai = fake_genai
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
 
-    monkeypatch.setattr(service.httpx, "post", lambda *args, **kwargs: Response())
+    # Seed an approved procedure so local evidence exists when provider output fails validation.
+    client.post(
+        "/api/v1/documents",
+        json={"title": "PI-204A review note", "content": "Inspect PI-204A pressure trends."},
+    )
     answer = client.post(
         "/api/v1/investigations", json={"site_id": SITE, "question": "Why PI-204A?"}
     ).json()
-    assert answer["status"] == "LLM_UNAVAILABLE" and answer["citations"]
+    assert answer["status"] == "PROVIDER_UNAVAILABLE" and answer["citations"]
     assert all("made-up" not in item["source_id"] for item in answer["citations"])
     wrong = client.post(
         "/api/v1/investigations",
-        json={"site_id": SITE, "question": "Why repeated ZZ-9999?"},
+        json={"site_id": SITE, "question": "Unknown asset ZZ-9999?"},
     ).json()
     assert wrong["status"] == "INSUFFICIENT_EVIDENCE" and not wrong["citations"]
 

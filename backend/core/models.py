@@ -110,8 +110,10 @@ class AssetRelationship(Base):
 
 class AlarmTag(Base):
     __tablename__ = "alarm_tags"
+    __table_args__ = (Index("ix_alarm_tags_site_tag", "site_id", "tag_name"),)
 
-    tag_name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    canonical_alarm_id: Mapped[str] = mapped_column(String(512), primary_key=True)
+    tag_name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     site_id: Mapped[str] = mapped_column(
         ForeignKey("sites.site_id", ondelete="CASCADE"), nullable=False, index=True
     )

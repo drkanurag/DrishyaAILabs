@@ -16,7 +16,7 @@ if "MIGRATION_DATABASE_URL" in os.environ:
     os.environ["MIGRATION_DATABASE_URL"] = target_url
 os.environ["DRISHYA_SEED_DEMO"] = "0"
 
-from backend.core.database import get_conn, init_database
+from backend.core.database import get_conn, init_database  # noqa: E402
 
 with get_conn() as db:
     db.execute("""INSERT INTO users(user_id,username,full_name,role_name,password_hash)

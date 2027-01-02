@@ -109,6 +109,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/assets/twin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Twin Snapshot */
+        get: operations["get_twin_snapshot_api_v1_assets_twin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assets/{asset_id}/relationships": {
         parameters: {
             query?: never;
@@ -312,6 +329,26 @@ export interface paths {
         get: operations["import_job_api_v1_datasets_imports__job_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/revisions/{revision_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Dataset Revision
+         * @description Explicit administrator compare-and-swap switch/rollback to a sealed revision.
+         */
+        post: operations["activate_dataset_revision_api_v1_datasets_revisions__revision_id__activate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -678,6 +715,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/historical/model-evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Evaluation */
+        get: operations["model_evaluation_api_v1_historical_model_evaluation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/historical/overview": {
         parameters: {
             query?: never;
@@ -687,6 +741,23 @@ export interface paths {
         };
         /** Overview */
         get: operations["overview_api_v1_historical_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/historical/tag-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tag History */
+        get: operations["tag_history_api_v1_historical_tag_history_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -771,11 +842,35 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Investigations */
+        /**
+         * List Investigations
+         * @description Return ONLY the authenticated user's own conversation history at this site.
+         */
         get: operations["list_investigations_api_v1_investigations_get"];
         put?: never;
         /** Create Investigation */
         post: operations["create_investigation_api_v1_investigations_post"];
+        /**
+         * Clear My Investigations
+         * @description Delete ONLY the authenticated user's own conversation history at this site.
+         */
+        delete: operations["clear_my_investigations_api_v1_investigations_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/investigations/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Assistant Status */
+        get: operations["assistant_status_api_v1_investigations_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1262,6 +1357,13 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ActivateRevisionRequest */
+        ActivateRevisionRequest: {
+            /** Expected Active Revision */
+            expected_active_revision?: string | null;
+            /** Reason */
+            reason: string;
+        };
         /** AlarmEventResponse */
         AlarmEventResponse: {
             /** Acknowledged At */
@@ -1542,8 +1644,28 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** InvestigationContext */
+        InvestigationContext: {
+            /** Alarm Group */
+            alarm_group?: string | null;
+            /** Alarm Type */
+            alarm_type?: string | null;
+            /** Date End */
+            date_end?: string | null;
+            /** Date Start */
+            date_start?: string | null;
+            /** Plant Area */
+            plant_area?: string | null;
+            /** Revision Id */
+            revision_id?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Tag Name */
+            tag_name?: string | null;
+        };
         /** InvestigationRequest */
         InvestigationRequest: {
+            context?: components["schemas"]["InvestigationContext"] | null;
             /** Question */
             question: string;
             /** Site Id */
@@ -1579,6 +1701,11 @@ export interface components {
             flood_windows: number;
             /** Open Incidents */
             open_incidents: number;
+            /**
+             * Unacknowledged Alarms
+             * @default 0
+             */
+            unacknowledged_alarms: number;
         };
         /** OverviewResponse */
         OverviewResponse: {
@@ -1639,6 +1766,14 @@ export interface components {
         };
         /** RationalizationCreate */
         RationalizationCreate: {
+            /** Alarm Type */
+            alarm_type?: string | null;
+            /** Asset Id */
+            asset_id?: string | null;
+            /** Canonical Alarm Id */
+            canonical_alarm_id?: string | null;
+            /** Console Id */
+            console_id?: string | null;
             /** Current Priority */
             current_priority: string;
             /** Impact Analysis */
@@ -1673,6 +1808,66 @@ export interface components {
             code: string;
             /** Name */
             name: string;
+        };
+        /** TwinAsset */
+        TwinAsset: {
+            /** Active Count */
+            active_count: number;
+            /** Asset Id */
+            asset_id: string;
+            /** Asset Type */
+            asset_type: string | null;
+            /** Critical Count */
+            critical_count: number;
+            /** Criticality */
+            criticality: string | null;
+            /** High Count */
+            high_count: number;
+            /** Name */
+            name: string;
+            /** Unacknowledged Count */
+            unacknowledged_count: number;
+            /** Unit Id */
+            unit_id: string | null;
+        };
+        /** TwinRelation */
+        TwinRelation: {
+            /** Provenance */
+            provenance: string | null;
+            /** Relationship Id */
+            relationship_id: string;
+            /** Relationship Type */
+            relationship_type: string;
+            /** Source Asset Id */
+            source_asset_id: string;
+            /** Target Asset Id */
+            target_asset_id: string;
+        };
+        /** TwinSnapshot */
+        TwinSnapshot: {
+            /** Assets */
+            assets: components["schemas"]["TwinAsset"][];
+            /** Environment */
+            environment: string;
+            /** Generated At */
+            generated_at: string;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Relationships */
+            relationships: components["schemas"]["TwinRelation"][];
+            /**
+             * Relationships Truncated
+             * @default false
+             */
+            relationships_truncated: boolean;
+            /** Site Id */
+            site_id: string;
+            /** Source */
+            source: string;
+            /** Total */
+            total: number;
         };
         /** UnresolvedAlarm */
         UnresolvedAlarm: {
@@ -1929,6 +2124,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_twin_snapshot_api_v1_assets_twin_get: {
+        parameters: {
+            query?: {
+                unit_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TwinSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2284,8 +2512,11 @@ export interface operations {
                 mode?: string;
                 version?: string;
                 replace?: boolean;
+                filename?: string | null;
             };
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -2321,6 +2552,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_dataset_revision_api_v1_datasets_revisions__revision_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                revision_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateRevisionRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2834,7 +3100,13 @@ export interface operations {
                 window_minutes?: number;
                 start?: string | null;
                 end?: string | null;
+                tag?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
                 revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
             };
             header?: never;
             path?: never;
@@ -2864,7 +3136,9 @@ export interface operations {
     };
     data_quality_api_v1_historical_data_quality_get: {
         parameters: {
-            query?: never;
+            query?: {
+                revision_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2878,6 +3152,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2969,7 +3252,13 @@ export interface operations {
                 threshold?: number;
                 start?: string | null;
                 end?: string | null;
+                tag?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
                 revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
             };
             header?: never;
             path?: never;
@@ -3019,6 +3308,37 @@ export interface operations {
     };
     markov_api_v1_historical_markov_get: {
         parameters: {
+            query?: {
+                revision_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_evaluation_api_v1_historical_model_evaluation_get: {
+        parameters: {
             query?: never;
             header?: never;
             path?: never;
@@ -3049,6 +3369,46 @@ export interface operations {
                 revision_id?: string | null;
                 plant_area?: string | null;
                 shift?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tag_history_api_v1_historical_tag_history_get: {
+        parameters: {
+            query: {
+                tag: string;
+                start?: string | null;
+                end?: string | null;
+                alarm_group?: string | null;
+                alarm_type?: string | null;
+                severity?: number | null;
+                revision_id?: string | null;
+                plant_area?: string | null;
+                shift?: string | null;
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -3329,6 +3689,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_my_investigations_api_v1_investigations_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    assistant_status_api_v1_investigations_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

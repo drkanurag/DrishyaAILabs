@@ -45,6 +45,21 @@ it("renders sign-in when unauthorized and replaces it with the server profile", 
   fireEvent.click(button);
   await waitFor(() => expect(screen.getByText("tester")).toBeDefined());
 });
+it("uses the theme warning color for sign-in errors", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ detail: "Unavailable" }, { status: 500 }),
+      ),
+  );
+  render(<SessionGate>{(u) => <span>{u.username}</span>}</SessionGate>);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Unavailable");
+  expect(alert.getAttribute("style")).toContain("var(--warning)");
+  expect(screen.getByText("DRISHYA AI LABS").getAttribute("style")).toContain("var(--primary)");
+});
 it("sends CSRF on mutations and surfaces API errors", async () => {
   document.cookie = "drishya_csrf=testonly";
   const fetch = vi
@@ -84,14 +99,10 @@ it("encodes filters without changing the site", async () => {
     .fn()
     .mockResolvedValue(Response.json({ items: [], total: 0 }));
   vi.stubGlobal("fetch", fetch);
-  await api.getEvents({
-    site_id: "West",
-    search: "Tag&site_id=East",
-    priority: "HIGH",
-  });
+  await api.historicalEvents("alarm_type=Flow&tag=Tag%26site_id%3DEast", 50, 0, "occurred_at", "asc", "West");
   const url = new URL(fetch.mock.calls[0][0], location.origin);
   expect(url.searchParams.getAll("site_id")).toEqual(["West"]);
-  expect(url.searchParams.get("search")).toBe("Tag&site_id=East");
+  expect(url.searchParams.get("tag")).toBe("Tag&site_id=East");
 });
 
 it("terminates an unresponsive request and dispatches a retryable error", async () => {
@@ -102,7 +113,7 @@ it("terminates an unresponsive request and dispatches a retryable error", async 
       (_path, init) =>
         new Promise((_resolve, reject) => {
           init.signal.addEventListener("abort", () =>
-            reject(new Error("aborted")),
+            reject(new DOMException("aborted", "AbortError")),
           );
         }),
     ),
@@ -115,4 +126,27 @@ it("terminates an unresponsive request and dispatches a retryable error", async 
   await vi.advanceTimersByTimeAsync(15001);
   await pending;
   expect(listener).toHaveBeenCalledTimes(1);
+});
+it("preserves caller cancellation without a global error", async () => {
+  const controller = new AbortController();
+  const listener = vi.fn();
+  window.addEventListener("api-failure", listener);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_path, init) =>
+        new Promise((_resolve, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    ),
+  );
+  const pending = expect(
+    request("/api/v1/metrics/overview", { signal: controller.signal }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  controller.abort();
+  await pending;
+  expect(listener).not.toHaveBeenCalled();
+  window.removeEventListener("api-failure", listener);
 });

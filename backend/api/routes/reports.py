@@ -126,19 +126,99 @@ def create_rationalization_request(
     actor: dict[str, Any] = Depends(get_current_actor),
 ) -> dict[str, Any]:
     require_permission(actor, "propose:rationalization")
+    from backend.services.alarm_lifecycle import canonical_alarm_id as build_cid
+
     req_id = str(uuid.uuid4())
     now_iso = datetime.now(timezone.utc).isoformat()
     history = [{"timestamp": now_iso, "actor": actor["username"], "action": "PROPOSED"}]
+    resolved_cid: str | None = None
+    resolved_tag = req.tag_name
+    resolved_asset = (req.asset_id or "").strip() or None
+    resolved_console = (req.console_id or "").strip() or None
+    resolved_type = (req.alarm_type or "").strip() or None
+    identity_status = "LEGACY_UNRESOLVED"
+    resolved_current_priority = req.current_priority
     with get_conn() as conn:
+        if req.canonical_alarm_id:
+            row = conn.execute(
+                """SELECT canonical_alarm_id, tag_name, asset_id, console_id,
+                          alarm_type, default_priority
+                   FROM alarm_tags
+                   WHERE site_id = :p0 AND canonical_alarm_id = :p1""",
+                (req.site_id, req.canonical_alarm_id),
+            ).fetchone()
+            if not row:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Canonical alarm identity not found for this site",
+                )
+            resolved_cid = row["canonical_alarm_id"]
+            resolved_tag = row["tag_name"]
+            resolved_asset = row["asset_id"]
+            resolved_console = row["console_id"]
+            resolved_type = row["alarm_type"]
+            if row["default_priority"]:
+                resolved_current_priority = row["default_priority"]
+            identity_status = "CANONICAL"
+        elif resolved_asset or resolved_console or resolved_type:
+            candidate = build_cid(
+                req.site_id,
+                resolved_asset,
+                resolved_console,
+                resolved_tag,
+                resolved_type,
+            )
+            row = conn.execute(
+                """SELECT canonical_alarm_id, default_priority
+                   FROM alarm_tags
+                   WHERE site_id = :p0 AND canonical_alarm_id = :p1""",
+                (req.site_id, candidate),
+            ).fetchone()
+            resolved_cid = candidate
+            if row:
+                identity_status = "CANONICAL"
+                if row["default_priority"]:
+                    resolved_current_priority = row["default_priority"]
+            else:
+                identity_status = "UNREGISTERED_IDENTITY"
+        else:
+            matches = conn.execute(
+                """SELECT canonical_alarm_id, asset_id, console_id, alarm_type,
+                          default_priority
+                   FROM alarm_tags
+                   WHERE site_id = :p0 AND tag_name = :p1
+                   LIMIT 2""",
+                (req.site_id, resolved_tag),
+            ).fetchall()
+            if len(matches) == 1:
+                m = matches[0]
+                resolved_cid = m["canonical_alarm_id"]
+                resolved_asset = m["asset_id"]
+                resolved_console = m["console_id"]
+                resolved_type = m["alarm_type"]
+                if m["default_priority"]:
+                    resolved_current_priority = m["default_priority"]
+                identity_status = "CANONICAL"
+            elif len(matches) > 1:
+                identity_status = "AMBIGUOUS_TAG"
         conn.execute(
             """INSERT INTO rationalization_requests
-               (request_id, site_id, tag_name, current_priority, proposed_priority, justification, impact_analysis, engineer, status, revision_history, created_at)
-               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, 'PENDING_REVIEW', :p8, :p9)""",
+               (request_id, site_id, tag_name, canonical_alarm_id, asset_id,
+                console_id, alarm_type, identity_status, current_priority,
+                proposed_priority, justification, impact_analysis, engineer,
+                status, revision_history, created_at)
+               VALUES (:p0, :p1, :p2, :p3, :p4, :p5, :p6, :p7, :p8, :p9, :p10,
+                       :p11, :p12, 'PENDING_REVIEW', :p13, :p14)""",
             (
                 req_id,
                 req.site_id,
-                req.tag_name,
-                req.current_priority,
+                resolved_tag,
+                resolved_cid,
+                resolved_asset,
+                resolved_console,
+                resolved_type,
+                identity_status,
+                resolved_current_priority,
                 req.proposed_priority,
                 req.justification,
                 req.impact_analysis,
@@ -148,8 +228,15 @@ def create_rationalization_request(
             ),
         )
         from backend.services.ingestion import notify
+        from backend.services.notifications import notification_key
 
-        notify(conn, req.site_id, "APPROVAL", "Review requested · " + req.tag_name)
+        notify(
+            conn,
+            req.site_id,
+            "APPROVAL",
+            "Review requested · " + resolved_tag,
+            dedup_key=notification_key(req.site_id, "APPROVAL", req_id),
+        )
         record_audit(
             conn,
             actor=actor["username"],
@@ -157,9 +244,15 @@ def create_rationalization_request(
             action="PROPOSE_RATIONALIZATION",
             resource_type="rationalization",
             resource_id=req_id,
+            details={
+                "canonical_alarm_id": resolved_cid,
+                "identity_status": identity_status,
+            },
         )
     return {
         "request_id": req_id,
+        "canonical_alarm_id": resolved_cid,
+        "identity_status": identity_status,
         "status": "PENDING_REVIEW",
         "note": "Changes are never automatically pushed to DCS/PLC.",
     }

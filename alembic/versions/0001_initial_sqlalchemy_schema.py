@@ -4,12 +4,13 @@ Revision ID: 0001_initial
 Revises:
 Create Date: 2026-12-13
 """
+
 from __future__ import annotations
 
 from alembic import op
 from sqlalchemy import text
 
-from backend.core.models import Base
+from database.schema_v1 import metadata as v1_metadata
 
 revision = "0001_initial"
 down_revision = None
@@ -19,7 +20,7 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    Base.metadata.create_all(bind=bind)
+    v1_metadata.create_all(bind=bind, checkfirst=True)
     if bind.dialect.name == "postgresql":
         bind.execute(
             text(
@@ -54,6 +55,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name == "postgresql":
-        bind.execute(text("DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs;"))
+        bind.execute(
+            text("DROP TRIGGER IF EXISTS trg_audit_logs_immutable ON audit_logs;")
+        )
         bind.execute(text("DROP FUNCTION IF EXISTS prevent_audit_log_mutation();"))
-    Base.metadata.drop_all(bind=bind)
+    v1_metadata.drop_all(bind=bind)

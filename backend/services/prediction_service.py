@@ -325,6 +325,12 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
     false_alert_ratio = round(neg_fb / total_fb, 3) if total_fb > 0 else None
     verified_samples = int(verified["cnt"]) if verified else 0
 
+    registry = get_model_registry()
+    chattering_enabled = any(
+        m.get("model_name") in {"chattering_pit", "chattering_pit_v2"}
+        and bool(m.get("operational"))
+        for m in registry.get("models", [])
+    )
     return {
         "site_id": site_id,
         "latest_event_at": latest_ev["max_ts"] if latest_ev else None,
@@ -335,7 +341,7 @@ def get_drift_status(site_id: str) -> dict[str, Any]:
         "verified_outcome_samples": verified_samples,
         "minimum_verified_samples": MINIMUM_VERIFIED_OUTCOMES,
         "drift_status": model_status(
-            enabled=True,
+            enabled=chattering_enabled,
             available=CHATTERING_MODEL_PATH.is_file(),
             verified_samples=verified_samples,
             minimum_samples=MINIMUM_VERIFIED_OUTCOMES,

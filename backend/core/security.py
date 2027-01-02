@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import logging
 import secrets
 import time
 
@@ -13,6 +14,10 @@ from fastapi import Depends, HTTPException, Request
 
 from backend.app.config import settings
 from backend.core.database import get_conn
+
+logger = logging.getLogger(__name__)
+LEGACY_PBKDF2_VERIFICATIONS = 0
+LEGACY_PBKDF2_RETIREMENT_DATE = "2027-06-30"
 
 hasher = PasswordHasher()
 hash_password = hasher.hash
@@ -31,13 +36,23 @@ ROLE_PERMISSIONS = {
 
 
 def verify_password(password, stored_hash):
+    global LEGACY_PBKDF2_VERIFICATIONS
     try:
         if stored_hash.startswith("$argon2id$"):
             return hasher.verify(stored_hash, password)
         salt, expected = map(base64.b64decode, stored_hash.split("$"))
-        return hmac.compare_digest(
+        matched = hmac.compare_digest(
             hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 100000), expected
         )
+        if matched:
+            LEGACY_PBKDF2_VERIFICATIONS += 1
+            logger.warning(
+                "Legacy PBKDF2 password verified (count=%d; scheduled removal=%s). "
+                "Account will be rehashed to Argon2id on login.",
+                LEGACY_PBKDF2_VERIFICATIONS,
+                LEGACY_PBKDF2_RETIREMENT_DATE,
+            )
+        return matched
     except (ValueError, VerificationError):
         return False
 
@@ -118,13 +133,15 @@ def resolve_actor(token, site=None):
         sites = [
             dict(r)
             for r in db.execute(
-                "SELECT s.site_id,s.name,s.environment,m.role_name AS role,COALESCE(c.engineer_review,0) AS engineer_review FROM memberships m JOIN sites s ON s.site_id=m.site_id LEFT JOIN site_controls c ON c.site_id=s.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
+                "SELECT s.site_id,s.name,s.environment,m.role_name AS role FROM memberships m JOIN sites s ON s.site_id=m.site_id WHERE m.user_id=:p0 ORDER BY s.site_id",
                 (user["user_id"],),
             )
         ]
     selected = next((s for s in sites if site is None or s["site_id"] == site), None)
     if not selected:
         raise HTTPException(403, "Site access denied")
+    # Intentional per-site query: site_controls is protected by PostgreSQL FORCE ROW
+    # LEVEL SECURITY on app.site_id, so an unscoped LEFT JOIN cannot read other sites' flags.
     for s in sites:
         with get_conn(site_id=s["site_id"]) as db:
             ctrl = db.execute(

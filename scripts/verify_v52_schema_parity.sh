@@ -3,19 +3,22 @@
 #   1. fresh: empty database upgraded to head;
 #   2. legacy: database upgraded to 0003, then given the text-timestamp
 #      alarm_instances table that revision 0004 creates, then upgraded to head.
-set -u
-cd "$(dirname "$0")/.." || exit 1
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-NAME=drishya_v52_parity
-PORT=55435
+NAME="drishya_v52_parity_$$_$(date +%s)"
+PORT="${DRISHYA_TEST_PG_PORT:-55435}"
 BASE="postgresql+psycopg://postgres:test@127.0.0.1:${PORT}" # pragma: allowlist secret
+TMPDIR_RUN="$(mktemp -d)"
 
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1; }
+cleanup() {
+  rm -rf "$TMPDIR_RUN"
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
-docker rm -f "$NAME" >/dev/null 2>&1
 docker run -d --name "$NAME" -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres \
-  -p "${PORT}:5432" postgres:16-alpine >/dev/null || exit 1
+  -p "${PORT}:5432" postgres:16-alpine >/dev/null
 for _ in $(seq 1 60); do
   docker exec "$NAME" pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 1
@@ -71,11 +74,13 @@ ORDER BY 1;
 SQL
 }
 
-schema fresh > /tmp/schema_fresh.txt
-schema legacy > /tmp/schema_legacy.txt
+schema fresh > "${TMPDIR_RUN}/schema_fresh.txt"
+schema legacy > "${TMPDIR_RUN}/schema_legacy.txt"
+test -s "${TMPDIR_RUN}/schema_fresh.txt"
+test -s "${TMPDIR_RUN}/schema_legacy.txt"
 
 echo "== schema diff (empty means identical) =="
-if diff -u /tmp/schema_fresh.txt /tmp/schema_legacy.txt; then
+if diff -u "${TMPDIR_RUN}/schema_fresh.txt" "${TMPDIR_RUN}/schema_legacy.txt"; then
   echo "PARITY_OK: fresh and upgraded lifecycle schemas are identical"
 else
   echo "PARITY_FAIL"
